@@ -1,0 +1,75 @@
+"""Synthetic records for the local DMS acceptance site."""
+
+import frappe
+from frappe.utils.password import update_password
+
+from dinext_dms import constants as c
+from dinext_dms.workflow_setup import create_controlled_workflow
+
+COMPANY = "DMS Acceptance Company"
+ARCHIVE_CATEGORY = "DMS Acceptance Archive"
+CONTROLLED_CATEGORY = "DMS Acceptance Controlled"
+AUTHOR = "dms-editor@example.test"
+REVIEWER_1 = "dms-reviewer-1@example.test"
+REVIEWER_2 = "dms-reviewer-2@example.test"
+READER = "dms-reader@example.test"
+RESTRICTED = "dms-restricted@example.test"
+
+
+def seed(password=None):
+    if not frappe.conf.allow_tests:
+        frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
+    frappe.only_for("System Manager")
+    if not frappe.db.exists("Warehouse Type", "Transit"):
+        frappe.get_doc({"doctype": "Warehouse Type", "name": "Transit"}).insert()
+    if not frappe.db.exists("Company", COMPANY):
+        frappe.get_doc(
+            {
+                "doctype": "Company",
+                "company_name": COMPANY,
+                "abbr": "DMSA",
+                "country": "United States",
+                "default_currency": "USD",
+            }
+        ).insert()
+    for name, mode in ((ARCHIVE_CATEGORY, c.ARCHIVE), (CONTROLLED_CATEGORY, c.CONTROLLED)):
+        if not frappe.db.exists(c.CATEGORY, name):
+            frappe.get_doc(
+                {
+                    "doctype": c.CATEGORY,
+                    "category_name": name,
+                    c.CATEGORY_MODE: mode,
+                    c.CATEGORY_ROLE: c.READER,
+                }
+            ).insert()
+    for user, assignments in (
+        (AUTHOR, [c.READER, c.EDITOR, c.REGISTRAR]),
+        (REVIEWER_1, [c.READER, c.APPROVER]),
+        (REVIEWER_2, [c.READER, c.APPROVER]),
+        (READER, [c.READER]),
+        (RESTRICTED, [c.APPROVER]),
+    ):
+        if not frappe.db.exists("User", user):
+            frappe.get_doc(
+                {
+                    "doctype": "User",
+                    "email": user,
+                    "first_name": user.split("@")[0],
+                    "user_type": "System User",
+                    "send_welcome_email": 0,
+                    "roles": [{"role": role} for role in assignments],
+                }
+            ).insert()
+        if not frappe.db.exists("User Permission", {"user": user, "allow": "Company", "for_value": COMPANY}):
+            frappe.get_doc(
+                {
+                    "doctype": "User Permission",
+                    "user": user,
+                    "allow": "Company",
+                    "for_value": COMPANY,
+                }
+            ).insert()
+        if password:
+            update_password(user, password)
+    create_controlled_workflow(name="DMS Acceptance All", category=CONTROLLED_CATEGORY)
+    return {"company": COMPANY, "archive": ARCHIVE_CATEGORY, "controlled": CONTROLLED_CATEGORY}

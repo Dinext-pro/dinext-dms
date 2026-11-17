@@ -1,0 +1,268 @@
+{
+ "doctype": "DocType",
+ "module": "Dinext DMS",
+ "name": "Dinext Document Revision",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "title",
+  "document_number",
+  "revision_number",
+  "workflow_state",
+  "management_mode",
+  "company",
+  "category",
+  "document",
+  "primary_doctype",
+  "primary_name",
+  "primary_creation",
+  "predecessor",
+  "sealed_at",
+  "review_requested",
+  "source_version_id",
+  "original_file",
+  "original_sha256",
+  "metadata_snapshot",
+  "content_fingerprint",
+  "ingest_key",
+  "ingest_fingerprint",
+  "register_key",
+  "review_key",
+  "source_evidence"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "label": "Title",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "document_number",
+   "label": "Document Number",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "revision_number",
+   "label": "Revision Number",
+   "fieldtype": "Int",
+   "read_only": 1,
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "workflow_state",
+   "label": "Workflow State",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "default": "Draft",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "management_mode",
+   "label": "Document Mode",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "options": "Archive\nControlled",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "category",
+   "label": "Category",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Document Category",
+   "reqd": 1
+  },
+  {
+   "fieldname": "document",
+   "label": "Document",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Document",
+   "reqd": 1,
+   "hidden": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "primary_doctype",
+   "label": "Primary Context Type",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "DocType",
+   "hidden": 1
+  },
+  {
+   "fieldname": "primary_name",
+   "label": "Primary Context",
+   "fieldtype": "Dynamic Link",
+   "read_only": 1,
+   "options": "primary_doctype",
+   "hidden": 1
+  },
+  {
+   "fieldname": "primary_creation",
+   "label": "Primary Context Creation",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "predecessor",
+   "label": "Previous Revision",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Dinext Document Revision"
+  },
+  {
+   "fieldname": "sealed_at",
+   "label": "Sealed On",
+   "fieldtype": "Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "review_requested",
+   "label": "Review Requested",
+   "fieldtype": "Check",
+   "read_only": 1,
+   "default": "0",
+   "hidden": 1
+  },
+  {
+   "fieldname": "source_version_id",
+   "label": "File Version Row",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_file",
+   "label": "Original File",
+   "fieldtype": "Link",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "options": "File",
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_sha256",
+   "label": "Original SHA-256",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "metadata_snapshot",
+   "label": "Metadata Snapshot",
+   "fieldtype": "Long Text",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "content_fingerprint",
+   "label": "Content Fingerprint",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "ingest_key",
+   "label": "Ingest Key",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "ingest_fingerprint",
+   "label": "Ingest Parameters",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "register_key",
+   "label": "Registration Key",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "review_key",
+   "label": "Review Key",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_evidence",
+   "label": "Source Evidence",
+   "fieldtype": "Small Text",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Dinext DMS Reader",
+   "read": 1,
+   "write": 0
+  },
+  {
+   "role": "Dinext DMS Editor",
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Dinext DMS Registrar",
+   "read": 1,
+   "write": 0
+  },
+  {
+   "role": "Dinext DMS Approver",
+   "read": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "title_field": "title",
+ "search_fields": "title,document_number",
+ "show_title_field_in_link": 1
+}

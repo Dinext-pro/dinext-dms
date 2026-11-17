@@ -1,0 +1,180 @@
+"""Read and action policy shared by the API and standard Frappe permissions."""
+
+from contextlib import contextmanager
+
+import frappe
+from frappe import _
+from frappe.permissions import get_user_permissions
+
+from dinext_dms import constants as c
+
+
+def roles(user):
+    return set(frappe.get_roles(user)) if user not in (None, "Guest") else set()
+
+
+@contextmanager
+def permission_user(user):
+    previous = frappe.session.user
+    frappe.session.user = user
+    try:
+        yield
+    finally:
+        frappe.session.user = previous
+
+
+def company_allowed(company, user):
+    if not company or not frappe.db.exists("Company", company):
+        return False
+    if user == "Administrator":
+        return True
+    grants = [
+        row
+        for row in get_user_permissions(user).get("Company", [])
+        if not row.get("applicable_for") or row["applicable_for"] in {c.DOCUMENT, c.REVISION}
+    ]
+    if grants:
+        return any(row["doc"] == company for row in grants)
+    with permission_user(user):
+        return bool(frappe.has_permission("Company", "read", doc=company, user=user))
+
+
+def check_target(doctype, name, *, user, permission="read", creation=None):
+    if doctype not in c.TARGET_TYPES or not name or not frappe.db.exists("DocType", doctype):
+        return None
+    try:
+        target = frappe.get_doc(doctype, name)
+    except frappe.DoesNotExistError:
+        return None
+    if creation is not None and str(target.creation) != str(creation):
+        return None
+    with permission_user(user):
+        if not frappe.has_permission(doctype, permission, doc=target, user=user):
+            return None
+    return target
+
+
+def target_company(target):
+    if target.get("company"):
+        return target.company
+    if target.doctype == "Task" and target.get("project"):
+        return frappe.db.get_value("Project", target.project, "company")
+    return None
+
+
+def document_allowed(document, user, purpose="read"):
+    if not user or user == "Guest" or not document.get(c.MANAGEMENT_MODE) or document.is_deleted:
+        return False
+    user_roles = roles(user)
+    expected = {
+        "read": set(c.ROLES),
+        "edit": {c.EDITOR},
+        "register": {c.REGISTRAR},
+        "approve": {c.APPROVER},
+    }[purpose]
+    if user != "Administrator" and not expected.intersection(user_roles):
+        return False
+    category = frappe.get_cached_value(c.CATEGORY, document.category, [c.CATEGORY_MODE, c.CATEGORY_ROLE])
+    if not category or category[0] != document.get(c.MANAGEMENT_MODE):
+        return False
+    if user != "Administrator" and (not category[1] or category[1] not in user_roles):
+        return False
+    company = document.get(c.COMPANY)
+    if not company_allowed(company, user):
+        return False
+    if not document.get(c.TARGET_DOCTYPE):
+        return not document.get(c.TARGET_NAME)
+    target = check_target(
+        document.get(c.TARGET_DOCTYPE),
+        document.get(c.TARGET_NAME),
+        user=user,
+        permission="write" if purpose == "edit" else "read",
+        creation=document.get(c.TARGET_CREATION),
+    )
+    return bool(target and target_company(target) in (None, company))
+
+
+def revision_allowed(revision, user, *, parent=None):
+    if parent and revision.document != parent.name:
+        return False
+    with permission_user(user):
+        return bool(
+            frappe.has_permission(c.REVISION, "read", doc=revision, user=user, ignore_share_permissions=True)
+        )
+
+
+def _revision_policy(revision, user, *, parent=None):
+    parent = parent or frappe.get_doc(c.DOCUMENT, revision.document)
+    if not document_allowed(parent, user):
+        return False
+    if revision.workflow_state in {c.APPROVED, c.REGISTERED}:
+        return True
+    if user == "Administrator" or document_allowed(parent, user, "edit"):
+        return True
+    if revision.management_mode == c.ARCHIVE:
+        return revision.workflow_state == c.DRAFT and document_allowed(parent, user, "register")
+    if revision.review_requested and revision.sealed_at and document_allowed(parent, user, "approve"):
+        from dinext_dms.approvals import active_candidate
+
+        return active_candidate(revision, user)
+    return bool(
+        revision.sealed_at
+        and revision.workflow_state in {c.REJECTED, c.WITHDRAWN}
+        and document_allowed(parent, user, "approve")
+        and frappe.db.exists(
+            "Workflow Task",
+            {
+                "reference_doctype": c.REVISION,
+                "reference_name": revision.name,
+                "approver": user,
+            },
+        )
+    )
+
+
+def require_document(document, purpose="read"):
+    if not document_allowed(document, frappe.session.user, purpose):
+        frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
+
+
+def require_revision(revision, *, parent=None):
+    if not revision_allowed(revision, frappe.session.user, parent=parent):
+        frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
+
+
+def final_revision_permission(doc=None, ptype="read", user=None, **kwargs):
+    if doc is None:
+        return None
+    user = user or frappe.session.user
+    if ptype in {"share", "delete", "submit", "cancel", "amend"}:
+        return False
+    if ptype == "write":
+        parent = frappe.get_doc(c.DOCUMENT, doc.document)
+        return _revision_policy(doc, user, parent=parent) and (
+            document_allowed(parent, user, "edit") or document_allowed(parent, user, "approve")
+        )
+    return _revision_policy(doc, user)
+
+
+def revision_query(user=None, doctype=None):
+    user = user or frappe.session.user
+    allowed = []
+    if user == "Administrator" or roles(user).intersection(c.ROLES):
+        parents = {}
+        for name in frappe.get_all(c.REVISION, pluck="name"):
+            record = frappe.get_doc(c.REVISION, name)
+            if record.document not in parents:
+                parents[record.document] = frappe.get_doc(c.DOCUMENT, record.document)
+            if _revision_policy(record, user, parent=parents[record.document]):
+                allowed.append(name)
+    if not allowed:
+        return "1=0"
+    return frappe.qb.DocType(c.REVISION).name.isin(allowed).get_sql(with_namespace=True, quote_char="`")
+
+
+def deny_reference(*args, **kwargs):
+    return False
+
+
+def hide_references(user=None, doctype=None):
+    return "1=0"

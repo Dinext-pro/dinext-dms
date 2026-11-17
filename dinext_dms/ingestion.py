@@ -1,0 +1,211 @@
+"""Store a private original and create its working revision in one request."""
+
+import hashlib
+import re
+from io import BytesIO
+from pathlib import PurePath
+from zipfile import BadZipFile, ZipFile
+
+import frappe
+from frappe import _
+
+from dinext_dms import constants as c
+from dinext_dms.access import check_target, require_document, require_revision, target_company
+from dinext_dms.identity import canonical_json, fingerprint, operation_key
+from dinext_dms.revisions import allow_revision_write, snapshot
+
+_ALLOWED = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
+_SIGNATURES = {
+    ".pdf": (b"%PDF-",),
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".tif": (b"II*\x00", b"MM\x00*"),
+    ".tiff": (b"II*\x00", b"MM\x00*"),
+}
+_OFFICE_ROOT = {".docx": "word/", ".xlsx": "xl/", ".pptx": "ppt/"}
+
+
+def validated_operation(operation, request_id):
+    if not isinstance(request_id, str) or not re.fullmatch(r"[0-9A-Za-z_-]{8,128}", request_id):
+        frappe.throw(_("A valid request ID is required."))
+    return operation_key(frappe.session.user, operation, request_id)
+
+
+def validate_upload(filename, content):
+    filename = PurePath(str(filename or "").replace("\\", "/")).name.strip()
+    extension = PurePath(filename).suffix.lower()
+    if (
+        not filename
+        or len(filename) > 180
+        or any(ord(char) < 32 for char in filename)
+        or extension not in _ALLOWED
+    ):
+        frappe.throw(_("Upload a PDF, Office document, image or plain text file."))
+    if not content or len(content) > c.MAX_FILE_SIZE:
+        frappe.throw(_("The original must be between 1 byte and 25 MB."))
+    if extension in _SIGNATURES and not content.startswith(_SIGNATURES[extension]):
+        frappe.throw(_("The content does not match the file extension."))
+    if extension in _OFFICE_ROOT:
+        _validate_office_archive(content, _OFFICE_ROOT[extension])
+    elif extension == ".txt":
+        try:
+            content.decode("utf-8")
+        except UnicodeError:
+            frappe.throw(_("Use UTF-8 for plain text documents."))
+        if b"\x00" in content:
+            frappe.throw(_("Use UTF-8 for plain text documents."))
+    return filename
+
+
+def _validate_office_archive(content, folder):
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            entries = archive.infolist()
+            names = {entry.filename for entry in entries}
+            if (
+                "[Content_Types].xml" not in names
+                or not any(name.startswith(folder) for name in names)
+                or len(entries) > 5000
+                or sum(e.file_size for e in entries) > 100 * 1024 * 1024
+                or any(e.flag_bits & 1 or e.filename.lower().endswith("vbaproject.bin") for e in entries)
+            ):
+                frappe.throw(_("The Office document package is unsupported."))
+    except BadZipFile:
+        frappe.throw(_("The content does not match the file extension."))
+
+
+def _plain_text(text, label, *, required=False):
+    text = (text or "").strip()
+    if (required and not text) or len(text) > 140 or any(ord(c_) < 32 or c_ in "<>" for c_ in text):
+        frappe.throw(_("{0} must contain valid text up to 140 characters.").format(_(label)))
+    return text
+
+
+def ingest(
+    *,
+    filename,
+    content,
+    operation_id,
+    title,
+    document_number=None,
+    document=None,
+    company=None,
+    category=None,
+    management_mode=None,
+    primary_doctype=None,
+    primary_name=None,
+    source_evidence=None,
+):
+    from document_management.managed import append_version
+
+    actor = frappe.session.user
+    key = validated_operation("ingest", operation_id)
+    filename = validate_upload(filename, content)
+    title = _plain_text(title, "Title", required=True)
+    number = _plain_text(document_number, "Document Number")
+    original_hash = hashlib.sha256(content).hexdigest()
+    parameters = fingerprint(
+        [
+            document,
+            company,
+            category,
+            management_mode,
+            primary_doctype,
+            primary_name,
+            filename,
+            original_hash,
+            title,
+            number,
+            source_evidence,
+        ]
+    )
+    # Serialize retransmissions before allocating a second Document or blob.
+    frappe.db.get_value("User", actor, "name", for_update=True)
+    duplicate = frappe.db.get_value(c.REVISION, {"ingest_key": key}, "name", for_update=True)
+    if duplicate:
+        previous = frappe.get_doc(c.REVISION, duplicate)
+        require_document(frappe.get_doc(c.DOCUMENT, previous.document), "edit")
+        require_revision(previous)
+        if previous.ingest_fingerprint != parameters:
+            frappe.throw(_("This request ID was already used for different document details."))
+        return previous
+
+    if document:
+        parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+        require_document(parent, "edit")
+        if any(
+            value and value != current
+            for value, current in (
+                (company, parent.get(c.COMPANY)),
+                (category, parent.category),
+                (management_mode, parent.get(c.MANAGEMENT_MODE)),
+                (primary_doctype, parent.get(c.TARGET_DOCTYPE)),
+                (primary_name, parent.get(c.TARGET_NAME)),
+            )
+        ):
+            frappe.throw(_("Use the existing company, category and context for a new revision."))
+        if parent.get(c.WORKING):
+            frappe.throw(_("Finish or discard the working revision before creating another."))
+    else:
+        if management_mode not in c.MODES or bool(primary_doctype) != bool(primary_name):
+            frappe.throw(_("Select a document mode and a complete primary context."))
+        target = None
+        if primary_doctype:
+            target = check_target(primary_doctype, primary_name, user=actor, permission="write")
+            if not target or target_company(target) not in (None, company):
+                frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
+        parent = frappe.new_doc(c.DOCUMENT).update(
+            {
+                "title": title,
+                "status": c.DRAFT,
+                "category": category,
+                c.MANAGEMENT_MODE: management_mode,
+                c.COMPANY: company,
+                c.TARGET_DOCTYPE: primary_doctype,
+                c.TARGET_NAME: primary_name,
+                c.TARGET_CREATION: target.creation if target else None,
+            }
+        )
+        require_document(parent, "edit")
+
+    version, original = append_version(parent, filename=filename, content=content)
+    # The vendor owns technical versioning. Approval identity is defined here.
+    metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash)
+    previous = frappe.get_all(
+        c.REVISION,
+        filters={"document": parent.name},
+        fields=["name", "revision_number"],
+        order_by="revision_number desc",
+        limit=1,
+    )
+    predecessor = previous[0] if previous else None
+    revision = frappe.get_doc(
+        {
+            "doctype": c.REVISION,
+            "document": parent.name,
+            "title": title,
+            "document_number": number,
+            "original_file": original.name,
+            "source_version_id": version.name,
+            "original_sha256": original_hash,
+            "revision_number": predecessor.revision_number + 1 if predecessor else 1,
+            "predecessor": predecessor.name if predecessor else None,
+            "metadata_snapshot": canonical_json(metadata),
+            "content_fingerprint": fingerprint(metadata),
+            "category": parent.category,
+            "company": parent.get(c.COMPANY),
+            "management_mode": parent.get(c.MANAGEMENT_MODE),
+            "primary_doctype": parent.get(c.TARGET_DOCTYPE),
+            "primary_name": parent.get(c.TARGET_NAME),
+            "primary_creation": parent.get(c.TARGET_CREATION),
+            "workflow_state": c.DRAFT,
+            "ingest_key": key,
+            "ingest_fingerprint": parameters,
+            "source_evidence": source_evidence,
+        }
+    )
+    with allow_revision_write():
+        revision.insert(ignore_permissions=True)
+    frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)
+    return revision

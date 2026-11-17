@@ -1,0 +1,167 @@
+"""Supported entry points for the Dinext document workspace."""
+
+from pathlib import PurePath
+from urllib.parse import quote
+
+import frappe
+from frappe import _
+from frappe.utils import cint
+from werkzeug.wrappers import Response
+
+from dinext_dms import approvals, catalog
+from dinext_dms import constants as c
+from dinext_dms.access import require_document, require_revision
+from dinext_dms.ingestion import ingest as store_revision
+from dinext_dms.revisions import (
+    allow_revision_write,
+    assert_working,
+    lock_revision,
+    read_original,
+    register_archive,
+)
+
+
+@frappe.whitelist(methods=["GET"])
+def options():
+    return catalog.options()
+
+
+@frappe.whitelist(methods=["GET"])
+def list_documents(
+    scope="effective", query="", company=None, category=None, target_doctype=None, target_name=None, start=0
+):
+    return catalog.list_documents(
+        scope=scope,
+        query=query,
+        company=company,
+        category=category,
+        target_doctype=target_doctype,
+        target_name=target_name,
+        start=max(0, min(cint(start), 100000)),
+    )
+
+
+@frappe.whitelist(methods=["GET"])
+def get_document(document: str):
+    return catalog.detail(document)
+
+
+@frappe.whitelist(methods=["POST"])
+def ingest(
+    operation_id: str,
+    title: str,
+    document_number=None,
+    document=None,
+    company=None,
+    category=None,
+    management_mode=None,
+    primary_doctype=None,
+    primary_name=None,
+    reuse_revision=None,
+):
+    uploaded = frappe.request.files.get("file")
+    if uploaded and not reuse_revision:
+        filename, content = uploaded.filename, uploaded.stream.read(c.MAX_FILE_SIZE + 1)
+    elif not uploaded and reuse_revision and document:
+        reused = frappe.get_doc(c.REVISION, reuse_revision)
+        if reused.document != document:
+            frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
+        require_document(frappe.get_doc(c.DOCUMENT, document), "edit")
+        require_revision(reused)
+        filename, content = read_original(reused)
+    else:
+        frappe.throw(_("Select an original or reuse a revision of this document."))
+    revision = store_revision(
+        filename=filename,
+        content=content,
+        operation_id=operation_id,
+        title=title,
+        document_number=document_number,
+        document=document,
+        company=company,
+        category=category,
+        management_mode=management_mode,
+        primary_doctype=primary_doctype,
+        primary_name=primary_name,
+    )
+    return catalog.revision_view(revision)
+
+
+@frappe.whitelist(methods=["POST"])
+def request_review(revision: str, operation_id: str):
+    return catalog.revision_view(approvals.request_review(revision, operation_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def register_archive_revision(revision: str, operation_id: str):
+    return catalog.revision_view(register_archive(revision, operation_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def discard_draft(revision: str):
+    parent, record = lock_revision(revision)
+    require_document(parent, "edit")
+    require_revision(record, parent=parent)
+    assert_working(parent, record)
+    if record.workflow_state != c.DRAFT or record.sealed_at:
+        frappe.throw(_("Only a draft can be discarded."))
+    record.workflow_state = c.WITHDRAWN
+    with allow_revision_write():
+        record.save(ignore_permissions=True)
+    return catalog.revision_view(record)
+
+
+@frappe.whitelist(methods=["POST"])
+def link(document: str, target_doctype: str, target_name: str, revision=None, relation="Related"):
+    return {"name": catalog.link(document, target_doctype, target_name, revision, relation)}
+
+
+@frappe.whitelist(methods=["GET"])
+def read_revision(revision: str, representation: str = "original"):
+    from document_management.managed import version_content
+
+    record = frappe.get_doc(c.REVISION, revision)
+    require_revision(record)
+    if representation == "original":
+        filename, content = read_original(record)
+        content_type = "application/octet-stream"
+        disposition = "attachment"
+    elif representation == "preview":
+        version = version_content(record.document, record.source_version_id)
+        if version["preview_url"]:
+            file_id = frappe.db.get_value("File", {"file_url": version["preview_url"]}, "name")
+            if not file_id:
+                frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
+            preview = frappe.get_doc("File", file_id)
+            if (
+                preview.attached_to_doctype != "Document Version"
+                or preview.attached_to_name != record.source_version_id
+            ):
+                frappe.throw(_("The preview does not match this revision."), frappe.PermissionError)
+            filename, content = preview.file_name, preview.get_managed_content()
+        else:
+            filename, content = read_original(record)
+        if not content.startswith(b"%PDF-"):
+            frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
+        content_type = "application/pdf"
+        disposition = "inline"
+    else:
+        frappe.throw(_("Unknown document representation."))
+    response = Response(content, content_type=content_type)
+    response.headers["Content-Disposition"] = (
+        f"{disposition}; filename=document{PurePath(filename).suffix.lower()}; filename*=UTF-8''{quote(filename)}"
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "sandbox"
+    return response
+
+
+@frappe.whitelist(methods=["POST"])
+def retry_processing(revision: str):
+    from document_management.managed import enqueue_version_processing
+
+    parent, record = lock_revision(revision)
+    require_document(parent, "edit")
+    require_revision(record, parent=parent)
+    enqueue_version_processing(record.document, record.source_version_id, retry=True)

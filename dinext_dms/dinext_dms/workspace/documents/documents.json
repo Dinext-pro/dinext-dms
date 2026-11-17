@@ -1,0 +1,35 @@
+{
+ "doctype": "Workspace",
+ "module": "Dinext DMS",
+ "name": "Documents",
+ "label": "Documents",
+ "title": "Documents",
+ "public": 1,
+ "icon": "folder-normal",
+ "hide_custom": 0,
+ "content": "[{\"id\":\"dinext-dms-library\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Document Library\",\"col\":4}}]",
+ "shortcuts": [
+  {
+   "label": "Document Library",
+   "type": "Page",
+   "link_to": "dinext-documents"
+  }
+ ],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Dinext DMS Reader"
+  },
+  {
+   "role": "Dinext DMS Editor"
+  },
+  {
+   "role": "Dinext DMS Registrar"
+  },
+  {
+   "role": "Dinext DMS Approver"
+  }
+ ]
+}

@@ -1,0 +1,81 @@
+{
+ "doctype": "DocType",
+ "module": "Dinext DMS",
+ "name": "Dinext Document Reference",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "document",
+  "target_doctype",
+  "target_name",
+  "target_creation",
+  "revision",
+  "relation",
+  "reference_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "document",
+   "label": "Document",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Document",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "target_doctype",
+   "label": "Reference Type",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "DocType",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_name",
+   "label": "Reference",
+   "fieldtype": "Dynamic Link",
+   "read_only": 1,
+   "options": "target_doctype",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_creation",
+   "label": "Reference Creation",
+   "fieldtype": "Datetime",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "revision",
+   "label": "Pinned Revision",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Dinext Document Revision"
+  },
+  {
+   "fieldname": "relation",
+   "label": "Relationship",
+   "fieldtype": "Select",
+   "read_only": 1,
+   "options": "Related\nEvidence",
+   "reqd": 1
+  },
+  {
+   "fieldname": "reference_key",
+   "label": "Reference Identity",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "unique": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}

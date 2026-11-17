@@ -1,0 +1,171 @@
+from unittest.mock import patch
+
+import frappe
+from dinext_common.workflow_approval.api import vote
+from frappe.tests.utils import FrappeTestCase
+
+from dinext_dms import api, approvals, catalog
+from dinext_dms import constants as c
+from dinext_dms.ingestion import ingest
+from dinext_dms.revisions import register_archive
+from dinext_dms.tests.fixtures import (
+    ARCHIVE_CATEGORY,
+    AUTHOR,
+    COMPANY,
+    CONTROLLED_CATEGORY,
+    READER,
+    RESTRICTED,
+    REVIEWER_1,
+    REVIEWER_2,
+    seed,
+)
+
+
+class TestDocumentUseCases(FrappeTestCase):
+    def setUp(self):
+        frappe.set_user("Administrator")
+        seed()
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+
+    def make_revision(
+        self,
+        *,
+        document=None,
+        content=b"Dinext archive acceptance",
+        number="A-100",
+        controlled=False,
+        operation=None,
+    ):
+        frappe.set_user(AUTHOR)
+        return ingest(
+            title="Acceptance agreement" if controlled else "Acceptance scan",
+            document_number=number,
+            operation_id=operation or self.request_id(),
+            filename="acceptance.txt",
+            content=content,
+            document=document,
+            company=COMPANY if not document else None,
+            category=(CONTROLLED_CATEGORY if controlled else ARCHIVE_CATEGORY) if not document else None,
+            management_mode=(c.CONTROLLED if controlled else c.ARCHIVE) if not document else None,
+        )
+
+    def request_id(self):
+        return frappe.generate_hash(length=25)
+
+    def test_archive_registration_access_and_replay(self):
+        operation = self.request_id()
+        draft = self.make_revision(operation=operation)
+        self.assertEqual(self.make_revision(operation=operation).name, draft.name)
+        with self.assertRaises(frappe.ValidationError):
+            self.make_revision(operation=operation, number="different")
+        registered = register_archive(draft.name, self.request_id())
+        self.assertEqual(registered.workflow_state, c.REGISTERED)
+        self.assertEqual(catalog.detail(draft.document)["effective"]["name"], draft.name)
+        self.assertFalse(
+            frappe.db.exists("Workflow Task", {"reference_doctype": c.REVISION, "reference_name": draft.name})
+        )
+
+        frappe.set_user(READER)
+        self.assertEqual(api.read_revision(draft.name).get_data(), b"Dinext archive acceptance")
+        original = frappe.get_doc("File", draft.original_file)
+        self.assertFalse(frappe.has_permission("File", "read", doc=original))
+        with self.assertRaises(frappe.PermissionError):
+            frappe.set_user(RESTRICTED)
+            api.read_revision(draft.name)
+
+    def test_parallel_approval_publishes_once_and_pins_original(self):
+        original = self.make_revision(controlled=True)
+        requested = approvals.request_review(original.name, self.request_id())
+        self.assertEqual(requested.workflow_state, c.PENDING)
+        self._vote(original.name, REVIEWER_1)
+        self.assertFalse(frappe.db.get_value(c.DOCUMENT, original.document, c.EFFECTIVE))
+        self._vote(original.name, REVIEWER_2)
+        self.assertEqual(frappe.db.get_value(c.DOCUMENT, original.document, c.EFFECTIVE), original.name)
+
+        next_revision = self.make_revision(document=original.document, controlled=True, number="A-101")
+        self.assertEqual(next_revision.original_file, original.original_file)
+        self.assertEqual(next_revision.source_version_id, original.source_version_id)
+        self.assertNotEqual(next_revision.content_fingerprint, original.content_fingerprint)
+        approvals.request_review(next_revision.name, self.request_id())
+        frappe.set_user(READER)
+        self.assertEqual(catalog.detail(original.document)["effective"]["name"], original.name)
+        self.assertIsNone(catalog.detail(original.document)["working"])
+        with self.assertRaises(frappe.PermissionError):
+            api.read_revision(next_revision.name)
+        self._vote(next_revision.name, REVIEWER_1, c.REJECT_ACTION)
+        self.assertEqual(frappe.db.get_value(c.REVISION, next_revision.name, "workflow_state"), c.REJECTED)
+        self.assertEqual(frappe.db.get_value(c.REVISION, next_revision.name, "review_requested"), 0)
+        self.assertEqual(frappe.db.get_value(c.DOCUMENT, original.document, c.EFFECTIVE), original.name)
+        successor = self.make_revision(document=original.document, controlled=True, number="A-102")
+        self.assertEqual(successor.predecessor, next_revision.name)
+
+    def test_identical_bytes_in_separate_documents_have_independent_files(self):
+        first = self.make_revision()
+        second = self.make_revision()
+        self.assertEqual(first.original_sha256, second.original_sha256)
+        self.assertNotEqual(first.original_file, second.original_file)
+        paths = [frappe.db.get_value("File", row.original_file, "file_url") for row in (first, second)]
+        self.assertNotEqual(*paths)
+
+    def test_publication_failure_keeps_the_previous_effective_revision(self):
+        first = self.make_revision(controlled=True)
+        approvals.request_review(first.name, self.request_id())
+        self._vote(first.name, REVIEWER_1)
+        self._vote(first.name, REVIEWER_2)
+        second = self.make_revision(document=first.document, controlled=True, content=b"New material")
+        approvals.request_review(second.name, self.request_id())
+        self._vote(second.name, REVIEWER_1)
+
+        with patch(
+            "dinext_dms.revisions.verify_snapshot", side_effect=frappe.ValidationError("Acceptance failure")
+        ):
+            result = self._vote(second.name, REVIEWER_2)
+
+        self.assertFalse(result["transitioned"])
+        self.assertEqual(frappe.db.get_value(c.DOCUMENT, first.document, c.EFFECTIVE), first.name)
+        self.assertEqual(frappe.db.get_value(c.REVISION, second.name, "workflow_state"), c.PENDING)
+        self.assertEqual(result["round_status"], "Conflicted")
+
+    def test_no_route_leaves_controlled_draft_working(self):
+        name = "DMS No Route " + self.request_id()
+        frappe.get_doc(
+            {
+                "doctype": c.CATEGORY,
+                "category_name": name,
+                c.CATEGORY_MODE: c.CONTROLLED,
+                c.CATEGORY_ROLE: c.READER,
+            }
+        ).insert()
+        frappe.set_user(AUTHOR)
+        revision = ingest(
+            title="Without a route",
+            operation_id=self.request_id(),
+            filename="pending.txt",
+            content=b"pending",
+            company=COMPANY,
+            category=name,
+            management_mode=c.CONTROLLED,
+        )
+        with self.assertRaises(frappe.ValidationError):
+            approvals.request_review(revision.name, self.request_id())
+        revision.reload()
+        self.assertEqual(revision.workflow_state, c.DRAFT)
+        self.assertFalse(revision.sealed_at)
+        self.assertEqual(frappe.db.get_value(c.DOCUMENT, revision.document, c.WORKING), revision.name)
+
+    def _vote(self, revision, user, action=c.APPROVE_ACTION):
+        frappe.set_user(user)
+        name = frappe.db.get_value(
+            "Workflow Task",
+            {
+                "reference_doctype": c.REVISION,
+                "reference_name": revision,
+                "approver": user,
+                "status": "Working",
+            },
+            "name",
+        )
+        self.assertTrue(name, "Approval must appear in the existing queue")
+        return vote(name, action=action, request_id=self.request_id(), comment="Decision for acceptance")

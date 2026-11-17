@@ -1,0 +1,119 @@
+A document listed as evidence is unavailable.,"Документ, закреплённый как основание решения, недоступен."
+A final revision cannot be reopened by its approval route.,Маршрут не может заново открыть завершённую редакцию.
+A new revision must start as a draft.,Новая редакция должна начинаться с черновика.
+A revision identifier cannot be changed.,Идентификатор редакции менять нельзя.
+A sealed revision cannot be reopened.,Зафиксированную редакцию нельзя снова открыть для правки.
+A valid request ID is required.,Укажите действительный идентификатор запроса.
+Add Reference,Добавить связь
+Add document evidence before submitting the invoice.,Добавьте документы-основания до проведения счёта.
+All Documents,Все документы
+Approve Document Revision,Утвердить редакцию
+Archive,Архив
+Configure a Dinext approval route for this document category.,Настройте маршрут согласования Dinext для этой категории.
+Configure one Request Document Review action for the revision author.,Настройте одно действие отправки редакции на согласование для её автора.
+Controlled,Управляемый документ
+Create a new revision after returning this document for rework.,После возврата на доработку создайте новую редакцию.
+Create a new revision to change the file or its approval details.,"Чтобы изменить файл или согласуемые реквизиты, создайте новую редакцию."
+Create the document category first.,Сначала создайте категорию документа.
+Dinext Category Access Role,Роль доступа к категории Dinext
+Dinext Document Mode,Режим документа Dinext
+Dinext Document Reference,Связь документа Dinext
+Dinext Document Revision,Редакция документа Dinext
+Dinext approvals are unavailable on this site.,На этом сайте согласования Dinext недоступны.
+Dinext did not start the review. Check the configured approval route.,Dinext не запустил согласование. Проверьте настройки маршрута.
+Discard Draft,Отказаться от черновика
+Discard this working revision?,Отказаться от этой рабочей редакции?
+Document Library,Реестр документов
+Document Mode,Режим документа
+Document Number,Номер документа
+Document revisions are kept with their approval history.,Редакции хранятся вместе с историей согласования.
+Document view,Вид документов
+Documents,Документы
+Download Original,Скачать оригинал
+Effective Documents,Действующие документы
+Effective Revision,Действующая редакция
+Evidence,Основание решения
+Evidence must be registered or approved.,В качестве основания можно выбрать зарегистрированную или утверждённую редакцию.
+Evidence must refer to a specific revision.,Закрепите конкретную редакцию как основание решения.
+Finish or discard the working revision before creating another.,Сначала завершите работу с текущей редакцией или откажитесь от неё.
+Install the Dinext Platform managed file support before enabling DMS.,Перед включением DMS установите версию платформы Dinext с поддержкой управляемых файлов.
+Keep approval decisions with the sealed revision.,Решения по согласованию хранятся вместе с зафиксированной редакцией.
+Loading…,Загрузка…
+New Document,Новый документ
+New Revision,Новая редакция
+No documents found.,Документы не найдены.
+Only a controlled draft can be submitted.,На согласование можно отправить только черновик управляемого документа.
+Only a draft can be discarded.,Отказаться можно только от черновика.
+Only an archive draft can be registered.,Зарегистрировать можно только черновик архивного документа.
+Only archive registration can publish this revision.,Эта редакция станет действующей после регистрации в архиве.
+Only the author can submit this revision.,Отправить редакцию может её автор.
+Only the final Dinext approval can publish this revision.,Эта редакция станет действующей после итогового согласования.
+Open Revision,Открыть редакцию
+Original File,Оригинал
+Pending Approval,На согласовании
+Pinned Revision,Закреплённая редакция
+Preview PDF,Предпросмотр PDF
+Previous Revision,Предыдущая редакция
+Primary Context,Основная карточка
+Primary Context Type,Тип основной карточки
+Processing Errors,Ошибки обработки
+Reference Type,Тип связанной карточки
+Register,Зарегистрировать
+Registered,Зарегистрирована
+Reject Document Revision,Отклонить редакцию
+Related,Связанный документ
+Related Documents,Связанные документы
+Related Records,Связанные карточки
+Request Document Review,Отправить редакцию на согласование
+Request Review,Отправить на согласование
+Reuse the previous original,Использовать прежний оригинал
+Revision History,История редакций
+Revision Number,Номер редакции
+Revision not found.,Редакция не найдена.
+Revision routes must require the Review Requested flag.,Маршрут должен запускаться только после отметки об отправке на согласование.
+Revision {0},Редакция {0}
+Save Draft,Сохранить черновик
+Save revision changes through the Documents page.,Сохраняйте изменения редакций через раздел «Документы».
+Seal the revision before taking a final decision.,Перед итоговым решением зафиксируйте редакцию.
+Sealed On,Зафиксирована
+Search documents,Поиск документов
+Select a complete business context.,Выберите тип и конкретную карточку.
+Select a document mode and a complete primary context.,Выберите режим документа и укажите основную карточку целиком.
+Select an original file.,Выберите файл оригинала.
+Select an original or reuse a revision of this document.,Загрузите оригинал или выберите существующую редакцию этого документа.
+The Office document package is unsupported.,Этот пакет Office не поддерживается.
+The approval route must reach Approved.,Маршрут должен вести к состоянию «Утверждена».
+The approval route must start in Draft and end in Approved without submission.,Маршрут должен начинаться с черновика и завершаться утверждением без проведения записи.
+The approval route must use the Dinext document roles.,Укажите в маршруте роли модуля «Документы Dinext».
+The content does not match the file extension.,Содержимое не соответствует расширению файла.
+The document category has too few eligible approvers.,Для этой категории недостаточно согласующих с нужными правами.
+The documents could not be opened.,Не удалось открыть документы.
+The original could not be saved. Check the file and your access.,Не удалось сохранить оригинал. Проверьте файл и доступ.
+The original does not match this revision.,Оригинал не соответствует редакции.
+The original must be between 1 byte and 25 MB.,Размер оригинала должен быть от 1 байта до 25 МБ.
+The preview does not match this revision.,Предпросмотр не соответствует этой редакции.
+The preview is not ready.,Предпросмотр ещё не готов.
+The revision does not belong to this document.,Эта редакция относится к другому документу.
+The saved content of this revision has changed.,Сохранённое содержимое редакции изменилось.
+The workflow must create a successor when rework is required.,При возврате на доработку создайте следующую редакцию.
+This approval requires the approver's own session.,Для этого решения согласующему нужно войти в свой аккаунт.
+This is no longer the working revision.,Эта редакция больше не является рабочей.
+This request ID was already used for different document details.,Этот идентификатор запроса уже использован с другими реквизитами документа.
+This revision already has a final decision.,По этой редакции уже принято итоговое решение.
+This revision is not awaiting an approval decision.,Эта редакция не ожидает решения по согласованию.
+Unknown document filter.,Неизвестный фильтр документов.
+Unknown document representation.,Неизвестный формат выдачи документа.
+"Upload a PDF, Office document, image or plain text file.","Загрузите PDF, файл Office, изображение или обычный текст."
+Use UTF-8 for plain text documents.,Сохраните текстовый файл в кодировке UTF‑8.
+Use the Documents page to change a revision.,Изменяйте редакцию через раздел «Документы».
+"Use the existing company, category and context for a new revision.","Для новой редакции используйте компанию, категорию и основную карточку документа."
+Withdraw Document Revision,Отозвать редакцию
+Withdrawn,Отозвана
+Working Revision,Рабочая редакция
+Working Revisions,Рабочие редакции
+You cannot add documents to this context.,У вас нет прав добавлять документы к этой карточке.
+You do not have access to approve this revision.,У вас нет прав согласовать эту редакцию.
+You do not have access to this context.,У вас нет доступа к этой карточке.
+You do not have access to this document.,У вас нет доступа к этому документу.
+You do not have access to this revision.,У вас нет доступа к этой редакции.
+{0} must contain valid text up to 140 characters.,Длина текста в поле «{0}» должна быть не более 140 символов.

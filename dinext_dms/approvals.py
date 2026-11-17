@@ -1,0 +1,200 @@
+"""Domain checks for the existing Dinext parallel approval engine."""
+
+import frappe
+from frappe import _
+from frappe.model.workflow import has_approval_access, is_transition_condition_satisfied
+from frappe.utils import get_url_to_form, now_datetime
+
+from dinext_dms import constants as c
+from dinext_dms.access import document_allowed, permission_user, require_revision, roles
+from dinext_dms.ingestion import validated_operation
+from dinext_dms.revisions import (
+    allow_revision_write,
+    assert_working,
+    lock_revision,
+    require_workflow_editor,
+    verify_snapshot,
+)
+
+
+def lock_dependencies(doctype, name):
+    if doctype == c.REVISION:
+        parent = frappe.db.get_value(c.REVISION, name, "document")
+        if parent:
+            return [(c.DOCUMENT, parent)]
+    return []
+
+
+def _condition_for_user(transition, revision, user):
+    with permission_user(user):
+        return is_transition_condition_satisfied(transition, revision)
+
+
+def _matches_transition(transition, revision, user):
+    return (
+        transition.allowed in roles(user)
+        and has_approval_access(user, revision, transition)
+        and _condition_for_user(transition, revision, user)
+    )
+
+
+def active_candidate(revision, user):
+    from dinext_common.workflow_approval.scenarios.service import get_context
+
+    route = get_context(revision).get("workflow")
+    if not route:
+        return False
+    return any(
+        transition.state == revision.workflow_state and _matches_transition(transition, revision, user)
+        for transition in frappe.get_cached_doc("Workflow", route).transitions
+    )
+
+
+def request_review(revision, request_id):
+    from dinext_common.workflow_approval import api
+    from dinext_common.workflow_approval.lifecycle import is_engine_enabled
+    from dinext_common.workflow_approval.scenarios import service
+
+    parent, record = lock_revision(revision)
+    require_workflow_editor(parent, record)
+    require_revision(record, parent=parent)
+    key = validated_operation("review", request_id)
+    if record.review_key == key:
+        return record
+    assert_working(parent, record)
+    if record.management_mode != c.CONTROLLED or record.workflow_state != c.DRAFT or record.sealed_at:
+        frappe.throw(_("Only a controlled draft can be submitted."))
+    if not is_engine_enabled() or not service.is_ready():
+        frappe.throw(_("Dinext approvals are unavailable on this site."))
+    verify_snapshot(parent, record)
+    record.review_requested = 1
+    record.sealed_at = now_datetime()
+    record.review_key = key
+    route = service.select_workflow(record)
+    _require_route(record, parent, route)
+    with allow_revision_write():
+        record.save(ignore_permissions=True)
+    result = api.apply_workflow(
+        {"doctype": c.REVISION, "name": record.name},
+        c.REQUEST_REVIEW,
+        request_id=key,
+        workflow=route.name,
+    )
+    if not result.get("transitioned"):
+        frappe.throw(_("Dinext did not start the review. Check the configured approval route."))
+    return frappe.get_doc(c.REVISION, record.name)
+
+
+def _require_route(record, parent, route):
+    from dinext_common.workflow_approval.scenarios.service import select_workflow
+
+    if not route or route.workflow_state_field != "workflow_state":
+        frappe.throw(_("Configure a Dinext approval route for this document category."))
+    states = {state.state for state in route.states}
+    if (
+        not route.states
+        or route.states[0].state != c.DRAFT
+        or c.APPROVED not in states
+        or any(int(row.doc_status or 0) != 0 for row in route.states)
+    ):
+        frappe.throw(_("The approval route must start in Draft and end in Approved without submission."))
+    start = [
+        row
+        for row in route.transitions
+        if row.state == c.DRAFT
+        and row.action == c.REQUEST_REVIEW
+        and row.next_state == c.PENDING
+        and (row.custom_parallel_approval_policy or "Any") == "Any"
+        and _matches_transition(row, record, frappe.session.user)
+    ]
+    if len(start) != 1:
+        frappe.throw(_("Configure one Request Document Review action for the revision author."))
+    for row in route.transitions:
+        if row.state in c.TERMINAL or row.next_state == c.REGISTERED:
+            frappe.throw(_("A final revision cannot be reopened by its approval route."))
+        if row.state != c.DRAFT:
+            expected_role = c.EDITOR if row.next_state == c.WITHDRAWN else c.APPROVER
+            if row.allowed != expected_role:
+                frappe.throw(_("The approval route must use the Dinext document roles."))
+    paths = {c.PENDING}
+    while c.APPROVED not in paths:
+        following = {row.next_state for row in route.transitions if row.state in paths}
+        if not following.difference(paths):
+            frappe.throw(_("The approval route must reach Approved."))
+        paths.update(following)
+    probe = frappe.get_doc(record.as_dict())
+    probe.review_requested = 0
+    for state in c.TERMINAL | {c.DRAFT}:
+        probe.workflow_state = state
+        if select_workflow(probe):
+            frappe.throw(_("Revision routes must require the Review Requested flag."))
+    probe.review_requested = 1
+    probe.workflow_state = c.PENDING
+    _check_cohort(probe, parent, route)
+
+
+def _check_cohort(probe, parent, route):
+    from frappe.utils.user import get_users_with_role
+
+    possible = [
+        row
+        for row in route.transitions
+        if row.state == probe.workflow_state and row.next_state not in {c.DRAFT, c.REJECTED, c.WITHDRAWN}
+    ]
+    for transition in possible:
+        users = set(get_users_with_role(transition.allowed))
+        eligible = {
+            user
+            for user in users
+            if document_allowed(parent, user, "approve") and _matches_transition(transition, probe, user)
+        }
+        if transition.custom_parallel_approval_policy == "Minimum":
+            minimum = max(1, int(transition.custom_minimum_approvals or 1))
+        else:
+            minimum = 1
+        if len(eligible) >= minimum:
+            return
+    frappe.throw(_("The document category has too few eligible approvers."))
+
+
+def validate_vote(source, next_state):
+    if (frappe.session.data or {}).get("impersonated_by"):
+        frappe.throw(_("This approval requires the approver's own session."), frappe.PermissionError)
+    parent = frappe.get_doc(c.DOCUMENT, source.document, for_update=True)
+    assert_working(parent, source)
+    if source.management_mode != c.CONTROLLED or not source.review_requested or not source.sealed_at:
+        frappe.throw(_("This revision is not awaiting an approval decision."))
+    if source.workflow_state == c.DRAFT:
+        require_workflow_editor(parent, source)
+    elif next_state == c.WITHDRAWN:
+        require_workflow_editor(parent, source)
+    elif not document_allowed(parent, frappe.session.user, "approve"):
+        frappe.throw(_("You do not have access to approve this revision."), frappe.PermissionError)
+    if next_state == c.REGISTERED or next_state == c.DRAFT:
+        frappe.throw(_("Create a new revision after returning this document for rework."))
+    if next_state not in c.TERMINAL and source.workflow_state != c.DRAFT:
+        from dinext_common.workflow_approval.scenarios.service import get_context
+
+        route_name = get_context(source).get("workflow")
+        if not route_name:
+            frappe.throw(_("Configure a Dinext approval route for this document category."))
+        probe = frappe.get_doc(source.as_dict())
+        probe.workflow_state = next_state
+        _check_cohort(probe, parent, frappe.get_doc("Workflow", route_name))
+    verify_snapshot(parent, source)
+
+
+def email_context(task, source):
+    if source.doctype != c.REVISION:
+        return {}
+    return {
+        "document_link": get_url_to_form(c.REVISION, source.name),
+        "revision_number": source.revision_number,
+    }
+
+
+def retain_history(doc, method=None):
+    if doc.reference_doctype == c.REVISION and frappe.db.get_value(
+        c.REVISION, doc.reference_name, "sealed_at"
+    ):
+        frappe.throw(_("Keep approval decisions with the sealed revision."), frappe.PermissionError)

@@ -1,0 +1,16 @@
+{
+ "doctype": "Page",
+ "module": "Dinext DMS",
+ "name": "dinext-documents",
+ "page_name": "dinext-documents",
+ "title": "Documents",
+ "standard": "Yes",
+ "system_page": 0,
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Dinext DMS Reader"},
+  {"role": "Dinext DMS Editor"},
+  {"role": "Dinext DMS Registrar"},
+  {"role": "Dinext DMS Approver"}
+ ]
+}
