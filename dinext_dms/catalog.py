@@ -109,6 +109,12 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
     if relation not in {"Related", "Evidence"} or (relation == "Evidence" and not revision):
         frappe.throw(_("Evidence must refer to a specific revision."))
     if relation == "Evidence" and target_doctype == "Purchase Invoice":
+        from dinext_dms.evidence import EVIDENCE_FIELD
+
+        if not target.meta.has_field(EVIDENCE_FIELD):
+            frappe.throw(
+                _("Enable document evidence for purchase invoices before linking it to an approval.")
+            )
         target = frappe.get_doc(target_doctype, target_name, for_update=True)
         if target.docstatus != 0:
             frappe.throw(_("Add document evidence before submitting the invoice."))

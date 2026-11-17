@@ -10,7 +10,8 @@ EVIDENCE_FIELD = "custom_dinext_evidence_manifest"
 
 
 def set_invoice_evidence(invoice, method=None):
-    invoice.set(EVIDENCE_FIELD, invoice_evidence(invoice))
+    if invoice.meta.has_field(EVIDENCE_FIELD):
+        invoice.set(EVIDENCE_FIELD, invoice_evidence(invoice))
 
 
 def invoice_evidence(invoice):

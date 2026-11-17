@@ -35,6 +35,7 @@ Effective Revision,Действующая редакция
 Evidence,Основание решения
 Evidence must be registered or approved.,В качестве основания можно выбрать зарегистрированную или утверждённую редакцию.
 Evidence must refer to a specific revision.,Закрепите конкретную редакцию как основание решения.
+Enable document evidence for purchase invoices before linking it to an approval.,Включите документы-основания для входящих счетов перед добавлением связи для согласования.
 Finish or discard the working revision before creating another.,Сначала завершите работу с текущей редакцией или откажитесь от неё.
 Install the Dinext Platform managed file support before enabling DMS.,Перед включением DMS установите версию платформы Dinext с поддержкой управляемых файлов.
 Keep approval decisions with the sealed revision.,Решения по согласованию хранятся вместе с зафиксированной редакцией.

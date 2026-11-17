@@ -57,9 +57,10 @@ def configure():
             ]
     from dinext_dms.evidence import EVIDENCE_FIELD
 
-    fields["Purchase Invoice"] = [
-        _field(EVIDENCE_FIELD, "Document Evidence Manifest", "Long Text", permlevel=1)
-    ]
+    if frappe.conf.get("dinext_dms_invoice_evidence"):
+        fields["Purchase Invoice"] = [
+            _field(EVIDENCE_FIELD, "Document Evidence Manifest", "Long Text", permlevel=1)
+        ]
     create_custom_fields(fields, update=True)
     configure_version_uniqueness()
     configure_managed_global_search()
