@@ -7,10 +7,15 @@ from frappe import _
 from frappe.permissions import get_user_permissions
 
 from dinext_dms import constants as c
+from dinext_dms.attachment_sources import origin_allowed
 
 
 def roles(user):
     return set(frappe.get_roles(user)) if user not in (None, "Guest") else set()
+
+
+def can_import_attachments(user):
+    return user == "Administrator" or {c.EDITOR, c.REGISTRAR}.issubset(roles(user))
 
 
 @contextmanager
@@ -83,7 +88,7 @@ def document_allowed(document, user, purpose="read"):
     if not company_allowed(company, user):
         return False
     if not document.get(c.TARGET_DOCTYPE):
-        return not document.get(c.TARGET_NAME)
+        return not document.get(c.TARGET_NAME) and origin_allowed(document, None, user)
     target = check_target(
         document.get(c.TARGET_DOCTYPE),
         document.get(c.TARGET_NAME),
@@ -91,7 +96,8 @@ def document_allowed(document, user, purpose="read"):
         permission="write" if purpose == "edit" else "read",
         creation=document.get(c.TARGET_CREATION),
     )
-    return bool(target and target_company(target) in (None, company))
+    with permission_user(user):
+        return bool(target and target_company(target) in (None, company) and origin_allowed(document, target, user))
 
 
 def revision_allowed(revision, user, *, parent=None):

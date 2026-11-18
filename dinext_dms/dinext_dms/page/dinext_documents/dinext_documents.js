@@ -58,6 +58,7 @@
 			const renderId = this.renderId = (this.renderId || 0) + 1;
 			const documentName = frappe.get_route()[1];
 			this.root.replaceChildren(node("p", "text-muted", __("Loading…")));
+			this.page.clear_secondary_action();
 			try {
 				this.configuration ||= await method("options");
 				const data = documentName
@@ -82,6 +83,10 @@
 			this.page.set_title(__("Documents"));
 			if (this.configuration.can_create) {
 				this.page.set_primary_action(__("New Document"), () => this.upload());
+			}
+			if (this.configuration.can_import_attachments) {
+				this.page.set_secondary_action(__("Add from Dinext Attachments"),
+					() => frappe.set_route("dinext-attachments"));
 			}
 			const controls = node("form", "dinext-dms-actions");
 			const search = node("input", "form-control input-with-feedback dinext-dms-query");
@@ -143,6 +148,13 @@
 			if (data.effective) revisions.append(this.revisionCard(__("Effective Revision"), data.effective));
 			if (data.working) revisions.append(this.revisionCard(__("Working Revision"), data.working));
 			this.root.append(revisions);
+			if (data.primary_context) {
+				const { doctype, name } = data.primary_context;
+				const context = node("section", "dinext-dms-card");
+				context.append(node("h4", "", __("Primary Context")),
+					link(__(doctype) + " " + name, frappe.utils.get_form_link(doctype, name)));
+				this.root.append(context);
+			}
 			if (data.can_revise) this.page.set_primary_action(__("New Revision"), () => this.upload(data));
 			this.root.append(button(__("Add Reference"), () => this.addReference(data)));
 

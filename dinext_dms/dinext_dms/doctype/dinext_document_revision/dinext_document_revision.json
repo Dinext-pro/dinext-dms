@@ -28,7 +28,8 @@
   "ingest_fingerprint",
   "register_key",
   "review_key",
-  "source_evidence"
+  "source_evidence",
+  "source_attachment_key"
  ],
  "fields": [
   {
@@ -226,6 +227,15 @@
    "permlevel": 1,
    "hidden": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "source_attachment_key",
+   "label": "Source Attachment Key",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "unique": 1
   }
  ],
  "permissions": [

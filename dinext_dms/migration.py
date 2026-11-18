@@ -9,31 +9,19 @@ from frappe.core.doctype.file.file import has_permission as legacy_file_has_perm
 
 from dinext_dms import constants as c
 from dinext_dms.access import check_target, document_allowed, require_document, roles
-from dinext_dms.identity import canonical_json, fingerprint
+from dinext_dms.attachment_sources import (
+    find_registration,
+    local_attachment,
+    read_local_attachment,
+    source_evidence,
+    source_key,
+)
 from dinext_dms.ingestion import ingest, validate_upload
 from dinext_dms.revisions import register_archive
 
-MAPPING_FIELDS = (
-    "name",
-    "document",
-    "workflow_state",
-    "management_mode",
-    "category",
-    "company",
-    "primary_doctype",
-    "primary_name",
-    "primary_creation",
-)
-
 
 def _legacy_source(file, actor):
-    if (
-        file.is_folder
-        or not file.is_private
-        or not (file.file_url or "").startswith("/private/files/")
-        or file.attached_to_doctype not in c.TARGET_TYPES
-        or not file.attached_to_name
-    ):
+    if not file.is_private or not local_attachment(file):
         raise frappe.ValidationError("Select a private local File attached to a supported business record.")
     if not legacy_file_has_permission(file, "read", user=actor):
         raise frappe.PermissionError("You cannot read this attachment.")
@@ -45,22 +33,12 @@ def _legacy_source(file, actor):
 
 
 def _read_original(file):
-    path = Path(file.get_full_path()).resolve()
-    private_root = Path(frappe.get_site_path("private", "files")).resolve()
-    if not path.is_relative_to(private_root) or not path.is_file():
-        raise frappe.ValidationError("The original must be a local private file.")
-    with path.open("rb") as source:
-        content = source.read(c.MAX_FILE_SIZE + 1)
+    content = read_local_attachment(file)
     return validate_upload(file.file_name, content), content
 
 
-def _migration_mapping(evidence, company, category, target):
-    mapping = frappe.db.get_value(
-        c.REVISION,
-        {"source_evidence": evidence},
-        MAPPING_FIELDS,
-        as_dict=True,
-    )
+def _migration_mapping(source, company, category, target, digest):
+    mapping = find_registration(source)
     if mapping and (
         mapping.management_mode != c.ARCHIVE
         or mapping.category != category
@@ -73,6 +51,8 @@ def _migration_mapping(evidence, company, category, target):
         raise frappe.ValidationError(
             "This attachment already has a migration record for another destination."
         )
+    if mapping and mapping.original_sha256 and mapping.original_sha256 != digest:
+        raise frappe.ValidationError("This attachment changed after the previous migration.")
     return mapping
 
 
@@ -96,19 +76,13 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             raise frappe.PermissionError("The destination would grant access beyond the original attachment.")
 
     filename, content = _read_original(source)
-    provenance = {
-        "source_type": "File",
-        "site": frappe.local.site,
-        "file": source.name,
-        "creation": str(source.creation),
-        "sha256": hashlib.sha256(content).hexdigest(),
-    }
-    evidence = canonical_json(provenance)
-    mapping = _migration_mapping(evidence, company, category, target)
+    digest = hashlib.sha256(content).hexdigest()
+    evidence = source_evidence(source, digest)
+    mapping = _migration_mapping(source, company, category, target, digest)
     result = {
         "source_file": source.name,
-        "sha256": provenance["sha256"],
-        "file_creation": provenance["creation"],
+        "sha256": digest,
+        "file_creation": str(source.creation),
         "target_doctype": target.doctype,
         "target_name": target.name,
     }
@@ -121,7 +95,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
         }
     if dry_run:
         return {**result, "status": "eligible"}
-    request_id = f"legacy-file-{fingerprint(provenance)}"
+    request_id = f"legacy-file-{hashlib.sha256(evidence.encode()).hexdigest()}"
     if not mapping:
         mapping = ingest(
             filename=filename,
@@ -134,6 +108,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             primary_doctype=target.doctype,
             primary_name=target.name,
             source_evidence=evidence,
+            source_attachment_key=source_key(source),
         )
     registered = register_archive(mapping.name, request_id)
     return {**result, "status": "registered", "document": registered.document, "revision": registered.name}

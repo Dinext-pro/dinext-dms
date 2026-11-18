@@ -73,3 +73,14 @@ def seed(password=None):
             update_password(user, password)
     create_controlled_workflow(name="DMS Acceptance All", category=CONTROLLED_CATEGORY)
     return {"company": COMPANY, "archive": ARCHIVE_CATEGORY, "controlled": CONTROLLED_CATEGORY}
+
+
+def seed_attachment_project(title="DMS Acceptance Attachment Source"):
+    if not frappe.conf.allow_tests:
+        frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
+    frappe.only_for("System Manager")
+    name = frappe.db.get_value("Project", {"project_name": title, "company": COMPANY})
+    if not name:
+        name = frappe.get_doc({"doctype": "Project", "project_name": title, "company": COMPANY}).insert().name
+    frappe.share.add("Project", name, AUTHOR, read=1, write=1)
+    return name

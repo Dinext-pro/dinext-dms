@@ -1,0 +1,147 @@
+.dinext-attachments {
+	display: grid;
+	gap: var(--margin-md, 16px);
+	padding: var(--padding-md, 16px);
+}
+
+.dinext-attachments-panel {
+	display: grid;
+	gap: var(--margin-md, 16px);
+	padding: var(--padding-md, 16px);
+	background: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md, 8px);
+	min-width: 0;
+}
+
+.dinext-attachments-panel[hidden],
+.dinext-attachments-filter-form[hidden] {
+	display: none;
+}
+
+.dinext-attachments-panel h4,
+.dinext-attachments-panel p {
+	margin: 0;
+}
+
+.dinext-attachments-field {
+	display: block;
+	min-width: 0;
+	margin: 0;
+	font-weight: normal;
+}
+
+.dinext-attachments-field > .control-label {
+	display: block;
+	margin-bottom: var(--margin-xs, 4px);
+}
+
+.dinext-attachments-source {
+	max-width: 320px;
+}
+
+.dinext-attachments-filter-form {
+	display: grid;
+	justify-items: start;
+	gap: var(--margin-md, 16px);
+}
+
+.dinext-attachments-filters,
+.dinext-attachments-destinations {
+	display: grid;
+	width: 100%;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+	gap: var(--margin-sm, 8px) var(--margin-md, 16px);
+}
+
+.dinext-attachments-filters .frappe-control {
+	min-width: 0;
+}
+
+.dinext-attachments-filters .form-group {
+	margin: 0;
+}
+
+[data-theme="dark"] .dinext-attachments-field input[type="date"] {
+	color-scheme: dark;
+}
+
+.dinext-attachments-toolbar,
+.dinext-attachments-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--margin-sm, 8px) var(--margin-md, 16px);
+}
+
+.dinext-attachments-toolbar {
+	justify-content: space-between;
+}
+
+.dinext-attachments-table {
+	overflow-x: auto;
+}
+
+.dinext-attachments-table table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.dinext-attachments-list table {
+	min-width: 640px;
+}
+
+.dinext-attachments-table th,
+.dinext-attachments-table td {
+	text-align: start;
+	vertical-align: middle;
+	padding: var(--padding-sm, 8px);
+	border-bottom: 1px solid var(--border-color);
+}
+
+.dinext-attachments-table th {
+	color: var(--text-muted);
+	font-size: var(--text-sm, 12px);
+	font-weight: var(--weight-semibold, 600);
+	background: var(--subtle-fg);
+}
+
+.dinext-attachments-table tbody tr:last-child td {
+	border-bottom: 0;
+}
+
+.dinext-attachments-table td {
+	overflow-wrap: anywhere;
+}
+
+.dinext-attachments-name {
+	font-weight: var(--weight-semibold, 600);
+}
+
+.dinext-attachments-table a {
+	color: var(--text-color);
+	text-decoration: underline;
+}
+
+.dinext-attachments-pager {
+	justify-content: flex-end;
+	margin-top: var(--margin-md, 16px);
+}
+
+.dinext-attachments-confirm {
+	display: grid;
+	gap: var(--margin-md, 16px);
+}
+
+.dinext-attachments-confirm .dinext-attachments-table {
+	max-height: 42vh;
+	overflow: auto;
+}
+
+.dinext-attachments-error {
+	color: var(--alert-text-danger);
+}
+
+.dinext-attachments-error:empty {
+	display: none;
+}

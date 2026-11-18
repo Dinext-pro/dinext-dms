@@ -14,7 +14,7 @@ from dinext_dms.access import check_target, require_document, require_revision, 
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.revisions import allow_revision_write, snapshot
 
-_ALLOWED = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
+ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
 _SIGNATURES = {
     ".pdf": (b"%PDF-",),
     ".png": (b"\x89PNG\r\n\x1a\n",),
@@ -39,7 +39,7 @@ def validate_upload(filename, content):
         not filename
         or len(filename) > 180
         or any(ord(char) < 32 for char in filename)
-        or extension not in _ALLOWED
+        or extension not in ALLOWED_EXTENSIONS
     ):
         frappe.throw(_("Upload a PDF, Office document, image or plain text file."))
     if not content or len(content) > c.MAX_FILE_SIZE:
@@ -96,6 +96,7 @@ def ingest(
     primary_doctype=None,
     primary_name=None,
     source_evidence=None,
+    source_attachment_key=None,
 ):
     from document_management.managed import append_version
 
@@ -105,21 +106,22 @@ def ingest(
     title = _plain_text(title, "Title", required=True)
     number = _plain_text(document_number, "Document Number")
     original_hash = hashlib.sha256(content).hexdigest()
-    parameters = fingerprint(
-        [
-            document,
-            company,
-            category,
-            management_mode,
-            primary_doctype,
-            primary_name,
-            filename,
-            original_hash,
-            title,
-            number,
-            source_evidence,
-        ]
-    )
+    details = [
+        document,
+        company,
+        category,
+        management_mode,
+        primary_doctype,
+        primary_name,
+        filename,
+        original_hash,
+        title,
+        number,
+        source_evidence,
+    ]
+    if source_attachment_key:
+        details.append(source_attachment_key)
+    parameters = fingerprint(details)
     # Serialize retransmissions before allocating a second Document or blob.
     frappe.db.get_value("User", actor, "name", for_update=True)
     duplicate = frappe.db.get_value(c.REVISION, {"ingest_key": key}, "name", for_update=True)
@@ -203,6 +205,7 @@ def ingest(
             "ingest_key": key,
             "ingest_fingerprint": parameters,
             "source_evidence": source_evidence,
+            "source_attachment_key": source_attachment_key,
         }
     )
     with allow_revision_write():

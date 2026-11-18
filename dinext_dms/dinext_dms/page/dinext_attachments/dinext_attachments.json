@@ -1,0 +1,13 @@
+{
+ "doctype": "Page",
+ "module": "Dinext DMS",
+ "name": "dinext-attachments",
+ "page_name": "dinext-attachments",
+ "title": "Dinext Attachments",
+ "standard": "Yes",
+ "system_page": 0,
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Dinext DMS Registrar"}
+ ]
+}

@@ -1,31 +1,9 @@
+import { login, visitDesk } from "../support/desk";
+
 const api = "/api/method/dinext_dms.api.";
-const author = "dms-editor@example.test";
 const company = "DMS Acceptance Company";
 const archive = "DMS Acceptance Archive";
 const controlled = "DMS Acceptance Controlled";
-let deskVisits = 0;
-
-function login(user = author) {
-	cy.clearAllCookies();
-	cy.request({
-		method: "POST", url: "/api/method/login", log: false,
-		body: { usr: user, pwd: Cypress.env("dmsPassword") },
-	});
-}
-
-function visitDesk(path) {
-	const controls = ["replies", "timeline", "comment"];
-	const prefix = "comment_" + ++deskVisits + "_";
-	for (const name of controls) {
-		cy.intercept("GET", "**/assets/frappe_comment_xt/js/controls/" + name + ".js*").as(prefix + name);
-	}
-	cy.visit(path);
-	cy.document().then((doc) => {
-		if (doc.querySelector('script[src*="/assets/frappe_comment_xt/js/frappe_comment_xt.js"]')) {
-			cy.wait(controls.map((name) => "@" + prefix + name));
-		}
-	});
-}
 
 function newDraft(title, category) {
 	visitDesk("/app/dinext-documents");

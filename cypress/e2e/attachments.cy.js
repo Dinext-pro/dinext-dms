@@ -1,0 +1,191 @@
+import { login, visitDesk } from "../support/desk";
+
+const api = "/api/method/dinext_dms.attachments.";
+const sourceType = "Project";
+const company = Cypress.env("attachmentCompany") || "DMS Acceptance Company";
+const category = Cypress.env("attachmentCategory") || "DMS Acceptance Archive";
+const sourceField = '.dinext-attachments [data-fieldname="source_doctype"] select';
+const fileRow = ".dinext-attachments-list tbody tr";
+const confirm = ".modal:visible .dinext-attachments-confirm";
+const results = ".dinext-attachments-results";
+
+function upload(filename, content, sourceRecord) {
+	return cy.window().then(async (win) => {
+		const data = new win.FormData();
+		data.set("doctype", sourceType);
+		data.set("docname", sourceRecord);
+		data.set("is_private", "1");
+		data.set("file", new win.File([content], filename));
+		const response = await win.fetch("/api/method/upload_file", {
+			method: "POST",
+			headers: { "X-Frappe-CSRF-Token": win.frappe.csrf_token },
+			body: data,
+		});
+		const result = await response.json();
+		expect(response.status, `upload ${filename} (${result.exc_type || "File"})`).to.eq(200);
+		return result.message;
+	});
+}
+
+function list(prefix) {
+	cy.get(sourceField).select(sourceType);
+	cy.get('.dinext-attachments [data-fieldname="project"]').should("be.visible");
+	cy.get('.dinext-attachments [data-fieldname="search"] input').type(prefix);
+	cy.contains(".dinext-attachments button", "Apply Filters").click();
+}
+
+function candidates(prefix, sourceRecord) {
+	return cy.request({
+		url: api + "candidates",
+		qs: { source_doctype: sourceType, filters: JSON.stringify({ search: prefix, record: sourceRecord }) },
+	}).its("body.message.items");
+}
+
+function screenshot(name) {
+	if (Cypress.env("captureAttachmentEvidence")) {
+		cy.screenshot(name, { capture: "viewport", overwrite: true });
+	}
+}
+
+describe("Dinext attachment registration", () => {
+	beforeEach(() => {
+		login();
+		visitDesk("/app/dinext-documents");
+		cy.contains(".page-actions button", "Add from Dinext Attachments").should("be.visible");
+	});
+
+	it("filters and previews attached files without registering them on cancel", () => {
+		const sourceRecord = Cypress.env("attachmentBrowseSource");
+		expect(sourceRecord, "synthetic browsing Project").to.be.a("string").and.not.be.empty;
+		const prefix = `D42-${Date.now().toString(36)}`;
+		const filename = `План опрессовки линии D-42 ${prefix}.txt`;
+		const unsupported = `Показания манометра линии D-42 ${prefix}.csv`;
+		const content = `Поднять давление в линии D-42 до 5 бар и записать показания через 15 минут. Партия ${prefix}.`;
+		upload(filename, content, sourceRecord);
+		upload(unsupported, "plan,synthetic", sourceRecord);
+		cy.intercept("POST", api + "register_selected").as("register");
+		cy.contains(".page-actions button", "Add from Dinext Attachments").click();
+		cy.location("pathname").should("eq", "/app/dinext-attachments");
+		cy.get(sourceField).should("have.value", "");
+		cy.get('.dinext-attachments [data-fieldname="search"]').should("not.exist");
+		cy.get(sourceField).select("Customer");
+		cy.get('.dinext-attachments [data-fieldname="record"]').should("be.visible");
+		cy.get('.dinext-attachments [data-fieldname="project"]').should("not.exist");
+
+		list(prefix);
+		const format = '.dinext-attachments [data-fieldname="format"] select';
+		cy.get(format).select("txt");
+		cy.contains(".dinext-attachments button", "Apply Filters").click();
+		cy.contains(fileRow, filename).should("be.visible");
+		cy.contains(fileRow, unsupported).should("not.exist");
+		cy.get(format).select("");
+		cy.contains(".dinext-attachments button", "Apply Filters").click();
+		cy.contains(fileRow, unsupported).within(() => {
+			cy.contains("Unsupported Format").should("be.visible");
+			cy.get('input[type="checkbox"]').should("be.disabled");
+		});
+		cy.contains(fileRow, filename).within(() => {
+			cy.contains(sourceRecord).should("be.visible");
+			cy.contains("a", "Preview Attachment").should("have.attr", "target", "_blank")
+				.invoke("attr", "href").then((url) => {
+					cy.request(url).then(({ body, headers }) => {
+						expect(body).to.eq(content);
+						expect(headers["content-disposition"]).to.match(/^inline(?:;|$)/i);
+					});
+				});
+			cy.get('input[type="checkbox"]').check();
+		});
+		cy.window().then((win) => win.frappe.ui.set_theme("dark"));
+		cy.get("html").should("have.attr", "data-theme", "dark");
+		cy.contains(fileRow, filename).should("be.visible");
+		cy.window().then((win) => win.frappe.ui.set_theme("light"));
+		cy.get("html").should("have.attr", "data-theme", "light");
+		screenshot("01-attachment-filters-and-list");
+		cy.contains(".dinext-attachments button", "Review Selection").click();
+		cy.get(confirm).within(() => {
+			cy.contains(filename).should("be.visible");
+			cy.contains(sourceRecord).should("be.visible");
+			cy.contains(unsupported).should("not.exist");
+		});
+		cy.contains(".modal:visible button", "Cancel").click();
+		cy.get(confirm).should("not.exist");
+		cy.get("@register.all").should("have.length", 0);
+		candidates(prefix, sourceRecord).then((items) => {
+			expect(items.find((item) => item.filename === filename).state).to.eq("available");
+		});
+	});
+
+	it("shows per-file registration results and preserves the source attachment", () => {
+		const sourceRecord = Cypress.env("attachmentSource");
+		expect(sourceRecord, "synthetic registration Project").to.be.a("string").and.not.be.empty;
+		const prefix = `D42-${Date.now().toString(36)}`;
+		const title = `Акт обследования насосной линии D-42 ${prefix}`;
+		const filename = `${title}.txt`;
+		const invalid = `Лист замеров линии D-42 ${prefix}.txt`;
+		const unselected = `Журнал обслуживания линии D-42 ${prefix}.txt`;
+		const content = [
+			"Акт обследования насосной линии D-42",
+			"Осмотр провели 18.11.2026 на насосной станции.",
+			"Давление составило 4,8 бар, температура корпуса достигла 43 °C.",
+			"На плановом обслуживании нужно заменить уплотнение насоса.",
+			`Номер тестовой партии ${prefix}.`,
+		].join("\n");
+		upload(filename, content, sourceRecord).as("sourceFile", { type: "static" });
+		upload(invalid, Uint8Array.of(0xff, 0xfe, 0xff), sourceRecord);
+		upload(unselected, `Supplement for ${prefix}`, sourceRecord);
+
+		cy.contains(".page-actions button", "Add from Dinext Attachments").click();
+		list(prefix);
+		cy.contains(fileRow, filename).find('input[type="checkbox"]').check();
+		cy.contains(fileRow, invalid).find('input[type="checkbox"]').check();
+		cy.contains(fileRow, unselected).find('input[type="checkbox"]').should("not.be.checked");
+		cy.contains(".dinext-attachments button", "Review Selection").click();
+		cy.get(confirm).within(() => {
+			cy.contains(filename).should("be.visible");
+			cy.contains(invalid).should("be.visible");
+			cy.contains(unselected).should("not.exist");
+		});
+		cy.contains(".modal:visible button", "Register Selected Attachments").should("be.disabled");
+		cy.get('.modal:visible [data-fieldname="company"] select').select(company);
+		cy.get('.modal:visible [data-fieldname="category"] select').should("not.contain", "DMS Acceptance Controlled");
+		cy.get('.modal:visible [data-fieldname="category"] select').select(category);
+		cy.contains(".modal:visible button", "Register Selected Attachments").click();
+		cy.contains(`${results} tbody tr`, invalid).within(() => {
+			cy.contains("Registration Failed").should("be.visible");
+			cy.contains("Use UTF-8 for plain text documents.").should("be.visible");
+			cy.get("a").should("not.exist");
+		});
+		cy.contains(`${results} tbody tr`, filename).within(() => {
+			cy.contains("Added to Archive").should("be.visible");
+			cy.contains("a", "Open Document").should("be.visible");
+		});
+		cy.get(results).should("not.contain", unselected);
+		screenshot("02-attachment-registration-result");
+
+		candidates(prefix, sourceRecord).then((items) => {
+			expect(items.find((item) => item.filename === unselected).state).to.eq("available");
+			expect(items.find((item) => item.filename === filename).state).to.eq("registered");
+		});
+		cy.get("@sourceFile").then((original) => {
+			cy.request("/api/resource/File/" + encodeURIComponent(original.name))
+				.its("body.data").should("include", {
+					attached_to_doctype: sourceType,
+					attached_to_name: sourceRecord,
+					file_url: original.file_url,
+					is_private: 1,
+				});
+			cy.request(original.file_url).its("body").should("eq", content);
+		});
+		cy.contains(`${results} tbody tr`, filename).contains("a", "Open Document").click();
+		cy.get(".page-title").contains(title).should("be.visible");
+		cy.get(".dinext-dms-card").contains("Effective Revision").should("be.visible");
+		cy.get(".dinext-dms-card").contains("Revision 1 · Registered").should("be.visible");
+		cy.get(".dinext-dms-card").contains("Primary Context").should("be.visible");
+		cy.get(".dinext-dms-card").contains("a", `${sourceType} ${sourceRecord}`).should("be.visible");
+		cy.get(".dinext-dms-card").contains("a", "Download Original").invoke("attr", "href").then((url) => {
+			cy.request(url).its("body").should("eq", content);
+		});
+		screenshot("03-registered-attachment-document");
+	});
+
+});

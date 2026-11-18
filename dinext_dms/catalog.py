@@ -65,6 +65,11 @@ def detail(name):
 
     return {
         "name": parent.name,
+        "primary_context": (
+            {"doctype": parent.get(c.TARGET_DOCTYPE), "name": parent.get(c.TARGET_NAME)}
+            if parent.get(c.TARGET_DOCTYPE)
+            else None
+        ),
         "mode": parent.get(c.MANAGEMENT_MODE),
         "company": parent.get(c.COMPANY),
         "category": parent.category,
@@ -161,6 +166,7 @@ def options():
     ]
     return {
         "can_create": user == "Administrator" or c.EDITOR in user_roles,
+        "can_import_attachments": user == "Administrator" or {c.EDITOR, c.REGISTRAR}.issubset(user_roles),
         "categories": categories,
         "companies": [
             name

@@ -118,3 +118,73 @@ You do not have access to this context.,У вас нет доступа к эт�
 You do not have access to this document.,У вас нет доступа к этому документу.
 You do not have access to this revision.,У вас нет доступа к этой редакции.
 {0} must contain valid text up to 140 characters.,Длина текста в поле «{0}» должна быть не более 140 символов.
+Actions,Действия
+Add from Dinext Attachments,Добавить из вложений Dinext
+Added From,Дата добавления с
+Added On,Добавлено
+Added Through,Дата добавления по
+Added to Archive,Добавлено в архив
+All Formats,Все форматы
+Already Registered,Уже зарегистрировано
+Apply Filters,Применить фильтры
+Archive Category,Категория архива
+Archive Company,Компания для архива
+Attachment Name,Имя файла
+Attachment registration is unavailable.,Регистрация вложений недоступна.
+Attachments,Вложения,Dinext Attachment Registration
+Attachments could not be loaded.,Не удалось загрузить вложения.
+Cancel,Отмена
+Choose a source record type to find attachments.,"Выберите тип исходной записи, чтобы найти вложения."
+Clear Selection,Снять выделение
+Dinext Attachments,Вложения Dinext
+Download Attachment,Скачать вложение
+File,Файл
+File Format,Формат файла
+Next,Далее
+No archive destinations are available.,Нет доступной компании или категории архива.
+No attachments match these filters.,По этим фильтрам вложения не найдены.
+Open Document,Открыть документ
+Preview Attachment,Предпросмотр
+Previous,Назад,Dinext Attachment Registration
+Ready to Register,Готово к регистрации
+Register Selected Attachments,Зарегистрировать выбранные вложения
+Registering…,Регистрация…
+Registration Failed,Не удалось зарегистрировать
+Registration Results,Результаты регистрации
+Registration Status,Статус регистрации
+Registration Unavailable,Регистрация недоступна
+Registration could not be confirmed. Try again.,Не удалось подтвердить регистрацию. Повторите попытку.
+Result,Результат
+Retry,Повторить
+Review Attachment Registration,Проверьте выбранные вложения
+Review Selection,Проверить выбор
+Select,Выбор,Dinext Attachment Registration
+Select a category,Выберите категорию
+Select a company,Выберите компанию
+Select a record type,Выберите тип записи
+Select {0},Выбрать {0}
+Skipped,Пропущено
+Source Record,Исходная запись
+Source Record Type,Тип исходной записи
+Unsupported Format,Формат не поддерживается
+{0} selected,Выбрано {0}
+{0} selected (batch limit),Выбрано {0} вложений. Достигнут предел за один раз.
+You cannot register existing attachments.,У вас нет права регистрировать существующие вложения.
+Choose a supported source document type.,Выберите поддерживаемый тип исходной записи.
+Use the filters available for this source document type.,Используйте фильтры для выбранного типа записи.
+Choose an available file format.,Выберите формат файла из списка.
+Choose a valid range of attachment dates.,Проверьте диапазон дат вложений.
+You can no longer access this attachment.,Вложение больше недоступно.
+The attachment changed. Refresh the list and select it again.,Вложение изменилось. Обновите список и выберите его заново.
+Invalid attachment page.,Не удалось открыть страницу вложений.
+The original attachment could not be read.,Не удалось прочитать исходное вложение.
+The attachment contents no longer match the source File.,Содержимое вложения изменилось после записи File.
+Choose an attachment from the list.,Выберите вложение из списка.
+You can no longer register this attachment.,Вложение больше нельзя зарегистрировать.
+This attachment is already registered.,Это вложение уже зарегистрировано.
+Registered in the archive.,Зарегистрировано в архиве.
+Choose a company and archive category you can register in.,Выберите компанию и архивную категорию с правом регистрации.
+Select between 1 and {0} different attachments.,Выберите от одного до {0} разных вложений.
+Check the file and archive registration settings.,Проверьте файл и параметры регистрации в архиве.
+Registration could not be completed. Try again.,Не удалось зарегистрировать вложение. Повторите попытку.
+The original must be a local attachment.,Можно использовать только вложения с этого сайта.

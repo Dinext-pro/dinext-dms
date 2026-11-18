@@ -45,6 +45,7 @@ class TestLegacyMigration(TestCase):
         self.enterContext(patch.object(frappe, "get_doc", return_value=self.file))
         self.db = Mock()
         self.db.get_value.side_effect = lambda doctype, *args, **kwargs: 1 if doctype == "User" else None
+        self.db.get_values.return_value = []
         self.enterContext(patch.object(frappe, "db", new=self.db))
         self.ingest = self.enterContext(patch.object(migration, "ingest"))
         self.register = self.enterContext(patch.object(migration, "register_archive"))

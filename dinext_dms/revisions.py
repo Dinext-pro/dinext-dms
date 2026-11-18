@@ -118,6 +118,7 @@ def validate_revision(revision):
         "primary_name",
         "primary_creation",
         "source_evidence",
+        "source_attachment_key",
     )
     if any(revision.get(field) != old.get(field) for field in protected):
         frappe.throw(_("Create a new revision to change the file or its approval details."))
