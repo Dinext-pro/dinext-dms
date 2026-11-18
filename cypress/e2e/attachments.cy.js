@@ -160,6 +160,7 @@ describe("Dinext attachment registration", () => {
 			cy.contains("a", "Open Document").should("be.visible");
 		});
 		cy.get(results).should("not.contain", unselected);
+		cy.get(".modal-backdrop").should("not.exist");
 		screenshot("02-attachment-registration-result");
 
 		candidates(prefix, sourceRecord).then((items) => {
