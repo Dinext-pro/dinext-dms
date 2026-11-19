@@ -39,7 +39,6 @@ TARGET_CREATION = "custom_primary_creation"
 EFFECTIVE = "custom_effective_revision"
 WORKING = "custom_working_revision"
 CATEGORY_MODE = "custom_dinext_mode"
-CATEGORY_ROLE = "custom_dinext_access_role"
 
 REQUEST_REVIEW = "Request Document Review"
 APPROVE_ACTION = "Approve Document Revision"

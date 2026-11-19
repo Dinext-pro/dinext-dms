@@ -67,6 +67,20 @@ def target_company(target):
     return None
 
 
+def allowed_category_mode(name, user, user_roles):
+    if not name:
+        return None
+    category = frappe.get_cached_value(c.CATEGORY, name, [c.CATEGORY_MODE, "roles_with_access"])
+    if not category:
+        return None
+    mode, allowed_roles = category
+    if mode in c.MODES and (
+        user == "Administrator" or any(row.role in user_roles for row in allowed_roles or ())
+    ):
+        return mode
+    return None
+
+
 def document_allowed(document, user, purpose="read"):
     if not user or user == "Guest" or not document.get(c.MANAGEMENT_MODE) or document.is_deleted:
         return False
@@ -79,10 +93,7 @@ def document_allowed(document, user, purpose="read"):
     }[purpose]
     if user != "Administrator" and not expected.intersection(user_roles):
         return False
-    category = frappe.get_cached_value(c.CATEGORY, document.category, [c.CATEGORY_MODE, c.CATEGORY_ROLE])
-    if not category or category[0] != document.get(c.MANAGEMENT_MODE):
-        return False
-    if user != "Administrator" and (not category[1] or category[1] not in user_roles):
+    if allowed_category_mode(document.category, user, user_roles) != document.get(c.MANAGEMENT_MODE):
         return False
     company = document.get(c.COMPANY)
     if not company_allowed(company, user):

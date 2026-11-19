@@ -37,9 +37,6 @@ def configure():
                 read_only=0,
                 hidden=0,
             ),
-            _field(
-                c.CATEGORY_ROLE, "Dinext Category Access Role", "Link", options="Role", read_only=0, hidden=0
-            ),
         ],
     }
     for doctype in ("Project", "Task", "Contract", "CRM Deal"):

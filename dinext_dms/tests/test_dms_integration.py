@@ -135,7 +135,7 @@ class TestDocumentUseCases(FrappeTestCase):
                 "doctype": c.CATEGORY,
                 "category_name": name,
                 c.CATEGORY_MODE: c.CONTROLLED,
-                c.CATEGORY_ROLE: c.READER,
+                "roles_with_access": [{"role": c.READER}],
             }
         ).insert()
         frappe.set_user(AUTHOR)

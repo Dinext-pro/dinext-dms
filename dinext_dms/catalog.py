@@ -5,6 +5,7 @@ from frappe import _
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
+    allowed_category_mode,
     check_target,
     company_allowed,
     document_allowed,
@@ -156,14 +157,12 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
 def options():
     user = frappe.session.user
     user_roles = roles(user)
-    categories = [
-        {"name": row.name, "mode": row.get(c.CATEGORY_MODE)}
-        for row in frappe.get_all(
-            c.CATEGORY, fields=["name", c.CATEGORY_MODE, c.CATEGORY_ROLE], order_by="name"
-        )
-        if row.get(c.CATEGORY_MODE) in c.MODES
-        and (user == "Administrator" or row.get(c.CATEGORY_ROLE) in user_roles)
-    ]
+    categories = []
+    for name in frappe.get_all(
+        c.CATEGORY, filters={c.CATEGORY_MODE: ["in", c.MODES]}, pluck="name", order_by="name"
+    ):
+        if mode := allowed_category_mode(name, user, user_roles):
+            categories.append({"name": name, "mode": mode})
     return {
         "can_create": user == "Administrator" or c.EDITOR in user_roles,
         "can_import_attachments": user == "Administrator" or {c.EDITOR, c.REGISTRAR}.issubset(user_roles),

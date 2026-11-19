@@ -39,7 +39,7 @@ def seed(password=None):
                     "doctype": c.CATEGORY,
                     "category_name": name,
                     c.CATEGORY_MODE: mode,
-                    c.CATEGORY_ROLE: c.READER,
+                    "roles_with_access": [{"role": c.READER}],
                 }
             ).insert()
     for user, assignments in (
