@@ -1,67 +1,60 @@
 import { login, visitDesk } from "../support/desk";
 
 const api = "/api/method/dinext_dms.api.";
-const company = "DMS Acceptance Company";
-const archive = "DMS Acceptance Archive";
-const controlled = "DMS Acceptance Controlled";
+const consolePath = "/app/document-management-console";
+const sidebar = ".paperless-sidebar";
+const revision = sidebar + " .managed-revision option:checked";
+const fixture = Cypress.env("documentConsole") || {};
+const company = fixture.company || "DMS Acceptance Company";
+const archive = fixture.archive || "DMS Acceptance Archive";
+const controlled = fixture.controlled || "DMS Acceptance Controlled";
 
 function newDraft(title, category) {
-	visitDesk("/app/dinext-documents");
-	cy.get(".page-actions").contains("New Document").click();
+	visitDesk(consolePath);
+	cy.contains(".paperless-toolbar button", "New Document").click();
 	cy.get(".modal:visible").within(() => {
 		cy.get('[data-fieldname="title"] input').type(title);
 		cy.get('[data-fieldname="category"] select').select(category);
 		cy.get('[data-fieldname="company"] select').select(company);
+		if (fixture.project) {
+			cy.get('[data-fieldname="primary_doctype"] select').select("Project");
+			cy.window().then((win) => win.cur_dialog.fields_dict.primary_name.set_value(fixture.project));
+		}
 		cy.get('input[type="file"]').selectFile({
-			contents: Cypress.Buffer.from("Synthetic archive file for Cypress"),
+			contents: Cypress.Buffer.from("Synthetic console document " + title),
 			fileName: "acceptance.txt",
 			mimeType: "text/plain",
 		});
 		cy.contains("button", "Save Draft").click();
 	});
-	cy.get(".dinext-dms-card").contains("Working Revision").should("be.visible");
+	cy.get(revision).should("contain", "Working Revision");
 }
 
-describe("Dinext documents", () => {
+describe("Dinext document actions in the native console", () => {
 	beforeEach(() => login());
 
-	it("registers a scanned document in the archive", () => {
-		const title = "Archive acceptance " + Date.now();
+	it("registers a document in the archive and finds it from the console", () => {
+		const title = "Archive console " + Date.now();
 		newDraft(title, archive);
-		cy.get(".dinext-dms-card").contains("button", "Register").click();
-		cy.get(".dinext-dms-card").contains("Effective Revision").should("be.visible");
-		cy.get(".dinext-dms-card").contains("Revision 1 · Registered").should("be.visible");
-		cy.get(".dinext-dms-card").contains("a", "Download Original").invoke("attr", "href").then((url) => {
-			cy.request(url).its("body").should("eq", "Synthetic archive file for Cypress");
+		cy.get(sidebar).contains("button", "Register").click();
+		cy.get(revision).should("contain", "Effective Revision").and("contain", "Revision 1 · Registered");
+		cy.get(sidebar).contains("a", "Download Original File").invoke("attr", "href").then((url) => {
+			cy.request(url).its("body").should("eq", "Synthetic console document " + title);
 		});
-		cy.contains("button", "All Documents").click();
-		cy.get(".dinext-dms-query").type(title);
-		cy.get(".dinext-dms-actions").contains("button", "Search").click();
-		cy.get(".dinext-dms-list-row").contains(title).should("be.visible");
+		cy.get(sidebar + " .btn-close-sidebar").click();
+		cy.get(".paperless-toolbar .search-box input").type(title);
+		cy.get(".paperless-card .doc-title").contains(title).should("be.visible");
 	});
 
 	it("sends a fixed revision to the existing approval queue", () => {
-		newDraft("Controlled acceptance " + Date.now(), controlled);
-		cy.get(".dinext-dms-card").contains("button", "Request Review").click();
-		cy.get(".dinext-dms-card").contains("Revision 1 · Pending Approval").should("be.visible");
-		cy.get(".dinext-dms-card[data-revision]").invoke("attr", "data-revision").then((revision) => {
-			cy.get(".dinext-dms-card").contains("a", "Open Revision").should("have.attr", "href",
-				"/app/dinext-document-revision/" + revision);
-			login("dms-reviewer-1@example.test");
-			visitDesk("/app/dinext-document-revision/" + revision);
+		newDraft("Controlled console " + Date.now(), controlled);
+		cy.get(sidebar).contains("button", "Request Review").click();
+		cy.get(revision).should("contain", "Revision 1 · Pending Approval");
+		cy.get(sidebar + " select").invoke("val").then((revisionId) => {
+			login(fixture.reviewer || "dms-reviewer-1@example.test");
+			visitDesk("/app/dinext-document-revision/" + revisionId);
 			cy.contains("Download Original").should("be.visible");
-			cy.request(api + "read_revision?revision=" + revision).its("status").should("eq", 200);
+			cy.request(api + "read_revision?revision=" + encodeURIComponent(revisionId)).its("status").should("eq", 200);
 		});
-	});
-
-	it("keeps the document workspace usable when switching the Desk theme", () => {
-		visitDesk("/app/dinext-documents");
-		cy.get(".dinext-dms-query").should("be.visible");
-		cy.window().then((win) => win.frappe.ui.set_theme("dark"));
-		cy.get("html").should("have.attr", "data-theme", "dark");
-		cy.get(".dinext-dms-actions").contains("button", "Search").should("be.visible");
-		cy.window().then((win) => win.frappe.ui.set_theme("light"));
-		cy.get("html").should("have.attr", "data-theme", "light");
-		cy.get(".dinext-dms-query").type("Archive").should("have.value", "Archive");
 	});
 });

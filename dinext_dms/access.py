@@ -50,6 +50,7 @@ def check_target(doctype, name, *, user, permission="read", creation=None):
     try:
         target = frappe.get_doc(doctype, name)
     except frappe.DoesNotExistError:
+        frappe.clear_last_message()
         return None
     if creation is not None and str(target.creation) != str(creation):
         return None

@@ -60,7 +60,10 @@
 	}
 
 	function documentLink(name) {
-		return link(__("Open Document"), "/app/dinext-documents/" + encodeURIComponent(name));
+		const url = "/app/document-management-console?" + new URLSearchParams({ document: name });
+		const anchor = link(__("Open Document"), url);
+		anchor.addEventListener("click", (event) => event.stopPropagation());
+		return anchor;
 	}
 
 	function sourceLabel(item) {
@@ -89,7 +92,7 @@
 			this.page = frappe.ui.make_app_page({
 				parent: wrapper, title: __("Dinext Attachments"), single_column: true,
 			});
-			this.page.set_secondary_action(__("All Documents"), () => frappe.set_route("dinext-documents"));
+			this.page.set_secondary_action(__("All Documents"), () => frappe.set_route("document-management-console"));
 			this.root = node("section", "dinext-attachments");
 			this.page.main.get(0).append(this.root);
 			this.selected = new Map();

@@ -28,10 +28,14 @@ function upload(filename, content, sourceRecord) {
 }
 
 function list(prefix) {
+	cy.intercept({ method: "GET", pathname: api + "candidates" }, (request) => {
+		if (String(request.query.filters || "").includes(prefix)) request.alias = "attachmentSearch";
+	});
 	cy.get(sourceField).select(sourceType);
 	cy.get('.dinext-attachments [data-fieldname="project"]').should("be.visible");
-	cy.get('.dinext-attachments [data-fieldname="search"] input').type(prefix);
-	cy.contains(".dinext-attachments button", "Apply Filters").click();
+	cy.get('.dinext-attachments [data-fieldname="search"] input').clear().type(prefix).should("have.value", prefix);
+	cy.get(".dinext-attachments-filter-form").submit();
+	cy.wait("@attachmentSearch").its("response.statusCode").should("eq", 200);
 }
 
 function candidates(prefix, sourceRecord) {
@@ -50,8 +54,8 @@ function screenshot(name) {
 describe("Dinext attachment registration", () => {
 	beforeEach(() => {
 		login();
-		visitDesk("/app/dinext-documents");
-		cy.contains(".page-actions button", "Add from Dinext Attachments").should("be.visible");
+		visitDesk("/app/document-management-console");
+		cy.contains(".paperless-toolbar button", "Add from Dinext Attachments").should("be.visible");
 	});
 
 	it("filters and previews attached files without registering them on cancel", () => {
@@ -64,7 +68,7 @@ describe("Dinext attachment registration", () => {
 		upload(filename, content, sourceRecord);
 		upload(unsupported, "plan,synthetic", sourceRecord);
 		cy.intercept("POST", api + "register_selected").as("register");
-		cy.contains(".page-actions button", "Add from Dinext Attachments").click();
+		cy.contains(".paperless-toolbar button", "Add from Dinext Attachments").click();
 		cy.location("pathname").should("eq", "/app/dinext-attachments");
 		cy.get(sourceField).should("have.value", "");
 		cy.get('.dinext-attachments [data-fieldname="search"]').should("not.exist");
@@ -134,7 +138,7 @@ describe("Dinext attachment registration", () => {
 		upload(invalid, Uint8Array.of(0xff, 0xfe, 0xff), sourceRecord);
 		upload(unselected, `Supplement for ${prefix}`, sourceRecord);
 
-		cy.contains(".page-actions button", "Add from Dinext Attachments").click();
+		cy.contains(".paperless-toolbar button", "Add from Dinext Attachments").click();
 		list(prefix);
 		cy.contains(fileRow, filename).find('input[type="checkbox"]').check();
 		cy.contains(fileRow, invalid).find('input[type="checkbox"]').check();
@@ -178,12 +182,12 @@ describe("Dinext attachment registration", () => {
 			cy.request(original.file_url).its("body").should("eq", content);
 		});
 		cy.contains(`${results} tbody tr`, filename).contains("a", "Open Document").click();
-		cy.get(".page-title").contains(title).should("be.visible");
-		cy.get(".dinext-dms-card").contains("Effective Revision").should("be.visible");
-		cy.get(".dinext-dms-card").contains("Revision 1 · Registered").should("be.visible");
-		cy.get(".dinext-dms-card").contains("Primary Context").should("be.visible");
-		cy.get(".dinext-dms-card").contains("a", `${sourceType} ${sourceRecord}`).should("be.visible");
-		cy.get(".dinext-dms-card").contains("a", "Download Original").invoke("attr", "href").then((url) => {
+		cy.location("pathname").should("eq", "/app/document-management-console");
+		cy.get(".paperless-sidebar .sidebar-header").contains(title).should("be.visible");
+		cy.get(".paperless-sidebar .managed-revision option:checked")
+			.should("contain", "Revision 1 · Registered").and("contain", "Effective Revision");
+		cy.get(".paperless-sidebar").contains("a", `${sourceType}: ${sourceRecord}`).should("be.visible");
+		cy.get(".paperless-sidebar").contains("a", "Download Original File").invoke("attr", "href").then((url) => {
 			cy.request(url).its("body").should("eq", content);
 		});
 		screenshot("03-registered-attachment-document");

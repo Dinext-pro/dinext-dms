@@ -17,6 +17,8 @@ from dinext_dms.access import (
 )
 from dinext_dms.identity import fingerprint
 
+SCOPES = {"effective", "working", "archive", "processing_errors"}
+
 
 def revision_view(revision):
     return {
@@ -212,10 +214,12 @@ def list_documents(
     target_doctype=None,
     target_name=None,
     start=0,
+    categories=(),
+    tags=(),
 ):
     from document_management.managed import version_content
 
-    if scope not in {"effective", "working", "archive", "processing_errors"}:
+    if scope not in SCOPES:
         frappe.throw(_("Unknown document filter."))
     if bool(target_doctype) != bool(target_name):
         frappe.throw(_("Select a complete business context."))
@@ -229,6 +233,8 @@ def list_documents(
         filters[c.COMPANY] = company
     if category:
         filters["category"] = category
+    elif categories:
+        filters["category"] = ("in", categories)
     if references is not None:
         if not references:
             return {"items": [], "next": None}
@@ -236,6 +242,7 @@ def list_documents(
     cursor = 0
     visible = 0
     results = []
+    required_tags = set(tags)
     needle = str(query or "").strip().casefold()[:180]
     hits = {}
     if needle and scope != "working":
@@ -255,6 +262,8 @@ def list_documents(
         for name in rows:
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user):
+                continue
+            if required_tags and not required_tags.issubset(row.tag for row in parent.tags):
                 continue
             selected = parent.get(c.WORKING if scope == "working" else c.EFFECTIVE)
             options_ = references[name] if references is not None else [None]

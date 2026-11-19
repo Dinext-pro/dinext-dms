@@ -37,3 +37,4 @@ doctype_js = {
 
 
 document_management_managed_version_processed = ["dinext_dms.search.index_processed_version"]
+document_management_console_provider = "/assets/dinext_dms/js/document_console.js"

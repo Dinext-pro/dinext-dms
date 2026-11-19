@@ -188,3 +188,34 @@ Select between 1 and {0} different attachments.,Выберите от одног
 Check the file and archive registration settings.,Проверьте файл и параметры регистрации в архиве.
 Registration could not be completed. Try again.,Не удалось зарегистрировать вложение. Повторите попытку.
 The original must be a local attachment.,Можно использовать только вложения с этого сайта.
+Document Management Console,Консоль управления документами
+All Companies,Все компании
+All Categories,Все категории
+All Tags,Все теги
+Select Tags,Выбрать теги
+Grid View,Плитка
+List Cards,Карточки
+Table View,Таблица
+Search documents...,Поиск документов…
+Saved views,Сохранённые представления
+Save current view,Сохранить представление
+Delete saved view,Удалить представление
+View name,Название представления
+View saved,Представление сохранено
+Delete this saved view?,Удалить это представление?
+Reset Filters,Сбросить фильтры
+Edit Tags,Изменить теги
+One or more tags are unavailable.,Некоторые теги недоступны.
+One or more saved filters are unavailable.,Некоторые сохранённые фильтры недоступны.
+Invalid document filters.,Проверьте фильтры документов.
+You do not have access to document views.,У вас нет доступа к представлениям документов.
+Enter a valid view name.,Укажите название представления.
+Saved view is unavailable.,Представление недоступно.
+The view could not be saved.,Не удалось сохранить представление.
+The view could not be deleted.,Не удалось удалить представление.
+The document console could not be loaded.,Не удалось загрузить консоль документов.
+Document is unavailable.,Документ недоступен.
+PDF preview is unavailable.,Предпросмотр PDF недоступен.
+The document could not be updated. Check your access and try again.,Проверьте права доступа и повторите изменение документа.
+Download Original File,Скачать оригинал
+Retry Processing,Повторить обработку

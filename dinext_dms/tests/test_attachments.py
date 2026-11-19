@@ -5,7 +5,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import getdate
 from frappe.utils.file_manager import save_file
 
-from dinext_dms import api, attachments, catalog
+from dinext_dms import api, attachments, catalog, console
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
@@ -15,7 +15,7 @@ from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER,
 class TestAttachmentRegistration(FrappeTestCase):
     def setUp(self):
         frappe.set_user("Administrator")
-        seed()
+        seed(with_workflow=False)
         self.project = seed_attachment_project(f"DMS attachment {frappe.generate_hash(length=10)}")
         self.content = "Акт обследования. Заказ 4712. Срок 30 ноября.".encode()
         self.file = save_file("acceptance-act.txt", self.content, "Project", self.project, is_private=1)
@@ -119,6 +119,8 @@ class TestAttachmentRegistration(FrappeTestCase):
         frappe.db.set_value("File", original.name, "attached_to_name", moved_to)
         with self.assertRaises(frappe.PermissionError):
             catalog.detail(result["document"])
+        with self.assertRaises(frappe.DoesNotExistError):
+            console.get_document(result["document"])
         self.assertTrue(frappe.db.exists(c.REVISION, revision.name))
 
     def test_public_attachment_still_requires_business_record_access(self):
