@@ -3,7 +3,7 @@
  "module": "Dinext DMS",
  "name": "Documents",
  "label": "Documents",
- "title": "Documents",
+ "title": "My Documents",
  "public": 1,
  "icon": "folder-normal",
  "hide_custom": 0,

@@ -4,6 +4,7 @@ import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from dinext_dms import constants as c
+from dinext_dms.navigation import configure_navigation
 
 
 def configure():
@@ -61,6 +62,7 @@ def configure():
     create_custom_fields(fields, update=True)
     configure_version_uniqueness()
     configure_managed_global_search()
+    configure_navigation()
 
 
 def _field(fieldname, label, fieldtype, **options):

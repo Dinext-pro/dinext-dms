@@ -38,3 +38,10 @@ doctype_js = {
 
 document_management_managed_version_processed = ["dinext_dms.search.index_processed_version"]
 document_management_console_provider = "/assets/dinext_dms/js/document_console.js"
+
+dinext_settings_workspace_children = ["Document Management"]
+app_include_js = ["/assets/dinext_dms/js/document_navigation.js"]
+override_whitelisted_methods = {
+    "dinext_common.workspace_hub.get_workspace_hub": "dinext_dms.navigation.get_workspace_hub",
+    "dinext_common.workspace_hub.get_dinext_hub": "dinext_dms.navigation.get_dinext_hub",
+}
