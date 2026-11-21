@@ -196,6 +196,34 @@ def list_documents(filters=None, start=0):
     return result
 
 
+def _approval_actions(revision, parent):
+    from dinext_common.workflow_approval.api import get_my_source_transitions
+
+    if (
+        not revision
+        or revision["state"] in c.TERMINAL | {c.DRAFT}
+        or (frappe.session.data or {}).get("impersonated_by")
+        or not document_allowed(parent, frappe.session.user, "approve")
+    ):
+        return []
+
+    name = revision["name"]
+    transitions = get_my_source_transitions(c.REVISION, [name]).get(name, [])
+    return [
+        {
+            "label": {
+                c.APPROVE_ACTION: _("Approve"),
+                c.REJECT_ACTION: _("Reject"),
+            }.get(transition["action"]) or _(transition["action"]),
+            "task_name": transition["targets"][0]["task_name"],
+            "transition_uuid": transition["transition_uuid"],
+            "comment_is_required": transition["comment_is_required"],
+        }
+        for transition in transitions
+        if transition["next_state"] not in {c.DRAFT, c.REGISTERED, c.WITHDRAWN}
+    ]
+
+
 @frappe.whitelist(methods=["GET"])
 def get_document(document: str):
     try:
@@ -204,6 +232,8 @@ def get_document(document: str):
         frappe.clear_last_message()
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
     parent = frappe.get_doc(c.DOCUMENT, result["name"])
+    if working := result["working"]:
+        working["approval_actions"] = _approval_actions(working, parent)
     result["can_edit_tags"] = document_allowed(parent, frappe.session.user, "edit")
     result["tags"] = _with_tags((parent.name,), _tag_options())[parent.name]
     _add_file_metadata(result["history"])

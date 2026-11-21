@@ -113,6 +113,12 @@ class TestDocumentUseCases(FrappeTestCase):
         filters = {"my_approvals": True, "categories": [CONTROLLED_CATEGORY], "company": COMPANY, "query": number}
 
         frappe.set_user(REVIEWER_1)
+        detail = console.get_document(pending.document)
+        self.assertNotIn("approval_actions", detail["effective"])
+        actions = {action["label"]: action for action in detail["working"]["approval_actions"]}
+        self.assertEqual(set(actions), {"Approve", "Reject"})
+        self.assertTrue(actions["Reject"]["comment_is_required"])
+        self.assertNotEqual(actions["Approve"]["transition_uuid"], actions["Reject"]["transition_uuid"])
         view = console.save_saved_view("My active approvals", filters)
         saved_filters = next(row["filters"] for row in console.list_saved_views() if row["name"] == view["name"])
         self.assertTrue(saved_filters["my_approvals"])
@@ -122,9 +128,12 @@ class TestDocumentUseCases(FrappeTestCase):
 
         frappe.set_user(READER)
         self.assertEqual(console.list_documents(filters)["items"], [])
+        self.assertIsNone(console.get_document(pending.document)["working"])
 
         self._vote(pending.name, REVIEWER_1)
         self.assertEqual(console.list_documents(saved_filters)["items"], [])
+        working = console.get_document(pending.document)["working"]
+        self.assertFalse(working and working["approval_actions"])
         frappe.set_user(REVIEWER_2)
         self.assertEqual([item["name"] for item in console.list_documents(filters)["items"]], [pending.name])
 

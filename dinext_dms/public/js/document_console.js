@@ -172,6 +172,29 @@
 		dialog.show();
 	}
 
+	function vote(action, detail, revision, afterSave) {
+		let lastComment, requestId;
+		showDialog(action.label, [
+			{ fieldtype: "Small Text", fieldname: "comment", label: __("Comment"), reqd: action.comment_is_required },
+		], action.label, async ({ comment }) => {
+			const text = (comment || "").trim();
+			if (!requestId || text !== lastComment) {
+				lastComment = text;
+				requestId = crypto.randomUUID();
+			}
+			await frappe.call({
+				method: "dinext_common.workflow_approval.api.vote",
+				type: "POST",
+				args: {
+					task_name: action.task_name, transition_uuid: action.transition_uuid,
+					comment: text, request_id: requestId,
+				},
+			});
+			frappe.show_alert({ message: __("Decision submitted."), indicator: "green" });
+			await afterSave(detail.name, revision.name);
+		}).show();
+	}
+
 	const operationIds = new Map();
 	function actions(settings, detail, revision, afterSave) {
 		const result = [];
@@ -183,6 +206,9 @@
 			operationIds.delete(key);
 			await afterSave(detail.name, revision.name);
 		};
+		for (const action of revision.approval_actions || []) {
+			add(`vote-${action.transition_uuid}`, action.label, () => vote(action, detail, revision, afterSave));
+		}
 		if (revision.can_register) add("register", __("Register"), mutate("register_archive_revision"));
 		if (revision.can_submit) add("review", __("Request Review"), mutate("request_review"));
 		if (detail.can_revise) add("new-revision", __("New Revision"), () => upload(settings, detail, afterSave));
