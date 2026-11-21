@@ -222,7 +222,6 @@
 		present,
 		actions,
 		newDocument: (settings, afterSave) => upload(settings, null, afterSave),
-		openAttachments: () => frappe.set_route("dinext-attachments"),
 		openApprovals: () => frappe.set_route("query-report", "My Approvals"),
 	};
 })();

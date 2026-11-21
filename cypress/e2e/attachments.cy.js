@@ -54,8 +54,8 @@ function screenshot(name) {
 describe("Dinext attachment registration", () => {
 	beforeEach(() => {
 		login();
-		visitDesk("/app/document-management-console");
-		cy.contains(".paperless-toolbar button", "Add from Dinext Attachments").should("be.visible");
+		visitDesk("/app/document-management");
+		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").should("be.visible");
 	});
 
 	it("filters and previews attached files without registering them on cancel", () => {
@@ -68,7 +68,7 @@ describe("Dinext attachment registration", () => {
 		upload(filename, content, sourceRecord);
 		upload(unsupported, "plan,synthetic", sourceRecord);
 		cy.intercept("POST", api + "register_selected").as("register");
-		cy.contains(".paperless-toolbar button", "Add from Dinext Attachments").click();
+		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
 		cy.location("pathname").should("eq", "/app/dinext-attachments");
 		cy.get(sourceField).should("have.value", "");
 		cy.get('.dinext-attachments [data-fieldname="search"]').should("not.exist");
@@ -138,7 +138,7 @@ describe("Dinext attachment registration", () => {
 		upload(invalid, Uint8Array.of(0xff, 0xfe, 0xff), sourceRecord);
 		upload(unselected, `Supplement for ${prefix}`, sourceRecord);
 
-		cy.contains(".paperless-toolbar button", "Add from Dinext Attachments").click();
+		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
 		list(prefix);
 		cy.contains(fileRow, filename).find('input[type="checkbox"]').check();
 		cy.contains(fileRow, invalid).find('input[type="checkbox"]').check();

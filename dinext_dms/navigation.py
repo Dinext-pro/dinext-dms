@@ -2,13 +2,18 @@
 
 import frappe
 from dinext_common import workspace_hub
+from document_management.managed import is_enabled
 from dinext_common.setup.hub_catalog import DINEXT_HUB_SETTINGS, SETTINGS_HUB_SETTINGS, register_hub_items
 from dinext_common.setup.workspace import ensure_default_dinext_hub_settings, nest_settings_children
-from frappe.desk.desktop import get_workspace_sidebar_items
+from frappe.desk import desktop
+
+from dinext_dms.access import can_import_attachments
 
 DOCUMENTS_WORKSPACE = "Documents"
 SETTINGS_WORKSPACE = "Document Management"
 CONSOLE_ROUTE = "/app/document-management-console"
+ATTACHMENT_PAGE = "dinext-attachments"
+ATTACHMENT_SHORTCUT = "Add from Dinext Attachments"
 
 
 def configure_navigation():
@@ -19,6 +24,7 @@ def configure_navigation():
 
     ensure_default_dinext_hub_settings()
     nest_settings_children()
+    _configure_attachment_shortcut()
     _register_card(
         DINEXT_HUB_SETTINGS,
         {
@@ -41,6 +47,46 @@ def configure_navigation():
             "icon": "folder-normal",
         },
     )
+
+
+def _configure_attachment_shortcut():
+    workspace_name = frappe.db.get_value("Workspace", SETTINGS_WORKSPACE, "name", for_update=True)
+    if not workspace_name:
+        return
+
+    workspace = frappe.get_doc("Workspace", workspace_name)
+    shortcut = next((item for item in workspace.shortcuts if item.link_to == ATTACHMENT_PAGE), None)
+    if shortcut is None:
+        shortcut = workspace.append(
+            "shortcuts", {"type": "Page", "link_to": ATTACHMENT_PAGE, "label": ATTACHMENT_SHORTCUT}
+        )
+        shortcut.db_insert()
+        frappe.clear_document_cache("Workspace", workspace_name)
+
+    content = frappe.parse_json(workspace.content) or []
+    if not any(
+        block.get("type") == "shortcut" and block.get("data", {}).get("shortcut_name") == shortcut.label
+        for block in content
+    ):
+        content.insert(
+            0, {"id": "dinext-dms-import", "type": "shortcut", "data": {"shortcut_name": shortcut.label, "col": 4}}
+        )
+        frappe.db.set_value("Workspace", workspace_name, "content", frappe.as_json(content), update_modified=False)
+        frappe.clear_document_cache("Workspace", workspace_name)
+
+
+@frappe.whitelist()
+def get_desktop_page(page):
+    result = desktop.get_desktop_page(page)
+    if (
+        frappe.parse_json(page).get("name") == SETTINGS_WORKSPACE
+        and result.get("shortcuts")
+        and not (is_enabled() and can_import_attachments(frappe.session.user))
+    ):
+        result["shortcuts"]["items"] = [
+            item for item in result["shortcuts"]["items"] if item.get("link_to") != ATTACHMENT_PAGE
+        ]
+    return result
 
 
 def _register_card(hub_name, card):
@@ -73,7 +119,7 @@ def get_workspace_hub(settings_name=None):
         return payload
 
     # A Desk Page can accept direct links even when the catalog is absent from the sidebar.
-    pages = get_workspace_sidebar_items()["pages"]
+    pages = desktop.get_workspace_sidebar_items()["pages"]
     if any(page.get("name") == DOCUMENTS_WORKSPACE for page in pages):
         return payload
 

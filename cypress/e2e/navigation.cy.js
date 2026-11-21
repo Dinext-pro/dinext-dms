@@ -49,6 +49,25 @@ describe("Dinext DMS navigation", () => {
 			.should("contain.text", "Настраивайте категории и теги документов.");
 	});
 
+	it("opens attachment import from Document Management and no longer offers it in the console", () => {
+		login();
+		visitDesk(consolePath);
+		cy.get(".paperless-toolbar").should("be.visible").and("not.contain.text", "Add from Dinext Attachments");
+		visitDesk(settingsPath);
+		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
+		cy.location("pathname").should("eq", "/app/dinext-attachments");
+		cy.get(".dinext-attachments").should("be.visible");
+
+		login(Cypress.env("nonDmsActor") || "dms-no-role@example.test");
+		cy.request({
+			method: "POST",
+			url: "/api/method/frappe.desk.desktop.get_desktop_page",
+			body: { page: JSON.stringify({ name: "Document Management", title: "Document Management", public: 1 }) },
+		}).its("body.message.shortcuts.items").should((items) => {
+			expect(items.some((item) => item.link_to === "dinext-attachments")).to.equal(false);
+		});
+	});
+
 	it("replaces the old Documents workspace URL", () => {
 		login();
 		visitDesk("/app/documents");

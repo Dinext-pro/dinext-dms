@@ -13,6 +13,10 @@ class TestNavigation(FrappeTestCase):
         configure_navigation()
         configure_navigation()
 
+        workspace = frappe.get_doc("Workspace", "Document Management")
+        self.assertEqual(sum(item.link_to == "dinext-attachments" for item in workspace.shortcuts), 1)
+        blocks = frappe.parse_json(workspace.content)
+        self.assertEqual(sum(block.get("id") == "dinext-dms-import" for block in blocks), 1)
         self.assertEqual(frappe.db.get_value("Workspace", "Documents", "title"), "My Documents")
         self.assertEqual(frappe.db.get_value("Workspace", "Document Management", "parent_page"), "Settings")
         self.assertEqual(
