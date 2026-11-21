@@ -27,6 +27,23 @@ class TestNavigation(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             get_workspace_hub("Settings")
 
+    def test_existing_card_gets_description_and_preserves_admin_edit(self):
+        self.addCleanup(frappe.set_user, "Administrator")
+        frappe.set_user("Administrator")
+        configure_navigation()
+        item = frappe.db.get_value(
+            "Dinext Workspace Settings Item",
+            {"parent": "Dinext", "target": "/app/document-management-console", "source_app": "dinext_dms"},
+            "name",
+        )
+        for previous, expected in (
+            ("", "Find documents and view their revisions."),
+            ("Custom description", "Custom description"),
+        ):
+            frappe.db.set_value("Dinext Workspace Settings Item", item, "description", previous)
+            configure_navigation()
+            self.assertEqual(frappe.db.get_value("Dinext Workspace Settings Item", item, "description"), expected)
+
     @staticmethod
     def cards(hub, route):
         return [

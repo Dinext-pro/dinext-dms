@@ -19,7 +19,7 @@ describe("Dinext DMS navigation", () => {
 			`[data-dinext-section="My Work"] a[href="${consolePath}"]`,
 			"My Documents",
 			hub,
-		).click();
+		).should("contain.text", "Find documents and view their revisions.").click();
 		cy.location("pathname").should("eq", consolePath);
 	});
 
@@ -32,8 +32,21 @@ describe("Dinext DMS navigation", () => {
 		cy.location("pathname").should("eq", settingsPath);
 		visitDesk("/app/settings");
 		cy.contains(`[data-dinext-section="Workspaces"] a[href="${settingsPath}"]`, "Document Management", hub)
-			.click();
+			.should("contain.text", "Manage document categories and tags.").click();
 		cy.location("pathname").should("eq", settingsPath);
+	});
+
+	it("shows both card titles and descriptions in Russian", () => {
+		login("Administrator");
+		cy.intercept("POST", "**/api/method/dinext_common.workspace_hub.get_workspace_hub", (request) => {
+			request.query._lang = "ru";
+		});
+		visitDesk("/app/dinext?_lang=ru");
+		cy.contains(`[data-dinext-section="My Work"] a[href="${consolePath}"]`, "Мои документы", hub)
+			.should("contain.text", "Находите документы и просматривайте их редакции.");
+		visitDesk("/app/settings?_lang=ru");
+		cy.contains(`[data-dinext-section="Workspaces"] a[href="${settingsPath}"]`, "Управление документами", hub)
+			.should("contain.text", "Настраивайте категории и теги документов.");
 	});
 
 	it("replaces the old Documents workspace URL", () => {

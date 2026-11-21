@@ -2,7 +2,7 @@
 
 import frappe
 from dinext_common import workspace_hub
-from dinext_common.setup.hub_catalog import register_hub_items
+from dinext_common.setup.hub_catalog import DINEXT_HUB_SETTINGS, SETTINGS_HUB_SETTINGS, register_hub_items
 from dinext_common.setup.workspace import ensure_default_dinext_hub_settings, nest_settings_children
 from frappe.desk.desktop import get_workspace_sidebar_items
 
@@ -19,31 +19,49 @@ def configure_navigation():
 
     ensure_default_dinext_hub_settings()
     nest_settings_children()
-    register_hub_items(
-        [
-            {
-                "section": "My Work",
-                "element_type": "URL",
-                "target": CONSOLE_ROUTE,
-                "label": "My Documents",
-                "icon": "folder-normal",
-            },
-        ],
-        source_app="dinext_dms",
+    _register_card(
+        DINEXT_HUB_SETTINGS,
+        {
+            "section": "My Work",
+            "element_type": "URL",
+            "target": CONSOLE_ROUTE,
+            "label": "My Documents",
+            "description": "Find documents and view their revisions.",
+            "icon": "folder-normal",
+        },
     )
-    register_hub_items(
-        [
-            {
-                "section": "Workspaces",
-                "element_type": "Workspace",
-                "target": SETTINGS_WORKSPACE,
-                "label": SETTINGS_WORKSPACE,
-                "icon": "folder-normal",
-            },
-        ],
-        source_app="dinext_dms",
-        settings_name="Settings",
+    _register_card(
+        SETTINGS_HUB_SETTINGS,
+        {
+            "section": "Workspaces",
+            "element_type": "Workspace",
+            "target": SETTINGS_WORKSPACE,
+            "label": SETTINGS_WORKSPACE,
+            "description": "Manage document categories and tags.",
+            "icon": "folder-normal",
+        },
     )
+
+
+def _register_card(hub_name, card):
+    register_hub_items([card], source_app="dinext_dms", settings_name=hub_name)
+    item = frappe.db.get_value(
+        "Dinext Workspace Settings Item",
+        {
+            "parent": hub_name,
+            "parenttype": "Dinext Workspace Settings",
+            "parentfield": "items",
+            "element_type": card["element_type"],
+            "target": card["target"],
+            "source_app": "dinext_dms",
+        },
+        ["name", "description"],
+        as_dict=True,
+    )
+    # Registration preserves administrator edits. Fill in cards installed before descriptions were added.
+    if item and not item.description:
+        frappe.db.set_value("Dinext Workspace Settings Item", item.name, "description", card["description"])
+        frappe.clear_document_cache("Dinext Workspace Settings", hub_name)
 
 
 @frappe.whitelist()
