@@ -187,7 +187,7 @@ describe("Dinext attachment registration", () => {
 		cy.get(".paperless-sidebar .managed-revision option:checked")
 			.should("contain", "Revision 1 · Registered").and("contain", "Effective Revision");
 		cy.get(".paperless-sidebar").contains("a", `${sourceType}: ${sourceRecord}`).should("be.visible");
-		cy.get(".paperless-sidebar").contains("a", "Download Original File").invoke("attr", "href").then((url) => {
+		cy.get('.paperless-sidebar a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {
 			cy.request(url).its("body").should("eq", content);
 		});
 		screenshot("03-registered-attachment-document");

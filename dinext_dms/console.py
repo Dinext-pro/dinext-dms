@@ -216,6 +216,10 @@ def _approval_actions(revision, parent):
                 c.APPROVE_ACTION: _("Approve"),
                 c.REJECT_ACTION: _("Reject"),
             }.get(transition["action"]) or _(transition["action"]),
+            "decision": {
+                c.APPROVED: "approve",
+                c.REJECTED: "reject",
+            }.get(transition["next_state"]),
             "task_name": transition["targets"][0]["task_name"],
             "transition_uuid": transition["transition_uuid"],
             "comment_is_required": transition["comment_is_required"],

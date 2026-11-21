@@ -9,7 +9,7 @@ function openRevision(document) {
 }
 
 function approvalButton(label) {
-	return cy.contains('.paperless-sidebar button[data-action^="vote-"]', new RegExp(`^${label}$`));
+	return cy.get(`.paperless-sidebar button[data-action^="vote-"][aria-label="${label}"]`);
 }
 
 describe("Voting from the DMS sidebar", () => {

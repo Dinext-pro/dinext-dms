@@ -199,7 +199,7 @@
 	const operationIds = new Map();
 	function actions(settings, detail, revision, afterSave) {
 		const result = [];
-		const add = (key, label, run) => result.push({ key, label, run });
+		const add = (key, label, icon, run) => result.push({ key, label, icon, run });
 		const mutate = (name) => async () => {
 			const key = `${revision.name}:${name}`;
 			if (!operationIds.has(key)) operationIds.set(key, crypto.randomUUID());
@@ -208,23 +208,23 @@
 			await afterSave(detail.name, revision.name);
 		};
 		for (const action of revision.approval_actions || []) {
-			add(`vote-${action.transition_uuid}`, action.label, () => vote(action, detail, revision, afterSave));
+			const icon = { approve: "fa-check", reject: "fa-times" }[action.decision] || "fa-check-square-o";
+			add(`vote-${action.transition_uuid}`, action.label, icon, () => vote(action, detail, revision, afterSave));
 		}
-		if (revision.can_register) add("register", __("Register"), mutate("register_archive_revision"));
-		if (revision.can_submit) add("review", __("Request Review"), mutate("request_review"));
-		if (detail.can_revise) add("new-revision", __("New Revision"), () => upload(settings, detail, afterSave));
-		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), () => editTags(settings, detail, afterSave));
+		if (revision.can_register) add("register", __("Register"), "fa-archive", mutate("register_archive_revision"));
+		if (revision.can_submit) add("review", __("Request Review"), "fa-paper-plane-o", mutate("request_review"));
+		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-files-o", () => upload(settings, detail, afterSave));
+		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail, afterSave));
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
-			add("retry-processing", __("Retry Processing"), mutate("retry_processing"));
+			add("retry-processing", __("Retry Processing"), "fa-refresh", mutate("retry_processing"));
 		}
-		add("reference", __("Add Reference"), () => addReference(settings, detail, afterSave));
+		add("reference", __("Add Reference"), "fa-link", () => addReference(settings, detail, afterSave));
 		if (revision.can_discard) {
-			add("discard", __("Discard Draft"), () => frappe.confirm(__("Discard this working revision?"), () => {
+			add("discard", __("Discard Draft"), "fa-trash", () => frappe.confirm(__("Discard this working revision?"), () => {
 				api("discard_draft", { revision: revision.name }, "POST")
 					.then(() => afterSave(detail.name)).catch(showError);
 			}));
 		}
-		add("open-revision", __("Open Revision"), () => frappe.set_route("Form", "Dinext Document Revision", revision.name));
 		return result;
 	}
 

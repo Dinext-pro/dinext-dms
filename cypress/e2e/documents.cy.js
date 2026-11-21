@@ -36,9 +36,9 @@ describe("Dinext document actions in the native console", () => {
 	it("registers a document in the archive and finds it from the console", () => {
 		const title = "Archive console " + Date.now();
 		newDraft(title, archive);
-		cy.get(sidebar).contains("button", "Register").click();
+		cy.get(sidebar).find('button[aria-label="Register"]').click();
 		cy.get(revision).should("contain", "Effective Revision").and("contain", "Revision 1 · Registered");
-		cy.get(sidebar).contains("a", "Download Original File").invoke("attr", "href").then((url) => {
+		cy.get(sidebar).find('a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {
 			cy.request(url).its("body").should("eq", "Synthetic console document " + title);
 		});
 		cy.get(sidebar + " .btn-close-sidebar").click();
@@ -48,7 +48,7 @@ describe("Dinext document actions in the native console", () => {
 
 	it("sends a fixed revision to the existing approval queue", () => {
 		newDraft("Controlled console " + Date.now(), controlled);
-		cy.get(sidebar).contains("button", "Request Review").click();
+		cy.get(sidebar).find('button[aria-label="Request Review"]').click();
 		cy.get(revision).should("contain", "Revision 1 · Pending Approval");
 		cy.get(sidebar + " select").invoke("val").then((revisionId) => {
 			login(fixture.reviewer || "dms-reviewer-1@example.test");
