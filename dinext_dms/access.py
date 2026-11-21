@@ -6,7 +6,6 @@ import frappe
 from document_management.managed import require_no_protected_shares
 from frappe import _
 from frappe.permissions import get_user_permissions
-from frappe.utils import today
 
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
@@ -16,37 +15,6 @@ PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE)
 
 def roles(user):
     return set(frappe.get_roles(user)) if user not in (None, "Guest") else set()
-
-
-def approval_session_allowed(*, for_update=False):
-    actor = (frappe.session.data or {}).get("impersonated_by")
-    if not actor:
-        return True
-    if "dinext_deputies" not in frappe.get_installed_apps():
-        return False
-
-    from dinext_common.workflow_approval.acting import current
-
-    task_meta = frappe.get_meta("Workflow Task")
-    date = today()
-    return (
-        current().performed_by == actor
-        and actor != frappe.session.user
-        and task_meta.has_field("performed_by")
-        and task_meta.has_field("performed_as")
-        and bool(frappe.get_cached_value("User", actor, "enabled"))
-        and bool(frappe.db.get_value(
-            "User Delegate",
-            {
-                "delegate": actor,
-                "delegator": frappe.session.user,
-                "from_date": ["<=", date],
-                "to_date": [">=", date],
-            },
-            "name",
-            for_update=for_update,
-        ))
-    )
 
 
 def can_import_attachments(user):

@@ -6,7 +6,7 @@ from frappe.model.workflow import has_approval_access, is_transition_condition_s
 from frappe.utils import get_url_to_form, now_datetime
 
 from dinext_dms import constants as c
-from dinext_dms.access import approval_session_allowed, document_allowed, permission_user, require_revision, roles
+from dinext_dms.access import document_allowed, permission_user, require_revision, roles
 from dinext_dms.ingestion import validated_operation
 from dinext_dms.revisions import (
     allow_revision_write,
@@ -158,8 +158,6 @@ def _check_cohort(probe, parent, route):
 
 
 def validate_vote(source, next_state):
-    if not approval_session_allowed(for_update=True):
-        frappe.throw(_("This approval requires an active delegation."), frappe.PermissionError)
     parent = frappe.get_doc(c.DOCUMENT, source.document, for_update=True)
     assert_working(parent, source)
     if source.management_mode != c.CONTROLLED or not source.review_requested or not source.sealed_at:
