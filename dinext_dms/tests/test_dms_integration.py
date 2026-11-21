@@ -165,6 +165,56 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(row["name"], original.name)
         self.assertEqual(row["action_revision"], pending.name)
 
+    def test_active_delegate_can_vote_with_both_identities(self):
+        from frappe.utils import add_days, today
+
+        if "dinext_deputies" not in frappe.get_installed_apps():
+            self.skipTest("Requires Dinext Deputies")
+        pending = self.make_revision(controlled=True, number=self.request_id())
+        approvals.request_review(pending.name, self.request_id())
+        frappe.set_user("Administrator")
+        assignment = frappe.get_doc({
+            "doctype": "User Delegate",
+            "delegator": REVIEWER_1,
+            "delegate": AUTHOR,
+            "from_date": add_days(today(), -2),
+            "to_date": add_days(today(), -1),
+        }).insert(ignore_permissions=True)
+
+        frappe.set_user(REVIEWER_1)
+        frappe.session.data.impersonated_by = AUTHOR
+        filters = {"my_approvals": True, "query": pending.document_number}
+        task = frappe.db.get_value(
+            "Workflow Task", {"reference_name": pending.name, "approver": REVIEWER_1, "status": "Working"}, "name"
+        )
+        self.assertTrue(task)
+        self.assertNotIn("action_revision", console.list_documents(filters)["items"][0])
+        self.assertEqual(console.get_document(pending.document)["working"]["approval_actions"], [])
+        with self.assertRaises(frappe.PermissionError):
+            vote(task, action=c.APPROVE_ACTION, request_id=self.request_id())
+
+        frappe.db.set_value("User Delegate", assignment.name, "to_date", today())
+        row, = console.list_documents(filters)["items"]
+        self.assertEqual(row["action_revision"], pending.name)
+        actions = console.get_document(pending.document)["working"]["approval_actions"]
+        self.assertIn(task, [action["task_name"] for action in actions])
+
+        frappe.db.delete("User Delegate", {"name": assignment.name})
+        with self.assertRaises(frappe.PermissionError):
+            vote(task, action=c.APPROVE_ACTION, request_id=self.request_id())
+
+        frappe.get_doc({
+            "doctype": "User Delegate",
+            "delegator": REVIEWER_1,
+            "delegate": AUTHOR,
+            "from_date": today(),
+            "to_date": today(),
+        }).insert(ignore_permissions=True)
+        result = vote(task, action=c.APPROVE_ACTION, request_id=self.request_id())
+        self.assertEqual(result["status"], "Completed")
+        self.assertEqual(frappe.db.get_value("Workflow Task", task, ["performed_by", "performed_as"]), (AUTHOR, REVIEWER_1))
+        self.assertEqual(console.list_documents(filters)["items"], [])
+
     def test_standard_permissions_protect_revision_and_raw_document(self):
         created = self.make_revision(number=self.request_id())
         revision = frappe.get_doc(c.REVISION, created.name)

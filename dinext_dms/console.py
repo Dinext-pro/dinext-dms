@@ -10,7 +10,7 @@ from frappe.utils import cint
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, require_document, roles
+from dinext_dms.access import approval_session_allowed, document_allowed, require_document, roles
 from dinext_dms.identity import fingerprint
 
 TAG = "Document Tag"
@@ -203,7 +203,7 @@ def _approval_actions(revision, parent):
     if (
         not revision
         or revision["state"] in c.TERMINAL | {c.DRAFT}
-        or (frappe.session.data or {}).get("impersonated_by")
+        or not approval_session_allowed()
         or not document_allowed(parent, frappe.session.user, "approve")
     ):
         return []

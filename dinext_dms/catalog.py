@@ -6,6 +6,7 @@ from frappe import _
 from dinext_dms import constants as c
 from dinext_dms.access import (
     allowed_category_mode,
+    approval_session_allowed,
     check_target,
     company_allowed,
     document_allowed,
@@ -260,7 +261,7 @@ def list_documents(
     visible = 0
     results = []
     action_candidates = {}
-    mark_actions = include_action_revision and not (frappe.session.data or {}).get("impersonated_by")
+    mark_actions = include_action_revision and approval_session_allowed()
 
     def document_page(next_start):
         if action_candidates:
