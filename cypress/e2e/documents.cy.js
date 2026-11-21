@@ -46,6 +46,20 @@ describe("Dinext document actions in the native console", () => {
 		cy.get("@standaloneList.all").should("have.length", 0);
 	});
 
+	it("keeps an unavailable saved view blocked when refreshing the console", () => {
+		cy.intercept("GET", "**/api/method/dinext_dms.console.list_saved_views*", {
+			message: [{ name: "unavailable", view_name: "Unavailable view", filters: null }],
+		});
+		visitDesk(consolePath);
+		cy.get(".saved-view-box select").select("Unavailable view");
+		cy.contains("One or more saved filters are unavailable.").should("be.visible");
+
+		cy.get(".paperless-toolbar > .btn-refresh").filter(":has(.fa-refresh)").click();
+		cy.contains("One or more saved filters are unavailable.").should("be.visible");
+		cy.contains("button", "Reset Filters").click();
+		cy.contains("One or more saved filters are unavailable.").should("not.exist");
+	});
+
 	it("registers a document in the archive and finds it from the console", () => {
 		const title = "Archive console " + Date.now();
 		newDraft(title, archive);

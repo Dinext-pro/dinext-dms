@@ -268,6 +268,7 @@
 		const viewName = ref("");
 		let listRequest = 0;
 		let detailRequest = 0;
+		let blockedFilterState;
 
 		function activeFilters() {
 			return {
@@ -281,8 +282,13 @@
 			};
 		}
 
+		function sharedFilterState() {
+			return JSON.stringify([filters.search, filters.categories, filters.tags]);
+		}
+
 		function blockFilters() {
 			++listRequest;
+			blockedFilterState = sharedFilterState();
 			blocked.value = true;
 			loading.value = false;
 			documents.value = [];
@@ -322,6 +328,11 @@
 		function changeFilters() {
 			blocked.value = false;
 			return fetchDocuments();
+		}
+
+		function loadFromConsole() {
+			if (blocked.value && blockedFilterState === sharedFilterState()) return;
+			return changeFilters();
 		}
 
 		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
@@ -529,7 +540,7 @@
 		});
 
 		return {
-			load_documents: changeFilters,
+			load_documents: loadFromConsole,
 			select_document: selectDocument,
 			on_show: onShow,
 			hide_empty_state: computed(() => !!listError.value),
