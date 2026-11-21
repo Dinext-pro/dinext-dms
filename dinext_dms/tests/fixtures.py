@@ -72,7 +72,11 @@ def seed(password=None, *, with_workflow=True):
         if password:
             update_password(user, password)
     if with_workflow:
-        create_controlled_workflow(name="DMS Acceptance All", category=CONTROLLED_CATEGORY)
+        from dinext_common.workflow_approval.scenarios.metadata import next_selection_order
+
+        create_controlled_workflow(
+            name="DMS Acceptance All", category=CONTROLLED_CATEGORY, selection_order=next_selection_order(c.REVISION)
+        )
     return {"company": COMPANY, "archive": ARCHIVE_CATEGORY, "controlled": CONTROLLED_CATEGORY}
 
 

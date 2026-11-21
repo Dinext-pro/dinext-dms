@@ -205,9 +205,17 @@ def _matching_references(doctype, name):
     return references
 
 
+def _personal_approval_revisions():
+    from dinext_common.workflow_approval.api import get_personal_queue
+
+    tasks = get_personal_queue({"reference_doctype": c.REVISION}, fields=("reference_name",))
+    return {task.reference_name for task in tasks}
+
+
 def list_documents(
     *,
     scope="effective",
+    my_approvals=False,
     query="",
     company=None,
     category=None,
@@ -239,13 +247,18 @@ def list_documents(
         if not references:
             return {"items": [], "next": None}
         filters["name"] = ("in", list(references))
+    if my_approvals:
+        pending = _personal_approval_revisions()
+        if not pending or scope == "archive":
+            return {"items": [], "next": None}
+        filters[c.WORKING] = ("in", sorted(pending))
     cursor = 0
     visible = 0
     results = []
     required_tags = set(tags)
     needle = str(query or "").strip().casefold()[:180]
     hits = {}
-    if needle and scope != "working":
+    if needle and scope != "working" and not my_approvals:
         from dinext_dms.search import candidate_revisions
 
         hits = {
@@ -265,10 +278,10 @@ def list_documents(
                 continue
             if required_tags and not required_tags.issubset(row.tag for row in parent.tags):
                 continue
-            selected = parent.get(c.WORKING if scope == "working" else c.EFFECTIVE)
+            selected = parent.get(c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE)
             options_ = references[name] if references is not None else [None]
             for revision_id in dict.fromkeys(pinned or selected for pinned in options_):
-                if not revision_id:
+                if not revision_id or (my_approvals and revision_id not in pending):
                     continue
                 record = frappe.get_doc(c.REVISION, revision_id)
                 if record.document != parent.name or not revision_allowed(record, user, parent=parent):
@@ -282,9 +295,9 @@ def list_documents(
                     continue
                 searchable = record.title + " " + (record.document_number or "")
                 if needle and needle not in searchable.casefold():
-                    if scope == "working" or revision_id != parent.get(c.EFFECTIVE):
+                    if not my_approvals and (scope == "working" or revision_id != parent.get(c.EFFECTIVE)):
                         continue
-                    if hits.get(name) != (record.name, record.original_sha256):
+                    if my_approvals or hits.get(name) != (record.name, record.original_sha256):
                         exact = version or version_content(parent.name, record.source_version_id)
                         if (
                             exact["checksum"] != record.original_sha256

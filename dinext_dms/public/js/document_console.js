@@ -222,6 +222,5 @@
 		present,
 		actions,
 		newDocument: (settings, afterSave) => upload(settings, null, afterSave),
-		openApprovals: () => frappe.set_route("query-report", "My Approvals"),
 	};
 })();

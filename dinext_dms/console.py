@@ -55,12 +55,14 @@ def _filters(value):
     query = filters.get("query", "")
     company = filters.get("company") or None
     scope = filters.get("scope") or "effective"
+    my_approvals = filters.get("my_approvals", False)
     view_mode = filters.get("view_mode") or "grid"
     if (
         not isinstance(query, str)
         or (company is not None and (not isinstance(company, str) or len(company) > 140))
         or not isinstance(scope, str)
         or scope not in catalog.SCOPES
+        or not isinstance(my_approvals, bool)
         or not isinstance(view_mode, str)
         or view_mode not in VIEW_MODES
     ):
@@ -69,6 +71,7 @@ def _filters(value):
         "query": query.strip()[:180],
         "company": company,
         "scope": scope,
+        "my_approvals": my_approvals,
         "view_mode": view_mode,
         "categories": _names(filters.get("categories")),
         "tags": _names(filters.get("tags")),
@@ -179,6 +182,7 @@ def list_documents(filters=None, start=0):
         return {"items": [], "next": None, "unavailable": True}
     result = catalog.list_documents(
         scope=selected["scope"],
+        my_approvals=selected["my_approvals"],
         query=selected["query"],
         company=selected["company"],
         categories=selected["categories"],

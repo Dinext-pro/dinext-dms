@@ -4,7 +4,7 @@ import frappe
 from dinext_common.workflow_approval.api import vote
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import api, approvals, catalog
+from dinext_dms import api, approvals, catalog, console
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
@@ -100,6 +100,33 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, original.document, c.EFFECTIVE), original.name)
         successor = self.make_revision(document=original.document, controlled=True, number="A-102")
         self.assertEqual(successor.predecessor, next_revision.name)
+
+    def test_my_approvals_view_uses_live_assignments_and_filters(self):
+        original = self.make_revision(controlled=True, number=self.request_id())
+        approvals.request_review(original.name, self.request_id())
+        self._vote(original.name, REVIEWER_1)
+        self._vote(original.name, REVIEWER_2)
+
+        number = self.request_id()
+        pending = self.make_revision(document=original.document, controlled=True, number=number)
+        approvals.request_review(pending.name, self.request_id())
+        filters = {"my_approvals": True, "categories": [CONTROLLED_CATEGORY], "company": COMPANY, "query": number}
+
+        frappe.set_user(REVIEWER_1)
+        view = console.save_saved_view("My active approvals", filters)
+        saved_filters = next(row["filters"] for row in console.list_saved_views() if row["name"] == view["name"])
+        self.assertTrue(saved_filters["my_approvals"])
+        self.assertEqual([item["name"] for item in console.list_documents(saved_filters)["items"]], [pending.name])
+        self.assertEqual(console.list_documents({**saved_filters, "scope": "archive"})["items"], [])
+        self.assertEqual(console.list_documents({**saved_filters, "query": "non-matching query"})["items"], [])
+
+        frappe.set_user(READER)
+        self.assertEqual(console.list_documents(filters)["items"], [])
+
+        self._vote(pending.name, REVIEWER_1)
+        self.assertEqual(console.list_documents(saved_filters)["items"], [])
+        frappe.set_user(REVIEWER_2)
+        self.assertEqual([item["name"] for item in console.list_documents(filters)["items"]], [pending.name])
 
     def test_identical_bytes_in_separate_documents_have_independent_files(self):
         first = self.make_revision()

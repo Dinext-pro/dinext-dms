@@ -6,7 +6,7 @@ from frappe import _
 from dinext_dms import constants as c
 
 
-def create_controlled_workflow(name="Dinext Document Review", category=None, minimum=0):
+def create_controlled_workflow(name="Dinext Document Review", category=None, minimum=0, *, selection_order=10):
     frappe.only_for("System Manager")
     if frappe.db.exists("Workflow", name):
         return name
@@ -34,7 +34,7 @@ def create_controlled_workflow(name="Dinext Document Review", category=None, min
             "is_active": 1,
             "workflow_state_field": "workflow_state",
             "custom_activation_condition": condition,
-            "custom_selection_order": 10,
+            "custom_selection_order": selection_order,
             "states": [
                 {
                     "state": state,
