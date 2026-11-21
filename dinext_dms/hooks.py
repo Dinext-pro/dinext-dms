@@ -3,19 +3,21 @@ app_title = "Dinext DMS"
 app_publisher = "Dinext"
 app_description = "Document control and archive integration for Dinext"
 app_email = "ikhmel@dinext.ru"
-required_apps = ["erpnext", "document_management", "dinext_common", "doctype_permission"]
+required_apps = ["erpnext", "document_management", "dinext_common"]
 
 after_install = "dinext_dms.setup.configure"
 after_migrate = "dinext_dms.setup.configure"
 
 has_permission = {
     "Dinext Document Revision": "dinext_dms.access.revision_permission",
-    "Dinext Document Reference": "dinext_dms.access.deny_reference",
 }
 permission_query_conditions = {
     "Dinext Document Revision": "dinext_dms.access.revision_query",
-    "Dinext Document Reference": "dinext_dms.access.hide_references",
 }
+for _internal in ("Dinext Document", "Dinext Document Reference", "Dinext Document Version", "Dinext Document Tag"):
+    has_permission[_internal] = "dinext_dms.access.deny_internal"
+    permission_query_conditions[_internal] = "dinext_dms.access.hide_internal"
+
 workflow_approval_lock_dependencies = ["dinext_dms.approvals.lock_dependencies"]
 workflow_approval_domain_handlers = {
     "Dinext Document Revision": {"validate_vote": "dinext_dms.approvals.validate_vote"},
@@ -34,19 +36,21 @@ doc_events["DocShare"] = {
     "before_insert": "dinext_dms.access.validate_native_share",
     "validate": "dinext_dms.access.validate_native_share",
 }
-document_management_protected_link_doctypes = ["Dinext Document Revision", "Dinext Document Reference"]
 doc_events["Purchase Invoice"] = {"before_validate": "dinext_dms.evidence.set_invoice_evidence"}
 doctype_js = {
     doctype: "public/js/business_documents.js" for doctype in ["Project", "Task", "Contract", "CRM Deal"]
 }
 
 
-document_management_managed_version_processed = ["dinext_dms.search.index_processed_version"]
-document_management_console_provider = "/assets/dinext_dms/js/document_console.js"
+page_js = {"document-management-console": "public/js/document_console.js"}
 
 dinext_settings_workspace_children = ["Document Management"]
 app_include_js = ["/assets/dinext_dms/js/document_navigation.js"]
 override_whitelisted_methods = {
+    "frappe.client.validate_link": "dinext_dms.link_permissions.validate_link",
+    "frappe.desk.search.get_link_title": "dinext_dms.link_permissions.get_link_title",
+    "frappe.desk.search.search_link": "dinext_dms.link_permissions.search_link",
+    "frappe.desk.search.search_widget": "dinext_dms.link_permissions.search_widget",
     "frappe.desk.desktop.get_desktop_page": "dinext_dms.navigation.get_desktop_page",
     "dinext_common.workspace_hub.get_workspace_hub": "dinext_dms.navigation.get_workspace_hub",
     "dinext_common.workspace_hub.get_dinext_hub": "dinext_dms.navigation.get_dinext_hub",

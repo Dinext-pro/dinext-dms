@@ -33,6 +33,19 @@ function newDraft(title, category) {
 describe("Dinext document actions in the native console", () => {
 	beforeEach(() => login());
 
+	it("loads the Dinext provider through the native Desk page", () => {
+		cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*").as("dinextList");
+		cy.intercept("**/api/method/**document_management_console.get_documents*").as("standaloneList");
+		visitDesk(consolePath);
+		cy.wait("@dinextList").its("response.statusCode").should("eq", 200);
+
+		cy.get('.paperless-toolbar select[data-fieldname="scope"]').should("be.visible");
+		cy.get('.paperless-toolbar button[aria-label="My Approvals"]').should("be.visible");
+		cy.get(".statuses-dropdown-btn").should("not.exist");
+		cy.get(".paperless-toolbar .btn-upload").should("contain", "New Document");
+		cy.get("@standaloneList.all").should("have.length", 0);
+	});
+
 	it("registers a document in the archive and finds it from the console", () => {
 		const title = "Archive console " + Date.now();
 		newDraft(title, archive);

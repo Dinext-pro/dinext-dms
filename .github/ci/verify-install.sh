@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$1"
+site=ci.test
+restored=restore.ci.test
+results="$RUNNER_TEMP/dms-install-results"
+backup="$RUNNER_TEMP/dms-backup"
+mkdir -p "$results" "$backup"
+bench version | tee "$results/versions.txt"
+for app in frappe erpnext dinext_common document_management dinext_dms; do
+    printf '%s %s\n' "$app" "$(git -C "apps/$app" rev-parse HEAD)"
+done > "$results/app-commits.txt"
+
+bench --site "$site" migrate
+bench --site "$site" set-config allow_tests True --parse
+bench --site "$site" set-config mute_emails True --parse
+
+bench --site "$site" execute dinext_dms.tests.fixtures.seed --kwargs '{"with_workflow": False}'
+revision=$(bench --site "$site" execute dinext_dms.ingestion.ingest --kwargs "{
+    'filename': 'recovery.txt',
+    'content': b'Dinext DMS recovery fixture',
+    'operation_id': 'ci-recovery-ingest',
+    'title': 'Recovery fixture',
+    'document_number': 'CI-RECOVERY',
+    'company': 'DMS Acceptance Company',
+    'category': 'DMS Acceptance Archive',
+    'management_mode': 'Archive'
+}" | jq -er .name)
+bench --site "$site" execute dinext_dms.revisions.register_archive --args "['$revision', 'ci-recovery-register']" >/dev/null
+
+umask 077
+bench --site "$site" backup --with-files --ignore-backup-conf \
+    --backup-path-db "$backup/database.sql.gz" \
+    --backup-path-files "$backup/public-files.tar" \
+    --backup-path-private-files "$backup/private-files.tar" \
+    --backup-path-conf "$backup/site-config.json"
+tar -czf "$backup/dinext-dms.tar.gz" -C "sites/$site/private" dinext_dms
+
+bench new-site "$restored" --db-host 127.0.0.1 --mariadb-user-host-login-scope '%' \
+    --db-root-password "$DINEXT_DMS_DB_ROOT_PASSWORD" --admin-password "$DINEXT_DMS_ADMIN_PASSWORD"
+bench --site "$restored" restore "$backup/database.sql.gz" --db-root-password "$DINEXT_DMS_DB_ROOT_PASSWORD" \
+    --with-public-files "$backup/public-files.tar" --with-private-files "$backup/private-files.tar"
+tar -xzf "$backup/dinext-dms.tar.gz" -C "sites/$restored/private" --no-same-owner
+bench --site "$restored" execute dinext_dms.integrity.verify_recovery | tee "$results/recovery.json"
+jq -e '.sealed_revisions == 1 and .issues == []' "$results/recovery.json" >/dev/null
+
+"env/bin/python" -m pip install unittest-xml-reporting==3.2.0
+CI=true bench --site "$site" run-tests --app dinext_dms --junit-xml-output "$results/server-tests.xml"
+python - "$results/server-tests.xml" <<'PY'
+import sys
+from xml.etree import ElementTree
+
+report = ElementTree.parse(sys.argv[1])
+cases = report.findall(".//testcase")
+failed = [case.get("name") for case in cases if any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))]
+if not cases:
+    raise SystemExit("No DMS server tests ran")
+if failed:
+    raise SystemExit("DMS tests failed or were skipped: " + ", ".join(failed))
+print(f"All {len(cases)} DMS server tests passed")
+PY

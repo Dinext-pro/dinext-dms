@@ -228,26 +228,418 @@
 		return result;
 	}
 
+	function loadScript(path) {
+		return new Promise((resolve, reject) => {
+			const script = document.createElement("script");
+			const url = new URL(path, window.location.origin);
+			url.searchParams.set("v", window.dev_server ? Date.now() : window._version_number);
+			script.src = url.href;
+			script.onload = resolve;
+			script.onerror = reject;
+			document.head.append(script);
+		});
+	}
+
+	async function prepare() {
+		await Promise.all([
+			window.Vue?.compile || loadScript("/assets/frappe/node_modules/vue/dist/vue.global.prod.js"),
+			window.LoanManagerPdfSearchViewer?.version === "5.7.284-9" ||
+				loadScript("/assets/document_management/js/pdf_search_viewer.v5_7_284_9.js"),
+			frappe.require("/assets/dinext_dms/css/document_console.css"),
+		]);
+	}
+
+	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen }) {
+		const { computed, ref } = Vue;
+		const defaultFilters = {
+			scope: "effective", company: "", my_approvals: false,
+		};
+		Object.assign(filters, defaultFilters);
+		const settings = ref({ companies: [] });
+		const detail = ref(null);
+		const revision = ref("");
+		const start = ref(0);
+		const next = ref(null);
+		const blocked = ref(false);
+		const listError = ref("");
+		const detailError = ref("");
+		const busy = ref(false);
+		const views = ref([]);
+		const viewName = ref("");
+		let listRequest = 0;
+		let detailRequest = 0;
+
+		function activeFilters() {
+			return {
+				query: filters.search,
+				categories: filters.categories,
+				company: filters.company,
+				tags: filters.tags,
+				scope: filters.scope,
+				my_approvals: filters.my_approvals,
+				view_mode: view_mode.value,
+			};
+		}
+
+		function blockFilters() {
+			++listRequest;
+			blocked.value = true;
+			loading.value = false;
+			documents.value = [];
+			start.value = 0;
+			next.value = null;
+			listError.value = __("One or more saved filters are unavailable.");
+		}
+
+		async function fetchDocuments(offset = 0) {
+			if (blocked.value) return;
+			const requestId = ++listRequest;
+			loading.value = true;
+			listError.value = "";
+			try {
+				const result = await consoleRequest("list_documents", {
+					filters: JSON.stringify(activeFilters()), start: offset,
+				});
+				if (requestId !== listRequest) return;
+				if (result.unavailable) {
+					blockFilters();
+					return;
+				}
+				documents.value = result.items.map((row) => present(row));
+				start.value = offset;
+				next.value = result.next;
+			} catch {
+				if (requestId !== listRequest) return;
+				documents.value = [];
+				start.value = 0;
+				next.value = null;
+				listError.value = __("Failed to load documents. Please try again.");
+			} finally {
+				if (requestId === listRequest) loading.value = false;
+			}
+		}
+
+		function changeFilters() {
+			blocked.value = false;
+			return fetchDocuments();
+		}
+
+		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
+
+		function showRevision() {
+			if (!currentRevision.value) return;
+			const chosen = present(currentRevision.value, detail.value);
+			const page = Number(new URLSearchParams(window.location.search).get("page"));
+			if (Number.isInteger(page) && page > 0) chosen.search_page = page;
+			selected_doc.value = chosen;
+		}
+
+		async function loadDocument(name, revisionName) {
+			const requestId = ++detailRequest;
+			detail.value = null;
+			revision.value = "";
+			detailError.value = "";
+			selected_doc.value = null;
+			is_fullscreen.value = false;
+			if (!name) return;
+			try {
+				const url = "/api/method/dinext_dms.console.get_document?" + new URLSearchParams({ document: name });
+				const response = await fetch(url, { cache: "no-store" });
+				if (!response.ok) throw new Error("Document unavailable");
+				const { message: result } = await response.json();
+				if (requestId !== detailRequest) return;
+				const chosen = result.history.find(({ name }) => name === revisionName) ||
+					result.effective || result.working || result.history[0];
+				if (!chosen) throw new Error("Revision unavailable");
+				detail.value = result;
+				revision.value = chosen.name;
+				showRevision();
+			} catch {
+				if (requestId === detailRequest) detailError.value = __("Document is unavailable.");
+			}
+		}
+
+		function setDocumentUrl(name) {
+			const url = documentUrl(name);
+			if (window.location.pathname + window.location.search !== url) {
+				window.history.replaceState(window.history.state, "", url);
+			}
+		}
+
+		function selectDocument(document, revisionName = document?.revision) {
+			setDocumentUrl(document?.name);
+			return loadDocument(document?.name, revisionName);
+		}
+
+		async function afterSave(name, revisionName) {
+			if (window.location.pathname !== documentUrl()) return;
+			setDocumentUrl(name);
+			await Promise.all([loadDocument(name, revisionName), fetchDocuments(start.value)]);
+		}
+
+		function revisionLabel(item) {
+			let label = __("Revision {0}", [item.number]) + " · " + __(item.state);
+			if (item.name === detail.value.effective?.name) label += " · " + __("Effective Revision");
+			if (item.name === detail.value.working?.name) label += " · " + __("Working Revision");
+			return label;
+		}
+
+		const availableActions = computed(() => currentRevision.value
+			? actions(settings.value, detail.value, currentRevision.value, afterSave) : []);
+
+		async function runAction(action) {
+			busy.value = true;
+			try {
+				await action.run();
+			} catch {
+				showError();
+			} finally {
+				busy.value = false;
+			}
+		}
+
+		async function fetchViews() {
+			try {
+				views.value = await consoleRequest("list_saved_views");
+			} catch {
+				views.value = [];
+			}
+		}
+
+		const selectedView = computed(() => views.value.find(({ name }) => name === viewName.value));
+
+		function resetFilters() {
+			viewName.value = "";
+			Object.assign(filters, defaultFilters, { search: "", categories: [], tags: [] });
+			changeFilters();
+		}
+
+		function applyView() {
+			const view = selectedView.value;
+			if (!view) {
+				resetFilters();
+				return;
+			}
+			selectDocument(null);
+			if (!view.filters) {
+				blockFilters();
+				return;
+			}
+			const values = view.filters;
+			Object.assign(filters, {
+				search: values.query, categories: values.categories, tags: values.tags,
+				scope: values.scope, company: values.company || "", my_approvals: values.my_approvals === true,
+			});
+			view_mode.value = values.view_mode;
+			changeFilters();
+		}
+
+		function saveView() {
+			frappe.prompt({
+				fieldname: "view_name", fieldtype: "Data", label: __("View name"),
+				default: selectedView.value?.view_name, reqd: 1,
+			}, async ({ view_name }) => {
+				try {
+					const saved = await consoleRequest("save_saved_view", {
+						view_name, filters: JSON.stringify(activeFilters()),
+					}, "POST");
+					viewName.value = saved.name;
+					await fetchViews();
+					frappe.show_alert({ message: __("View saved"), indicator: "green" });
+				} catch {
+					frappe.msgprint(__("The view could not be saved."));
+				}
+			}, __("Save current view"));
+		}
+
+		function deleteView() {
+			const view = viewName.value;
+			frappe.confirm(__("Delete this saved view?"), async () => {
+				try {
+					await consoleRequest("delete_saved_view", { view }, "POST");
+					viewName.value = "";
+					if (blocked.value) resetFilters();
+					await fetchViews();
+				} catch {
+					frappe.msgprint(__("The view could not be deleted."));
+				}
+			});
+		}
+
+		function toggleApprovals() {
+			filters.my_approvals = !filters.my_approvals;
+			selectDocument(null);
+			changeFilters();
+		}
+
+		async function loadSettings() {
+			try {
+				settings.value = await consoleRequest("options");
+				categories.value = settings.value.categories;
+				tags.value = settings.value.tags;
+			} catch {
+				listError.value = __("The document console could not be loaded.");
+			}
+		}
+
+		function onShow() {
+			const params = new URLSearchParams(window.location.search);
+			const name = params.get("document") || params.get("Doc") || params.get("doc");
+			const revisionName = name === selected_doc.value?.name ? revision.value : null;
+			void loadSettings();
+			void fetchViews();
+			void fetchDocuments(start.value);
+			void loadDocument(name, revisionName);
+		}
+
+		function copyLink() {
+			const link = window.location.origin + documentUrl(selected_doc.value.name);
+			navigator.clipboard.writeText(link).then(() => {
+				frappe.show_alert({ message: __("Link copied to clipboard!"), indicator: "green" });
+			}).catch(() => frappe.msgprint(__("Could not copy link.")));
+		}
+
+		const text = {
+			documentView: __("Document view"),
+			effectiveDocuments: __("Effective Documents"),
+			archive: __("Archive"),
+			workingRevisions: __("Working Revisions"),
+			processingErrors: __("Processing Errors"),
+			company: __("Company"),
+			allCompanies: __("All Companies"),
+			myApprovals: __("My Approvals"),
+			savedViews: __("Saved views"),
+			saveView: __("Save current view"),
+			deleteView: __("Delete saved view"),
+			newDocument: __("New Document"),
+			resetFilters: __("Reset Filters"),
+			previous: __("Previous"),
+			next: __("Next"),
+			yourActionRequired: __("Your action required"),
+			revision: __("Revision"),
+			noPreview: __("PDF preview is unavailable."),
+			relatedRecords: __("Related Records"),
+			copyLink: __("Copy Link"),
+			downloadOriginal: __("Download Original File"),
+		};
+		const component = (template, bindings, props) => ({
+			template,
+			props,
+			setup: () => ({ __, text, ...bindings }),
+		});
+
+		return {
+			load_documents: changeFilters,
+			select_document: selectDocument,
+			on_show: onShow,
+			hide_empty_state: computed(() => !!listError.value),
+			sidebar_class: "managed-sidebar",
+			components: {
+				status_filter: component(`
+					<div class="filter-box">
+						<select v-model="filters.scope" @change="changeFilters" data-fieldname="scope" :aria-label="text.documentView">
+							<option value="effective">{{ text.effectiveDocuments }}</option>
+							<option value="archive">{{ text.archive }}</option>
+							<option value="working">{{ text.workingRevisions }}</option>
+							<option value="processing_errors">{{ text.processingErrors }}</option>
+						</select>
+					</div>
+					<div class="filter-box">
+						<select v-model="filters.company" @change="changeFilters" data-fieldname="company" :aria-label="text.company">
+							<option value="">{{ text.allCompanies }}</option>
+							<option v-for="company in settings.companies" :key="company">{{ company }}</option>
+						</select>
+					</div>
+				`, { filters, settings, changeFilters }),
+				saved_views: component(`
+					<template v-if="settings.can_save_view">
+						<button type="button" class="btn-refresh" :class="{active: filters.my_approvals}"
+							:aria-pressed="filters.my_approvals" :aria-label="text.myApprovals" :title="text.myApprovals" @click="toggleApprovals">
+							<i class="fa fa-check-square-o" aria-hidden="true"></i>
+						</button>
+						<div class="filter-box saved-view-box">
+							<select v-model="viewName" @change="applyView" :aria-label="text.savedViews">
+								<option value="">{{ text.savedViews }}</option>
+								<option v-for="view in views" :key="view.name" :value="view.name">{{ view.view_name }}</option>
+							</select>
+							<button class="btn-refresh" @click="saveView" :disabled="blocked" :title="text.saveView">
+								<i class="fa fa-bookmark-o"></i>
+							</button>
+							<button v-if="viewName" class="btn-refresh" @click="deleteView" :title="text.deleteView">
+								<i class="fa fa-trash"></i>
+							</button>
+						</div>
+					</template>
+				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals }),
+				toolbar_actions: component(`
+					<button v-if="settings.can_create" class="btn-upload" @click="newDocument">
+						<i class="fa fa-cloud-upload"></i> {{ text.newDocument }}
+					</button>
+				`, { settings, newDocument: () => upload(settings.value, null, afterSave) }),
+				list_status: component(`
+					<div v-if="listError" class="alert alert-warning" role="status">
+						{{ listError }}
+						<button v-if="blocked" class="btn btn-default btn-sm" @click="resetFilters">{{ text.resetFilters }}</button>
+					</div>
+					<div v-if="detailError" class="alert alert-warning" role="status">{{ detailError }}</div>
+				`, { listError, detailError, blocked, resetFilters }),
+				list_footer: component(`
+					<div v-if="!loading && (start || next !== null)" class="managed-pagination">
+						<button class="btn btn-default btn-sm" :disabled="!start" @click="fetchDocuments(Math.max(0, start - 25))">{{ text.previous }}</button>
+						<button class="btn btn-default btn-sm" :disabled="next === null" @click="fetchDocuments(next)">{{ text.next }}</button>
+					</div>
+				`, { loading, start, next, fetchDocuments }),
+				row_indicator: component(`
+					<button v-if="document.action_revision" type="button" class="doc-action-marker"
+						@click.stop="selectDocument(document, document.action_revision)">
+						<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
+					</button>
+				`, { selectDocument }, ["document"]),
+				sidebar_top: component(`
+					<div class="managed-revision">
+						<label for="dms-console-revision">{{ text.revision }}</label>
+						<select id="dms-console-revision" class="form-control" v-model="revision" @change="showRevision">
+							<option v-for="item in detail.history" :key="item.name" :value="item.name">{{ revisionLabel(item) }}</option>
+						</select>
+						<p v-if="!document.document_file" class="text-muted">{{ text.noPreview }}</p>
+					</div>
+				`, { detail, revision, revisionLabel, showRevision, document: selected_doc }),
+				sidebar_metadata: component(`
+					<div v-if="document.company" class="meta-item">
+						<div class="meta-icon"><i class="fa fa-building-o"></i></div>
+						<div class="meta-content">
+							<div class="meta-label">{{ text.company }}</div>
+							<div class="meta-value">{{ document.company }}</div>
+						</div>
+					</div>
+				`, { document: selected_doc }),
+				sidebar_bottom: component(`
+					<div v-if="detail.references.length" class="managed-revision">
+						<strong>{{ text.relatedRecords }}</strong>
+						<div v-for="reference in detail.references" :key="reference.doctype + ':' + reference.name">
+							<a href="#" @click.prevent="openReference(reference)">{{ __(reference.doctype) }}: {{ reference.name }}</a>
+						</div>
+					</div>
+				`, { detail, openReference: ({ doctype, name }) => frappe.set_route("Form", doctype, name) }),
+				sidebar_actions: component(`
+					<button v-for="action in availableActions" :key="action.key" :data-action="action.key"
+						type="button" class="btn btn-default" :title="action.label" :aria-label="action.label"
+						:disabled="busy" @click="runAction(action)">
+						<i class="fa" :class="action.icon" aria-hidden="true"></i>
+					</button>
+					<button type="button" class="btn btn-copy-link" @click="copyLink"
+						:title="text.copyLink" :aria-label="text.copyLink">
+						<i class="fa fa-clipboard" aria-hidden="true"></i>
+					</button>
+					<a v-if="document.original_download" :href="document.original_download" target="_blank"
+						class="btn btn-download" :title="text.downloadOriginal" :aria-label="text.downloadOriginal">
+						<i class="fa fa-download" aria-hidden="true"></i>
+					</a>
+				`, { availableActions, busy, runAction, copyLink, document: selected_doc }),
+			},
+		};
+	}
+
 	frappe.provide("frappe.document_management");
-	frappe.document_management.console_adapter = {
-		options: () => consoleRequest("options"),
-		async list(filters, start) {
-			const result = await consoleRequest("list_documents", { filters: JSON.stringify(filters), start });
-			return { ...result, items: result.items.map((row) => present(row)) };
-		},
-		async detail(document) {
-			const url = "/api/method/dinext_dms.console.get_document?" + new URLSearchParams({ document });
-			const response = await fetch(url, { cache: "no-store" });
-			if (!response.ok) throw new Error("Document unavailable");
-			return (await response.json()).message;
-		},
-		views: () => consoleRequest("list_saved_views"),
-		saveView: (view_name, filters) =>
-			consoleRequest("save_saved_view", { view_name, filters: JSON.stringify(filters) }, "POST"),
-		deleteView: (view) => consoleRequest("delete_saved_view", { view }, "POST"),
-		documentUrl,
-		present,
-		actions,
-		newDocument: (settings, afterSave) => upload(settings, null, afterSave),
-	};
+	frappe.document_management.console_adapter = { prepare, setup };
 })();

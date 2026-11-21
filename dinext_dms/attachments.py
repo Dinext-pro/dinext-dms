@@ -7,7 +7,7 @@ from pathlib import PurePath
 from urllib.parse import quote
 
 import frappe
-from document_management.managed import is_enabled
+from dinext_dms import is_enabled
 from frappe import _
 from frappe.core.doctype.file.file import has_permission
 from frappe.utils.file_manager import get_content_hash

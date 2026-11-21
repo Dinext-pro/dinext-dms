@@ -1,0 +1,158 @@
+"""Build a private PDF preview and search text from the exact stored original."""
+
+import shutil
+import subprocess
+import sys
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import frappe
+from frappe import _
+from frappe.utils import get_datetime, now_datetime
+
+from dinext_dms import constants as c
+from dinext_dms.storage import read_blob, version_for, write_blob
+
+_OFFICE = {".docx", ".xlsx", ".pptx"}
+_IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+_TIMEOUT = 900
+_PROCESSING_LEASE = timedelta(seconds=_TIMEOUT + 60)
+_FAILURE = {"ocr_status": "Failed", "preview_status": "Failed"}
+
+
+def _job_fields(document, version_name):
+    values = frappe.db.get_value(
+        c.VERSION,
+        {"name": version_name, "document": document},
+        ["ocr_status", "processing_started_at", "lease", "preview_checksum"],
+        for_update=True,
+        as_dict=True,
+    )
+    if not values:
+        raise frappe.DoesNotExistError(_("Document version is unavailable."))
+    return values
+
+
+def _active(values):
+    return (
+        values.ocr_status == "Processing"
+        and values.processing_started_at
+        and get_datetime(values.processing_started_at) >= now_datetime() - _PROCESSING_LEASE
+    )
+
+
+def enqueue_processing(document, version_name, *, retry=False):
+    values = _job_fields(document, version_name)
+    if _active(values):
+        if retry:
+            frappe.throw(_("OCR is already processing this version."))
+        return
+    if retry:
+        frappe.db.set_value(
+            c.VERSION,
+            version_name,
+            {"ocr_status": "Pending", "preview_status": "Completed" if values.preview_checksum else "Pending",
+             "lease": None, "processing_started_at": None},
+        )
+    elif values.ocr_status == "Completed":
+        return
+    frappe.enqueue(
+        process_version,
+        queue=frappe.conf.get("dinext_dms_ocr_queue") or "long",
+        timeout=_TIMEOUT,
+        enqueue_after_commit=True,
+        document=document,
+        version_name=version_name,
+    )
+
+
+def _pdf_text(path):
+    import pdfplumber
+
+    with pdfplumber.open(path) as pdf:
+        return "\n".join(page.extract_text() for page in pdf.pages)[:2_000_000]
+
+
+def _process_original(file_name, content):
+    extension = Path(file_name).suffix.lower()
+    if extension == ".txt":
+        return content.decode("utf-8")[:2_000_000], None
+
+    with TemporaryDirectory(prefix="dinext-dms-") as directory:
+        scratch = Path(directory)
+        source = scratch / f"original{extension}"
+        source.write_bytes(content)
+        pdf = source
+        if extension in _OFFICE:
+            executable = (
+                frappe.conf.get("dinext_dms_libreoffice")
+                or frappe.conf.get("document_management_libreoffice")
+                or shutil.which("libreoffice")
+            )
+            if not executable:
+                raise RuntimeError("LibreOffice is required for Office previews")
+            subprocess.run(
+                [executable, f"-env:UserInstallation={(scratch / 'profile').as_uri()}",
+                 "--headless", "--convert-to", "pdf", "--outdir", directory, str(source)],
+                check=True, capture_output=True, timeout=180,
+            )
+            pdf = source.with_suffix(".pdf")
+        elif extension in _IMAGES:
+            from PIL import Image, ImageSequence
+
+            with Image.open(source) as image:
+                pages = [frame.convert("RGB") for frame in ImageSequence.Iterator(image)]
+            pdf = source.with_suffix(".pdf")
+            pages[0].save(pdf, save_all=True, append_images=pages[1:])
+        elif extension != ".pdf":
+            raise ValueError("Unsupported document format")
+
+        text = _pdf_text(pdf)
+        if not text.strip():
+            scanned = scratch / "ocr.pdf"
+            subprocess.run(
+                [sys.executable, "-m", "ocrmypdf", "--skip-text", "--output-type", "pdf", "--jobs", "1", "-l",
+                 frappe.conf.get("dinext_dms_ocr_languages") or "eng+rus", str(pdf), str(scanned)],
+                check=True, capture_output=True, timeout=600,
+            )
+            pdf = scanned
+            text = _pdf_text(pdf)
+        if pdf == source:
+            return text, None
+        with pdf.open("rb") as stream:
+            return text, stream.read(100 * 1024 * 1024 + 1)
+
+
+def process_version(document, version_name):
+    from dinext_dms.search import index_processed_version
+
+    values = _job_fields(document, version_name)
+    if values.ocr_status == "Completed" or _active(values):
+        return
+    lease = frappe.generate_hash(length=24)
+    frappe.db.set_value(
+        c.VERSION, version_name,
+        {"ocr_status": "Processing", "processing_started_at": now_datetime(), "lease": lease},
+    )
+    frappe.db.commit()
+    version = version_for(document, version_name)
+    try:
+        content = read_blob(version.name, "original", version.file_checksum)
+        text, preview = _process_original(version.file_name, content)
+        checksum = write_blob(version.name, "preview", preview) if preview is not None else None
+        result = {
+            "ocr_status": "Completed",
+            "ocr_content": text,
+            "preview_checksum": checksum,
+            "preview_status": "Completed" if checksum or version.file_name.lower().endswith(".pdf") else "Skipped",
+        }
+    except (OSError, RuntimeError, ValueError, frappe.ValidationError, frappe.DoesNotExistError, subprocess.SubprocessError):
+        frappe.logger("dinext_dms").warning("Processing failed for document version %s", version.name, exc_info=True)
+        result = dict(_FAILURE)
+    if _job_fields(document, version_name).lease != lease:
+        return
+    frappe.db.set_value(c.VERSION, version_name, {**result, "lease": None, "processing_started_at": None})
+    frappe.db.commit()
+    if result["ocr_status"] == "Completed":
+        index_processed_version(document, version_name)

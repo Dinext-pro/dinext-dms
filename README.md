@@ -4,12 +4,53 @@
 
 Dinext DMS connects Frappe Document Management to Dinext approvals. It registers archive documents and sends immutable revisions through the existing approval queue. The effective revision stays available while a successor is under review.
 
-Install on a Dinext v15 site with the managed private File support in Dinext Platform and the corresponding Dinext integration branch of Document Management. The site also needs ERPNext, Dinext Common with parallel approvals and workflow scenarios, and DocType Permission. Install and migrate on a separate localhost site before accepting the change.
+## Installation
 
-Create a Document Category for each mode. Set its **Dinext Document Mode** and **Dinext Category Access Role**, and assign application roles and Company access. For controlled documents, configure a standard Workflow for `Dinext Document Revision`; the supplied example can be installed by a System Manager with `bench --site <site> execute dinext_dms.workflow_setup.create_controlled_workflow`. Confirm its approver roles, selection order, and notification settings before use.
+Use a Linux host with Python 3.12, Node.js 22, Yarn 1.22.22, Bench 5.31.0, MariaDB 10.6 or later, and Redis. Install the system libraries required by Frappe and Document Management. For Russian OCR install Ghostscript, Tesseract and the Russian language pack. See the [CI workflow](.github/workflows/dinext-acceptance.yml) for the Ubuntu package list.
 
-Open **Documents** in Desk at `/app/dinext-documents`. The project, task, contract and deal forms list related revisions in **Documents**. Managers use **My Approvals** to follow decisions. Original files are served through the revision permission check.
+Clone this repository from GitHub and check out the commit to install. Start MariaDB and Redis and configure MariaDB to use `utf8mb4` and `utf8mb4_unicode_ci`. Run the installer from the checkout with a new bench directory and a site name.
 
-Purchase Invoice can include pinned DMS revisions in its approval fingerprint. To enable this, set `dinext_dms_invoice_evidence` in the site configuration before migration. Check open invoice approvals before adding the manifest field.
+```bash
+bash scripts/install.sh "$HOME/dms-bench" dms.example.com
+```
 
-On a dedicated site with tests enabled, run `bench --site <site> run-tests --app dinext_dms`. The Cypress scenarios use synthetic users created by `dinext_dms.tests.fixtures.seed` and require a test account password from the environment.
+The installer uses the Git commits in [apps.lock](apps.lock) and the checked-out Dinext DMS commit. It installs stock Frappe and ERPNext v15, Dinext Common and the Document Management fork, then installs Dinext DMS, migrates the site and builds assets. The setup expects Redis and MariaDB on `127.0.0.1:6379` and `127.0.0.1:3306`. Set `DINEXT_DMS_REDIS_URL`, `DINEXT_DMS_DB_HOST`, `DINEXT_DMS_DB_PORT` and `DINEXT_DMS_DB_ROOT_USERNAME` to change those settings. Bench prompts for the database setup password and the site Administrator password. Configure the web server, workers and scheduler for the new bench before serving the site.
+
+For local Dinext development and acceptance use the main WSL site at `http://localhost:8000/` with synthetic projects. GitHub Actions runs the installer on a fresh temporary MariaDB and Redis instance.
+
+## Use in Desk
+
+Create a Document Category for each mode. Set **Dinext Document Mode** and add the authorized roles to **Roles With Access**. Assign users the application roles and Company access they need. For controlled documents, configure a standard Workflow for `Dinext Document Revision`. A System Manager can install the example with `bench --site <site> execute dinext_dms.workflow_setup.create_controlled_workflow`. Confirm the approver roles, selection order and notification settings before use.
+
+Open **Documents** in Desk at `/app/document-management-console`. Project, task, contract and deal forms list related revisions in **Documents**. Managers use **My Approvals** to follow decisions. Original downloads check access to the specific revision.
+
+Purchase Invoice can include pinned DMS revisions in its approval fingerprint. Set `dinext_dms_invoice_evidence` in the site configuration before migration. Check open invoice approvals before adding the manifest field.
+
+## Backup and restore
+
+Pause document writes, the scheduler and workers while capturing the backup. From the bench directory, create a full Frappe backup with `bench --site "$site" backup --with-files --ignore-backup-conf`. Save the database, public and private file archives, configuration and encryption keys. Record the installed app SHAs with the backup.
+
+If the site has stored DMS originals, include the entire `sites/$site/private/dinext_dms` directory in a separate archive. Frappe's private-file archive only includes `private/files`. Store the DMS archive alongside the database backup under the same access and encryption controls.
+
+```bash
+umask 077
+tar -czf "$backup_dir/dinext-dms.tar.gz" -C "sites/$site/private" dinext_dms
+```
+
+On the target bench, check out the saved app versions. With the web service and workers stopped, restore the database and both Frappe file archives. Restore the protected site settings and encryption keys, keeping the target database connection settings. If the backup includes a DMS archive, extract it as the bench user before verifying the restored site.
+
+```bash
+bench --site "$target" restore "$database_backup" \
+  --with-public-files "$public_files_backup" \
+  --with-private-files "$private_files_backup"
+if [[ -f "$backup_dir/dinext-dms.tar.gz" ]]; then
+  tar -xzf "$backup_dir/dinext-dms.tar.gz" -C "sites/$target/private" --no-same-owner
+fi
+bench --site "$target" execute dinext_dms.integrity.verify_recovery
+```
+
+Compare the sealed revision count to the source and confirm that `issues` is empty. Verify access, original SHA-256 values and the approval history before resuming writes and starting workers.
+
+## Tests
+
+Run `bench --site <site> run-tests --app dinext_dms` with tests enabled for the acceptance environment. The Cypress scenarios use synthetic accounts created by `dinext_dms.tests.fixtures.seed` and read their password from the environment.

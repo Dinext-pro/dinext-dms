@@ -1,4 +1,6 @@
-DOCUMENT = "Document"
+DOCUMENT = "Dinext Document"
+VERSION = "Dinext Document Version"
+TAG_LINK = "Dinext Document Tag"
 CATEGORY = "Document Category"
 REVISION = "Dinext Document Revision"
 REFERENCE = "Dinext Document Reference"

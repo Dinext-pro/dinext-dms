@@ -12,7 +12,9 @@ from frappe import _
 from dinext_dms import constants as c
 from dinext_dms.access import check_target, require_document, require_revision, target_company
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
+from dinext_dms.processing import enqueue_processing
 from dinext_dms.revisions import allow_revision_write, snapshot
+from dinext_dms.storage import append_version
 
 ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
 _SIGNATURES = {
@@ -98,8 +100,6 @@ def ingest(
     source_evidence=None,
     source_attachment_key=None,
 ):
-    from document_management.managed import append_version
-
     actor = frappe.session.user
     key = validated_operation("ingest", operation_id)
     filename = validate_upload(filename, content)
@@ -171,8 +171,7 @@ def ingest(
         )
         require_document(parent, "edit")
 
-    version, original = append_version(parent, filename=filename, content=content)
-    # The vendor owns technical versioning. Approval identity is defined here.
+    version = append_version(parent, filename, content)
     metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash)
     previous = frappe.get_all(
         c.REVISION,
@@ -188,7 +187,7 @@ def ingest(
             "document": parent.name,
             "title": title,
             "document_number": number,
-            "original_file": original.name,
+            "original_file": version.original_id,
             "source_version_id": version.name,
             "original_sha256": original_hash,
             "revision_number": predecessor.revision_number + 1 if predecessor else 1,
@@ -211,4 +210,5 @@ def ingest(
     with allow_revision_write():
         revision.insert(ignore_permissions=True)
     frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)
+    enqueue_processing(parent.name, version.name)
     return revision

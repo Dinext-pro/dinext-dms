@@ -77,13 +77,8 @@ def index_revision(revision_name):
         if not parent or parent.is_deleted or parent.get(c.EFFECTIVE) != revision_name:
             return False
         original = frappe.db.get_value(
-            "Document Version",
-            {
-                "name": revision.source_version_id,
-                "parent": revision.document,
-                "parenttype": c.DOCUMENT,
-                "parentfield": "versions",
-            },
+            c.VERSION,
+            {"name": revision.source_version_id, "document": revision.document},
             ["file_checksum", "ocr_content"],
             as_dict=True,
             for_update=True,

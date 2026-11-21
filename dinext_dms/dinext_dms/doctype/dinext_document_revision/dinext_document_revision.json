@@ -92,7 +92,7 @@
    "label": "Document",
    "fieldtype": "Link",
    "read_only": 1,
-   "options": "Document",
+   "options": "Dinext Document",
    "reqd": 1,
    "hidden": 1,
    "search_index": 1
@@ -152,12 +152,11 @@
   },
   {
    "fieldname": "original_file",
-   "label": "Original File",
-   "fieldtype": "Link",
+   "label": "Original Identifier",
+   "fieldtype": "Data",
    "permlevel": 1,
    "hidden": 1,
    "read_only": 1,
-   "options": "File",
    "reqd": 1
   },
   {

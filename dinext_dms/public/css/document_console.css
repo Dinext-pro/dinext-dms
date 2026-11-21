@@ -1,0 +1,59 @@
+/* Personal workflow action in the document list */
+.paperless-app .doc-action-marker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    margin: 0.25rem 0;
+    padding: 0.15rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: var(--pc-radius);
+    background-color: var(--bg-orange);
+    color: var(--text-on-orange);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    line-height: 1.35;
+    text-align: start;
+    cursor: pointer;
+}
+
+.paperless-app .doc-action-marker:hover {
+    text-decoration: underline;
+}
+
+.paperless-app .doc-action-marker:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.managed-revision {
+    padding: 12px 18px;
+}
+
+.managed-revision p {
+    margin: 8px 0 0;
+}
+
+.managed-pagination {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 12px;
+}
+
+.managed-sidebar .sidebar-footer {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    overflow-x: auto;
+}
+
+.managed-sidebar .sidebar-footer .btn {
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    line-height: 1;
+}

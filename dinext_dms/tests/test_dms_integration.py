@@ -3,11 +3,9 @@ from unittest.mock import patch
 import frappe
 from dinext_common.workflow_approval.api import vote
 from dinext_common.workflow_approval.permissions import _has_source_read_permission
-from document_management import managed_link
-from doctype_permission.doctype_permission.batch_read import readable_document_names
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import api, approvals, catalog, console
+from dinext_dms import api, approvals, catalog, console, link_permissions
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
@@ -72,8 +70,9 @@ class TestDocumentUseCases(FrappeTestCase):
 
         frappe.set_user(READER)
         self.assertEqual(api.read_revision(draft.name).get_data(), b"Dinext archive acceptance")
-        original = frappe.get_doc("File", draft.original_file)
-        self.assertFalse(frappe.has_permission("File", "read", doc=original))
+        self.assertFalse(frappe.db.exists("File", draft.original_file))
+        version = frappe.get_doc(c.VERSION, draft.source_version_id)
+        self.assertFalse(frappe.has_permission(c.VERSION, "read", doc=version))
         with self.assertRaises(frappe.PermissionError):
             frappe.set_user(RESTRICTED)
             api.read_revision(draft.name)
@@ -215,14 +214,13 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertFalse(revision.has_permission("read"))
         self.assertFalse(frappe.has_permission(c.REVISION, doc=revision))
         self.assertFalse(_has_source_read_permission(source, READER))
-        self.assertEqual(readable_document_names(c.REVISION, [revision.name]), set())
         self.assertEqual(frappe.get_list(c.REVISION, filters=query, pluck="name"), [])
-        self.assertEqual(managed_link.search_link(c.REVISION, revision.name, ignore_user_permissions=True), [])
+        self.assertEqual(link_permissions.search_link(c.REVISION, revision.name, ignore_user_permissions=True), [])
         for doctype, name in ((c.REVISION, revision.name), (c.DOCUMENT, revision.document)):
             with self.assertRaises(frappe.PermissionError):
-                managed_link.validate_link(doctype, name, ["name"])
+                link_permissions.validate_link(doctype, name, ["name"])
             with self.assertRaises(frappe.PermissionError):
-                managed_link.get_link_title(doctype, name)
+                link_permissions.get_link_title(doctype, name)
 
         frappe.set_user("Administrator")
         self.assertTrue(frappe.has_permission(c.REVISION, doc=revision))
@@ -251,16 +249,18 @@ class TestDocumentUseCases(FrappeTestCase):
         frappe.set_user(READER)
         self.assertEqual(frappe.get_list(c.REVISION, filters=query, pluck="name"), [revision.name])
         self.assertTrue(_has_source_read_permission(source, READER))
-        self.assertEqual(readable_document_names(c.REVISION, [revision.name]), {revision.name})
-        self.assertEqual(managed_link.validate_link(c.REVISION, revision.name).name, revision.name)
+        self.assertEqual(link_permissions.validate_link(c.REVISION, revision.name).name, revision.name)
 
     def test_identical_bytes_in_separate_documents_have_independent_files(self):
         first = self.make_revision()
         second = self.make_revision()
         self.assertEqual(first.original_sha256, second.original_sha256)
         self.assertNotEqual(first.original_file, second.original_file)
-        paths = [frappe.db.get_value("File", row.original_file, "file_url") for row in (first, second)]
+        from dinext_dms.storage import _blob_path
+
+        paths = [_blob_path(row.source_version_id, "original", row.original_sha256) for row in (first, second)]
         self.assertNotEqual(*paths)
+        self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
 
     def test_publication_failure_keeps_the_previous_effective_revision(self):
         first = self.make_revision(controlled=True)

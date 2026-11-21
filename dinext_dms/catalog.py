@@ -206,11 +206,11 @@ def _matching_references(doctype, name):
 
 
 def _personal_approval_revisions(reference_names=None):
-    from dinext_common.workflow_approval.api import get_personal_queue
+    from dinext_common.workflow_approval.api import get_my_source_transitions, get_personal_queue
 
-    tasks = get_personal_queue(
-        {"reference_doctype": c.REVISION}, fields=("reference_name",), reference_names=reference_names
-    )
+    if reference_names is not None:
+        return set(get_my_source_transitions(c.REVISION, sorted(reference_names)))
+    tasks = get_personal_queue({"reference_doctype": c.REVISION}, fields=("reference_name",))
     return {task.reference_name for task in tasks}
 
 
@@ -228,7 +228,7 @@ def list_documents(
     categories=(),
     tags=(),
 ):
-    from document_management.managed import version_content
+    from dinext_dms.storage import version_content
 
     if scope not in SCOPES:
         frappe.throw(_("Unknown document filter."))

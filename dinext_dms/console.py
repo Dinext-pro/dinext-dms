@@ -4,7 +4,6 @@ import json
 from pathlib import PurePath
 
 import frappe
-from document_management import managed
 from frappe import _
 from frappe.utils import cint
 
@@ -91,7 +90,7 @@ def _with_tags(names, options):
     visible_tags = {tag.name: tag for tag in options}
     if tags_by_document and visible_tags:
         for row in frappe.get_all(
-            "Document Tag Link",
+            c.TAG_LINK,
             filters={
                 "parent": ("in", list(tags_by_document)),
                 "parenttype": c.DOCUMENT,
@@ -116,48 +115,24 @@ def _add_file_metadata(rows):
         fields=["name", "document", "source_version_id", "original_file", "creation"],
     )
     sources = [row.source_version_id for row in revisions if row.source_version_id]
-    files = [row.original_file for row in revisions if row.original_file]
-    versions = (
-        {
-            row.name: row
-            for row in frappe.get_all(
-                "Document Version",
-                filters={"name": ("in", sources), "parenttype": c.DOCUMENT, "parentfield": "versions"},
-                fields=["name", "parent", "preview_attachment", "preview_status", "ocr_status"],
-            )
-        }
-        if sources
-        else {}
-    )
-    originals = (
-        {
-            row.name: row
-            for row in frappe.get_all(
-                "File",
-                filters={
-                    "name": ("in", files),
-                    "attached_to_doctype": "Document Version",
-                    "attached_to_field": "attachment",
-                },
-                fields=["name", "file_name", "attached_to_name"],
-            )
-        }
-        if files
-        else {}
-    )
+    versions = {
+        row.name: row
+        for row in frappe.get_all(
+            c.VERSION,
+            filters={"name": ("in", sources)},
+            fields=["name", "document", "file_name", "original_id", "preview_checksum", "preview_status", "ocr_status"],
+        )
+    } if sources else {}
     for revision in revisions:
         version = versions.get(revision.source_version_id)
-        original = originals.get(revision.original_file)
-        if version and version.parent != revision.document:
+        if version and (version.document != revision.document or version.original_id != revision.original_file):
             version = None
-        filename = (
-            original.file_name if version and original and original.attached_to_name == version.name else None
-        )
+        filename = version.file_name if version else None
         visible[revision.name].update(
             document_date=revision.creation,
             filename=filename,
             preview_ready=bool(
-                version and (version.preview_attachment or PurePath(filename or "").suffix.lower() == ".pdf")
+                version and (version.preview_checksum or PurePath(filename or "").suffix.lower() == ".pdf")
             ),
             preview_status=version.preview_status if version else None,
             ocr_status=version.ocr_status if version else None,
@@ -263,8 +238,7 @@ def update_tags(document: str, add=None, remove=None):
                 parent.remove(row)
         for tag in sorted(additions - assigned):
             parent.append("tags", {"tag": tag})
-        with managed.adapter_write():
-            parent.save(ignore_permissions=True)
+        parent.save(ignore_permissions=True)
     return _with_tags((parent.name,), list(allowed.values()))[parent.name]
 
 
@@ -330,11 +304,10 @@ def save_saved_view(view_name: str, filters):
     doc.user = user
     doc.view_name = title
     doc.filters_json = json.dumps({**VIEW_SCHEMA, **values}, ensure_ascii=False)
-    with managed.adapter_write():
-        if previous:
-            doc.save(ignore_permissions=True)
-        else:
-            doc.insert(ignore_permissions=True, set_name=name)
+    if previous:
+        doc.save(ignore_permissions=True)
+    else:
+        doc.insert(ignore_permissions=True, set_name=name)
     return {"name": doc.name, "view_name": title, "filters": values}
 
 
@@ -346,5 +319,4 @@ def delete_saved_view(view: str):
     )
     if not row or not row.name.startswith(VIEW_PREFIX) or not _stored_filters(row.filters_json):
         frappe.throw(_("Saved view is unavailable."), frappe.DoesNotExistError)
-    # Other deletion paths remain guarded by the native managed controller.
     frappe.db.delete(VIEW, {"name": row.name, "user": user})

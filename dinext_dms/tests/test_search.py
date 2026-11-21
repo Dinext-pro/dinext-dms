@@ -50,7 +50,7 @@ class TestEffectiveSearch(TestCase):
             if fields == c.EFFECTIVE:
                 return self.effective
             return frappe._dict({c.EFFECTIVE: self.effective, "is_deleted": 0})
-        if doctype == "Document Version":
+        if doctype == c.VERSION:
             return self.originals.get(name["name"])
         raise AssertionError(doctype)
 

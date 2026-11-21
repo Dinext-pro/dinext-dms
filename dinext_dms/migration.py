@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 import frappe
-from document_management.managed import is_enabled
+from dinext_dms import is_enabled
 from frappe.core.doctype.file.file import has_permission as legacy_file_has_permission
 
 from dinext_dms import constants as c

@@ -12,6 +12,8 @@ from dinext_dms import approvals, catalog
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision
 from dinext_dms.ingestion import ingest as store_revision
+from dinext_dms.processing import enqueue_processing
+from dinext_dms.storage import read_blob, version_for
 from dinext_dms.revisions import (
     allow_revision_write,
     assert_working,
@@ -118,8 +120,6 @@ def link(document: str, target_doctype: str, target_name: str, revision=None, re
 
 @frappe.whitelist(methods=["GET"])
 def read_revision(revision: str, representation: str = "original"):
-    from document_management.managed import version_content
-
     record = frappe.get_doc(c.REVISION, revision)
     require_revision(record)
     if representation == "original":
@@ -127,20 +127,16 @@ def read_revision(revision: str, representation: str = "original"):
         content_type = "application/octet-stream"
         disposition = "attachment"
     elif representation == "preview":
-        version = version_content(record.document, record.source_version_id)
-        if version["preview_url"]:
-            file_id = frappe.db.get_value("File", {"file_url": version["preview_url"]}, "name")
-            if not file_id:
-                frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
-            preview = frappe.get_doc("File", file_id)
-            if (
-                preview.attached_to_doctype != "Document Version"
-                or preview.attached_to_name != record.source_version_id
-            ):
-                frappe.throw(_("The preview does not match this revision."), frappe.PermissionError)
-            filename, content = preview.file_name, preview.get_managed_content()
-        else:
+        version = version_for(record.document, record.source_version_id)
+        if version.file_checksum != record.original_sha256 or version.original_id != record.original_file:
+            frappe.throw(_("The preview does not match this revision."), frappe.PermissionError)
+        if version.preview_checksum:
+            filename = f"{PurePath(version.file_name).stem}.pdf"
+            content = read_blob(version.name, "preview", version.preview_checksum)
+        elif PurePath(version.file_name).suffix.lower() == ".pdf":
             filename, content = read_original(record)
+        else:
+            frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
         if not content.startswith(b"%PDF-"):
             frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
         content_type = "application/pdf"
@@ -159,9 +155,7 @@ def read_revision(revision: str, representation: str = "original"):
 
 @frappe.whitelist(methods=["POST"])
 def retry_processing(revision: str):
-    from document_management.managed import enqueue_version_processing
-
     parent, record = lock_revision(revision)
     require_document(parent, "edit")
     require_revision(record, parent=parent)
-    enqueue_version_processing(record.document, record.source_version_id, retry=True)
+    enqueue_processing(record.document, record.source_version_id, retry=True)

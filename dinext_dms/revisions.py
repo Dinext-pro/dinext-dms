@@ -1,6 +1,5 @@
 """Revision changes and publication share a Document-first lock order."""
 
-import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
@@ -56,22 +55,12 @@ def snapshot(parent, *, title, number, original_sha256):
 
 
 def read_original(revision):
-    from document_management.managed import version_content
+    from dinext_dms.storage import read_blob, version_for
 
-    version = version_content(revision.document, revision.source_version_id)
-    file_doc = frappe.get_doc("File", revision.original_file)
-    if (
-        version["file_url"] != file_doc.file_url
-        or version["checksum"] != revision.original_sha256
-        or file_doc.attached_to_doctype != "Document Version"
-        or file_doc.attached_to_name != revision.source_version_id
-        or file_doc.attached_to_field != "attachment"
-    ):
+    version = version_for(revision.document, revision.source_version_id)
+    if version.file_checksum != revision.original_sha256 or version.original_id != revision.original_file:
         frappe.throw(_("The original does not match this revision."))
-    content = file_doc.get_managed_content()
-    if hashlib.sha256(content).hexdigest() != revision.original_sha256:
-        frappe.throw(_("The original does not match this revision."))
-    return file_doc.file_name, content
+    return version.file_name, read_blob(version.name, "original", version.file_checksum)
 
 
 def verify_snapshot(parent, revision):

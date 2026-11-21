@@ -1,0 +1,106 @@
+"""Keep standard Frappe link lookups within managed document permissions."""
+
+import frappe
+from frappe import client
+from frappe.desk import search
+
+from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
+
+
+def _protected(doctype):
+    return frappe.session.user != "Administrator" and doctype in PROTECTED_DOCTYPES
+
+
+def _fallback(method, original):
+    endpoint = f"{original.__module__}.{original.__name__}"
+    overrides = frappe.get_hooks("override_whitelisted_methods", {}).get(endpoint, [])
+    # Preserve, for example, the existing Workflow Task search on integrated sites.
+    for path in reversed(overrides):
+        if path != f"{__name__}.{method.__name__}":
+            return frappe.get_attr(path)
+    return original
+
+
+def _check_record(doctype, name):
+    if not _protected(doctype):
+        return
+    try:
+        doc = frappe.get_doc(doctype, name)
+        if doc.has_permission("read"):
+            return
+    except frappe.DoesNotExistError:
+        frappe.clear_last_message()
+    raise frappe.PermissionError
+
+
+@frappe.whitelist()
+def search_link(
+    doctype: str,
+    txt: str,
+    query: str | None = None,
+    filters: str | dict | list | None = None,
+    page_length: int = 10,
+    searchfield: str | None = None,
+    reference_doctype: str | None = None,
+    ignore_user_permissions: bool = False,
+):
+    if not _protected(doctype):
+        return _fallback(search_link, search.search_link)(
+            doctype, txt, query=query, filters=filters, page_length=page_length, searchfield=searchfield,
+            reference_doctype=reference_doctype, ignore_user_permissions=ignore_user_permissions,
+        )
+
+    rows = search_widget(
+        doctype,
+        txt.strip(),
+        query=query,
+        filters=filters,
+        page_length=page_length,
+        searchfield=searchfield,
+        reference_doctype=reference_doctype,
+        ignore_user_permissions=ignore_user_permissions,
+    )
+    return search.build_for_autosuggest(rows, doctype=doctype)
+
+
+@frappe.whitelist()
+def search_widget(
+    doctype: str,
+    txt: str,
+    query: str | None = None,
+    searchfield: str | None = None,
+    start: int = 0,
+    page_length: int = 10,
+    filters: str | dict | list | None = None,
+    filter_fields: str | None = None,
+    as_dict: bool = False,
+    reference_doctype: str | None = None,
+    ignore_user_permissions: bool = False,
+):
+    implementation = search.search_widget
+    if _protected(doctype):
+        require_no_protected_shares((doctype,))
+        if not frappe.has_permission(doctype, "select") and not frappe.has_permission(doctype, "read"):
+            return []
+        query = None
+        ignore_user_permissions = False
+    else:
+        implementation = _fallback(search_widget, implementation)
+
+    return implementation(
+        doctype, txt, query=query, searchfield=searchfield, start=start, page_length=page_length,
+        filters=filters, filter_fields=filter_fields, as_dict=as_dict, reference_doctype=reference_doctype,
+        ignore_user_permissions=ignore_user_permissions,
+    )
+
+
+@frappe.whitelist()
+def get_link_title(doctype: str, docname: str | int):
+    _check_record(doctype, docname)
+    return search.get_link_title(doctype, docname)
+
+
+@frappe.whitelist()
+def validate_link(doctype: str, docname: str, fields: list[str] | str | None = None):
+    _check_record(doctype, docname)
+    return client.validate_link(doctype, docname, fields)
