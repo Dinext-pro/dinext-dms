@@ -158,6 +158,9 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertFalse(working and working["approval_actions"])
         frappe.set_user(REVIEWER_2)
         self.assertEqual([item["name"] for item in console.list_documents(filters)["items"]], [pending.name])
+        row, = console.list_documents(effective_filters)["items"]
+        self.assertEqual(row["name"], original.name)
+        self.assertEqual(row["action_revision"], pending.name)
 
     def test_identical_bytes_in_separate_documents_have_independent_files(self):
         first = self.make_revision()
