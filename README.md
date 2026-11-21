@@ -18,6 +18,8 @@ The installer uses the Git commits in [apps.lock](apps.lock) and the checked-out
 
 For local Dinext development and acceptance use the main WSL site at `http://localhost:8000/` with synthetic projects. GitHub Actions runs the installer on a fresh temporary MariaDB and Redis instance.
 
+The installer enables Dinext parallel approvals on the new site.
+
 ## Use in Desk
 
 Create a Document Category for each mode. Set **Dinext Document Mode** and add the authorized roles to **Roles With Access**. Assign users the application roles and Company access they need. For controlled documents, configure a standard Workflow for `Dinext Document Revision`. A System Manager can install the example with `bench --site <site> execute dinext_dms.workflow_setup.create_controlled_workflow`. Confirm the approver roles, selection order and notification settings before use.

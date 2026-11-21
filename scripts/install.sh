@@ -96,6 +96,7 @@ if [[ -n "${DINEXT_DMS_ADMIN_PASSWORD:-}" ]]; then
 fi
 
 bench new-site "$site" "${site_options[@]}" --set-default
+bench --site "$site" set-config enable_parallel_workflow_approval True --parse
 for app in "${apps[@]}"; do
     bench --site "$site" install-app "$app"
 done
