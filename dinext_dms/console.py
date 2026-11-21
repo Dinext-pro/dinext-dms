@@ -183,6 +183,7 @@ def list_documents(filters=None, start=0):
     result = catalog.list_documents(
         scope=selected["scope"],
         my_approvals=selected["my_approvals"],
+        include_action_revision=True,
         query=selected["query"],
         company=selected["company"],
         categories=selected["categories"],

@@ -19,6 +19,7 @@
 		return {
 			name: revision.document,
 			revision: revision.name,
+			action_revision: revision.action_revision,
 			document_name: revision.title,
 			document_code: revision.document_number,
 			document_date: revision.document_date,

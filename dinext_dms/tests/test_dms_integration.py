@@ -112,7 +112,25 @@ class TestDocumentUseCases(FrappeTestCase):
         approvals.request_review(pending.name, self.request_id())
         filters = {"my_approvals": True, "categories": [CONTROLLED_CATEGORY], "company": COMPANY, "query": number}
 
+        effective_filters = {"query": original.document_number}
         frappe.set_user(REVIEWER_1)
+
+        # The normal catalog keeps the effective revision and marks the pending one separately.
+        with patch(
+            "dinext_dms.catalog._personal_approval_revisions", wraps=catalog._personal_approval_revisions
+        ) as queue:
+            row, = console.list_documents(effective_filters)["items"]
+            queue.assert_called_once_with({pending.name})
+        self.assertEqual(row["name"], original.name)
+        self.assertEqual(row["action_revision"], pending.name)
+
+        def read_only_effective(revision, user, parent=None):
+            return revision.name != pending.name
+
+        with patch("dinext_dms.catalog.revision_allowed", side_effect=read_only_effective):
+            row, = console.list_documents(effective_filters)["items"]
+            self.assertNotIn("action_revision", row)
+
         detail = console.get_document(pending.document)
         self.assertNotIn("approval_actions", detail["effective"])
         actions = {action["label"]: action for action in detail["working"]["approval_actions"]}
@@ -129,9 +147,13 @@ class TestDocumentUseCases(FrappeTestCase):
         frappe.set_user(READER)
         self.assertEqual(console.list_documents(filters)["items"], [])
         self.assertIsNone(console.get_document(pending.document)["working"])
+        row, = console.list_documents(effective_filters)["items"]
+        self.assertNotIn("action_revision", row)
 
         self._vote(pending.name, REVIEWER_1)
         self.assertEqual(console.list_documents(saved_filters)["items"], [])
+        row, = console.list_documents(effective_filters)["items"]
+        self.assertNotIn("action_revision", row)
         working = console.get_document(pending.document)["working"]
         self.assertFalse(working and working["approval_actions"])
         frappe.set_user(REVIEWER_2)

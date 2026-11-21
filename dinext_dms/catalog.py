@@ -205,10 +205,12 @@ def _matching_references(doctype, name):
     return references
 
 
-def _personal_approval_revisions():
+def _personal_approval_revisions(reference_names=None):
     from dinext_common.workflow_approval.api import get_personal_queue
 
-    tasks = get_personal_queue({"reference_doctype": c.REVISION}, fields=("reference_name",))
+    tasks = get_personal_queue(
+        {"reference_doctype": c.REVISION}, fields=("reference_name",), reference_names=reference_names
+    )
     return {task.reference_name for task in tasks}
 
 
@@ -216,6 +218,7 @@ def list_documents(
     *,
     scope="effective",
     my_approvals=False,
+    include_action_revision=False,
     query="",
     company=None,
     category=None,
@@ -247,6 +250,7 @@ def list_documents(
         if not references:
             return {"items": [], "next": None}
         filters["name"] = ("in", list(references))
+    pending = None
     if my_approvals:
         pending = _personal_approval_revisions()
         if not pending or scope == "archive":
@@ -255,6 +259,22 @@ def list_documents(
     cursor = 0
     visible = 0
     results = []
+    action_candidates = {}
+    mark_actions = include_action_revision and not (frappe.session.data or {}).get("impersonated_by")
+
+    def document_page(next_start):
+        if action_candidates:
+            assigned = pending
+            if assigned is None:
+                assigned = _personal_approval_revisions(set(action_candidates.values()))
+            for row in results:
+                revision_name = action_candidates.get(row["document"])
+                if revision_name in assigned:
+                    revision = frappe.get_doc(c.REVISION, revision_name)
+                    if revision.document == row["document"] and revision_allowed(revision, user):
+                        row["action_revision"] = revision_name
+        return {"items": results, "next": next_start}
+
     required_tags = set(tags)
     needle = str(query or "").strip().casefold()[:180]
     hits = {}
@@ -308,7 +328,9 @@ def list_documents(
                 if visible <= start:
                     continue
                 if len(results) == 25:
-                    return {"items": results, "next": start + len(results)}
+                    return document_page(start + len(results))
+                if mark_actions and parent.get(c.WORKING) and document_allowed(parent, user, "approve"):
+                    action_candidates[parent.name] = parent.get(c.WORKING)
                 results.append(
                     {
                         **revision_view(record),
@@ -318,4 +340,4 @@ def list_documents(
                     }
                 )
         cursor += len(rows)
-    return {"items": results, "next": None}
+    return document_page(None)
