@@ -18,7 +18,7 @@ The installer uses the Git commits in [apps.lock](apps.lock) and the checked-out
 
 For local Dinext development and acceptance use the main WSL site at `http://localhost:8000/` with synthetic projects. GitHub Actions runs the installer on a fresh temporary MariaDB and Redis instance.
 
-The installer enables Dinext parallel approvals on the new site.
+The installer enables Dinext parallel approvals and sets the minimal DMS site profile. The profile disables the imported Issue assignment script when server scripts are disabled.
 
 ## Use in Desk
 

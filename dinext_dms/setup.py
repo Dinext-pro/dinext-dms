@@ -11,6 +11,7 @@ def configure():
     from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
 
     require_no_protected_shares(PROTECTED_DOCTYPES)
+    _configure_minimal_site()
     for role in c.ROLES:
         if not frappe.db.exists("Role", role):
             frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(
@@ -49,6 +50,24 @@ def configure():
         ]
     create_custom_fields(fields, update=True)
     configure_navigation()
+
+
+def _configure_minimal_site():
+    if not frappe.conf.get("dinext_dms_minimal_site") or frappe.conf.get("server_script_enabled"):
+        return
+
+    # Common imports this Issue routing fixture on migrate. Stock Frappe tries
+    # to execute it for every ToDo before the script can check reference_type.
+    script = frappe.db.get_value(
+        "Server Script",
+        {"name": "IssueAssignUserGroup", "reference_doctype": "ToDo",
+         "script_type": "DocType Event", "doctype_event": "After Save", "disabled": 0},
+        ["name", "script"],
+        as_dict=True,
+    )
+    if script and script.script.startswith('if doc.reference_type == "Issue"'):
+        frappe.db.set_value("Server Script", script.name, "disabled", 1)
+        frappe.cache.delete_value("server_script_map")
 
 
 def _field(fieldname, label, fieldtype, **options):
