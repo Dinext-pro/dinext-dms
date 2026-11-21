@@ -8,11 +8,11 @@ required_apps = ["erpnext", "document_management", "dinext_common", "doctype_per
 after_install = "dinext_dms.setup.configure"
 after_migrate = "dinext_dms.setup.configure"
 
-final_has_permission = {
-    "Dinext Document Revision": "dinext_dms.access.final_revision_permission",
+has_permission = {
+    "Dinext Document Revision": "dinext_dms.access.revision_permission",
     "Dinext Document Reference": "dinext_dms.access.deny_reference",
 }
-final_permission_query_conditions = {
+permission_query_conditions = {
     "Dinext Document Revision": "dinext_dms.access.revision_query",
     "Dinext Document Reference": "dinext_dms.access.hide_references",
 }
@@ -30,6 +30,11 @@ doc_events = {
     doctype: {"on_trash": "dinext_dms.approvals.retain_history"}
     for doctype in ("Workflow Task", "Workflow Process", "Workflow Document Context")
 }
+doc_events["DocShare"] = {
+    "before_insert": "dinext_dms.access.validate_native_share",
+    "validate": "dinext_dms.access.validate_native_share",
+}
+document_management_protected_link_doctypes = ["Dinext Document Revision", "Dinext Document Reference"]
 doc_events["Purchase Invoice"] = {"before_validate": "dinext_dms.evidence.set_invoice_evidence"}
 doctype_js = {
     doctype: "public/js/business_documents.js" for doctype in ["Project", "Task", "Contract", "CRM Deal"]

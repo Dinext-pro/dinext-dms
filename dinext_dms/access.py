@@ -3,11 +3,14 @@
 from contextlib import contextmanager
 
 import frappe
+from document_management.managed import require_no_protected_shares
 from frappe import _
 from frappe.permissions import get_user_permissions
 
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
+
+PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE)
 
 
 def roles(user):
@@ -115,6 +118,8 @@ def document_allowed(document, user, purpose="read"):
 def revision_allowed(revision, user, *, parent=None):
     if parent and revision.document != parent.name:
         return False
+    if user == "Administrator":
+        return _revision_policy(revision, user, parent=parent)
     with permission_user(user):
         return bool(
             frappe.has_permission(c.REVISION, "read", doc=revision, user=user, ignore_share_permissions=True)
@@ -160,15 +165,21 @@ def require_revision(revision, *, parent=None):
         frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
 
 
-def final_revision_permission(doc=None, ptype="read", user=None, **kwargs):
+def revision_permission(doc=None, ptype="read", user=None, **kwargs):
     if doc is None:
         return None
     user = user or frappe.session.user
+    if user == "Administrator":
+        return None
+    require_no_protected_shares((c.REVISION,))
     if ptype in {"share", "delete", "submit", "cancel", "amend"}:
         return False
     if ptype == "write":
-        parent = frappe.get_doc(c.DOCUMENT, doc.document)
-        return _revision_policy(doc, user, parent=parent) and (
+        # Frappe checks write access after the workflow action has set the destination state in memory.
+        # Authorize against the persisted source state; revision validation still checks the transition.
+        source = doc if doc.is_new() else frappe.get_doc(c.REVISION, doc.name)
+        parent = frappe.get_doc(c.DOCUMENT, source.document)
+        return _revision_policy(source, user, parent=parent) and (
             document_allowed(parent, user, "edit") or document_allowed(parent, user, "approve")
         )
     return _revision_policy(doc, user)
@@ -176,8 +187,11 @@ def final_revision_permission(doc=None, ptype="read", user=None, **kwargs):
 
 def revision_query(user=None, doctype=None):
     user = user or frappe.session.user
+    if user == "Administrator":
+        return ""
+    require_no_protected_shares((c.REVISION,))
     allowed = []
-    if user == "Administrator" or roles(user).intersection(c.ROLES):
+    if roles(user).intersection(c.ROLES):
         parents = {}
         for name in frappe.get_all(c.REVISION, pluck="name"):
             record = frappe.get_doc(c.REVISION, name)
@@ -190,9 +204,20 @@ def revision_query(user=None, doctype=None):
     return frappe.qb.DocType(c.REVISION).name.isin(allowed).get_sql(with_namespace=True, quote_char="`")
 
 
-def deny_reference(*args, **kwargs):
+def deny_reference(doc=None, ptype="read", user=None, **kwargs):
+    if (user or frappe.session.user) == "Administrator":
+        return None
+    require_no_protected_shares((c.REFERENCE,))
     return False
 
 
 def hide_references(user=None, doctype=None):
+    if (user or frappe.session.user) == "Administrator":
+        return ""
+    require_no_protected_shares((c.REFERENCE,))
     return "1=0"
+
+
+def validate_native_share(doc, method=None):
+    if doc.share_doctype in PROTECTED_DOCTYPES:
+        frappe.throw(_("Protected document records cannot be shared."), frappe.PermissionError)

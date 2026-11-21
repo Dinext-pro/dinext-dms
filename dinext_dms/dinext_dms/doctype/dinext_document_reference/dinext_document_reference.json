@@ -70,12 +70,7 @@
    "hidden": 1
   }
  ],
- "permissions": [
-  {
-   "role": "System Manager",
-   "read": 1
-  }
- ],
+ "permissions": [],
  "sort_field": "creation",
  "sort_order": "DESC"
 }

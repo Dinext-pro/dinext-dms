@@ -2,6 +2,9 @@ from unittest.mock import patch
 
 import frappe
 from dinext_common.workflow_approval.api import vote
+from dinext_common.workflow_approval.permissions import _has_source_read_permission
+from document_management import managed_link
+from doctype_permission.doctype_permission.batch_read import readable_document_names
 from frappe.tests.utils import FrappeTestCase
 
 from dinext_dms import api, approvals, catalog, console
@@ -161,6 +164,55 @@ class TestDocumentUseCases(FrappeTestCase):
         row, = console.list_documents(effective_filters)["items"]
         self.assertEqual(row["name"], original.name)
         self.assertEqual(row["action_revision"], pending.name)
+
+    def test_standard_permissions_protect_revision_and_raw_document(self):
+        created = self.make_revision(number=self.request_id())
+        revision = frappe.get_doc(c.REVISION, created.name)
+        source = {"reference_doctype": c.REVISION, "reference_name": revision.name}
+        query = {"name": revision.name}
+
+        frappe.set_user(READER)
+        self.assertFalse(revision.has_permission("read"))
+        self.assertFalse(frappe.has_permission(c.REVISION, doc=revision))
+        self.assertFalse(_has_source_read_permission(source, READER))
+        self.assertEqual(readable_document_names(c.REVISION, [revision.name]), set())
+        self.assertEqual(frappe.get_list(c.REVISION, filters=query, pluck="name"), [])
+        self.assertEqual(managed_link.search_link(c.REVISION, revision.name, ignore_user_permissions=True), [])
+        for doctype, name in ((c.REVISION, revision.name), (c.DOCUMENT, revision.document)):
+            with self.assertRaises(frappe.PermissionError):
+                managed_link.validate_link(doctype, name, ["name"])
+            with self.assertRaises(frappe.PermissionError):
+                managed_link.get_link_title(doctype, name)
+
+        frappe.set_user("Administrator")
+        self.assertTrue(frappe.has_permission(c.REVISION, doc=revision))
+        for doctype, name in ((c.REVISION, revision.name), (c.DOCUMENT, revision.document)):
+            share = {"doctype": "DocShare", "share_doctype": doctype, "share_name": name, "read": 1}
+            for target in ({"user": READER}, {"everyone": 1}):
+                with self.assertRaises(frappe.PermissionError):
+                    frappe.get_doc({**share, **target}).insert(ignore_permissions=True)
+
+        # Model a legacy row that predates the application validation.
+        legacy = frappe.get_doc({**share, "name": self.request_id(), "user": READER})
+        legacy.share_doctype = c.REVISION
+        legacy.share_name = revision.name
+        legacy.db_insert()
+        try:
+            frappe.set_user(READER)
+            with self.assertRaises(frappe.PermissionError):
+                frappe.get_list(c.REVISION, filters=query, pluck="name")
+            with self.assertRaises(frappe.PermissionError):
+                frappe.has_permission(c.REVISION, doc=revision)
+        finally:
+            frappe.db.delete("DocShare", {"name": legacy.name})
+
+        frappe.set_user(AUTHOR)
+        register_archive(revision.name, self.request_id())
+        frappe.set_user(READER)
+        self.assertEqual(frappe.get_list(c.REVISION, filters=query, pluck="name"), [revision.name])
+        self.assertTrue(_has_source_read_permission(source, READER))
+        self.assertEqual(readable_document_names(c.REVISION, [revision.name]), {revision.name})
+        self.assertEqual(managed_link.validate_link(c.REVISION, revision.name).name, revision.name)
 
     def test_identical_bytes_in_separate_documents_have_independent_files(self):
         first = self.make_revision()
