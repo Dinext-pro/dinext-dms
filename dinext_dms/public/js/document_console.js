@@ -174,26 +174,25 @@
 	}
 
 	function vote(action, detail, revision, afterSave) {
+		const { withWorkflowComment, runWorkflowOperation, workflowRequest, reportWorkflowError } = frappe.dinext;
 		let lastComment, requestId;
-		showDialog(action.label, [
-			{ fieldtype: "Small Text", fieldname: "comment", label: __("Comment"), reqd: action.comment_is_required },
-		], action.label, async ({ comment }) => {
-			const text = (comment || "").trim();
-			if (!requestId || text !== lastComment) {
-				lastComment = text;
+		return withWorkflowComment(action, async (comment) => {
+			if (!requestId || comment !== lastComment) {
+				lastComment = comment;
 				requestId = crypto.randomUUID();
 			}
-			await frappe.call({
-				method: "dinext_common.workflow_approval.api.vote",
-				type: "POST",
-				args: {
-					task_name: action.task_name, transition_uuid: action.transition_uuid,
-					comment: text, request_id: requestId,
-				},
-			});
-			frappe.show_alert({ message: __("Decision submitted."), indicator: "green" });
-			await afterSave(detail.name, revision.name);
-		}).show();
+			try {
+				await runWorkflowOperation(null, async () => {
+					await workflowRequest("dinext_common.workflow_approval.api.vote", {
+						task_name: action.task_name, transition_uuid: action.transition_uuid,
+						comment, request_id: requestId,
+					});
+					await afterSave(detail.name, revision.name);
+				});
+			} catch (error) {
+				reportWorkflowError(error);
+			}
+		});
 	}
 
 	const operationIds = new Map();
@@ -207,10 +206,6 @@
 			operationIds.delete(key);
 			await afterSave(detail.name, revision.name);
 		};
-		for (const action of revision.approval_actions || []) {
-			const icon = { approve: "fa-check", reject: "fa-times" }[action.decision] || "fa-check-square-o";
-			add(`vote-${action.transition_uuid}`, action.label, icon, () => vote(action, detail, revision, afterSave));
-		}
 		if (revision.can_register) add("register", __("Register"), "fa-archive", mutate("register_archive_revision"));
 		if (revision.can_submit) add("review", __("Request Review"), "fa-paper-plane-o", mutate("request_review"));
 		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-files-o", () => upload(settings, detail, afterSave));
@@ -218,7 +213,6 @@
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
 			add("retry-processing", __("Retry Processing"), "fa-refresh", mutate("retry_processing"));
 		}
-		add("reference", __("Add Reference"), "fa-link", () => addReference(settings, detail, afterSave));
 		if (revision.can_discard) {
 			add("discard", __("Discard Draft"), "fa-trash", () => frappe.confirm(__("Discard this working revision?"), () => {
 				api("discard_draft", { revision: revision.name }, "POST")
@@ -397,16 +391,26 @@
 
 		const availableActions = computed(() => currentRevision.value
 			? actions(settings.value, detail.value, currentRevision.value, afterSave) : []);
+		const workflowActions = computed(() => (currentRevision.value?.approval_actions || []).map((action) => ({
+			key: `vote-${action.transition_uuid}`,
+			label: action.label,
+			html: frappe.dinext.workflowTransitionLabel(action, action.label),
+			run: () => vote(action, detail.value, currentRevision.value, afterSave),
+		})));
 
-		async function runAction(action) {
+		async function runAction(run) {
 			busy.value = true;
 			try {
-				await action.run();
+				await run();
 			} catch {
 				showError();
 			} finally {
 				busy.value = false;
 			}
+		}
+
+		function openReferenceDialog() {
+			return runAction(() => addReference(settings.value, detail.value, afterSave));
 		}
 
 		async function fetchViews() {
@@ -512,6 +516,8 @@
 
 		const text = {
 			documentView: __("Document view"),
+			workflow: __("Workflow"),
+			addReference: __("Add Reference"),
 			effectiveDocuments: __("Effective Documents"),
 			archive: __("Archive"),
 			workingRevisions: __("Working Revisions"),
@@ -633,20 +639,47 @@
 					</div>
 				`, { detail, openReference: ({ doctype, name }) => frappe.set_route("Form", doctype, name) }),
 				sidebar_actions: component(`
-					<button v-for="action in availableActions" :key="action.key" :data-action="action.key"
-						type="button" class="btn btn-default" :title="action.label" :aria-label="action.label"
-						:disabled="busy" @click="runAction(action)">
-						<i class="fa" :class="action.icon" aria-hidden="true"></i>
-					</button>
-					<button type="button" class="btn btn-copy-link" @click="copyLink"
-						:title="text.copyLink" :aria-label="text.copyLink">
-						<i class="fa fa-clipboard" aria-hidden="true"></i>
-					</button>
-					<a v-if="document.original_download" :href="document.original_download" target="_blank"
-						class="btn btn-download" :title="text.downloadOriginal" :aria-label="text.downloadOriginal">
-						<i class="fa fa-download" aria-hidden="true"></i>
-					</a>
-				`, { availableActions, busy, runAction, copyLink, document: selected_doc }),
+					<div v-if="workflowActions.length" class="dms-sidebar-workflow">
+						<div v-if="workflowActions.length > 2" class="dropup actions-btn-group">
+							<button type="button" class="btn btn-default dropdown-toggle"
+								data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" :disabled="busy">
+								{{ text.workflow }}
+							</button>
+							<div class="dropdown-menu">
+								<button v-for="action in workflowActions" :key="action.key" :data-action="action.key"
+									type="button" class="dropdown-item" :aria-label="action.label"
+									:disabled="busy" @click="runAction(action.run)" v-html="action.html"></button>
+							</div>
+						</div>
+						<template v-else>
+							<button v-for="action in workflowActions" :key="action.key" :data-action="action.key"
+								type="button" class="btn btn-default" :aria-label="action.label"
+								:disabled="busy" @click="runAction(action.run)" v-html="action.html"></button>
+						</template>
+					</div>
+					<div v-if="availableActions.length" class="dms-sidebar-tools">
+						<button v-for="action in availableActions" :key="action.key" :data-action="action.key"
+							type="button" class="btn btn-default dms-icon-btn" :title="action.label" :aria-label="action.label"
+							:disabled="busy" @click="runAction(action.run)">
+							<i class="fa" :class="action.icon" aria-hidden="true"></i>
+						</button>
+					</div>
+					<div class="dms-sidebar-utilities">
+						<button type="button" class="btn btn-default dms-icon-btn" data-action="reference"
+							:title="text.addReference" :aria-label="text.addReference"
+							:disabled="busy" @click="openReferenceDialog">
+							<i class="fa fa-link" aria-hidden="true"></i>
+						</button>
+						<button type="button" class="btn btn-copy-link dms-icon-btn" @click="copyLink"
+							:title="text.copyLink" :aria-label="text.copyLink">
+							<i class="fa fa-clipboard" aria-hidden="true"></i>
+						</button>
+						<a v-if="document.original_download" :href="document.original_download" target="_blank"
+							class="btn btn-download dms-icon-btn" :title="text.downloadOriginal" :aria-label="text.downloadOriginal">
+							<i class="fa fa-download" aria-hidden="true"></i>
+						</a>
+					</div>
+				`, { workflowActions, availableActions, busy, runAction, openReferenceDialog, copyLink, document: selected_doc }),
 			},
 		};
 	}

@@ -33,7 +33,6 @@ describe("Personal workflow marker in the document list", () => {
 
 		cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("vote");
 		cy.get('.paperless-sidebar button[data-action^="vote-"][aria-label="Approve"]').click();
-		cy.contains(".modal:visible button", /^Approve$/).click();
 		cy.wait("@vote").its("response.statusCode").should("eq", 200);
 		cy.contains(".paperless-list tbody tr", title).find(marker).should("not.exist");
 		cy.contains(".paperless-list tbody tr", title).click();

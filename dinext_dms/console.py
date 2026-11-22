@@ -186,6 +186,8 @@ def _approval_actions(revision, parent):
     transitions = get_my_source_transitions(c.REVISION, [name]).get(name, [])
     return [
         {
+            "action": transition["action"],
+            "next_state": transition["next_state"],
             "label": {
                 c.APPROVE_ACTION: _("Approve"),
                 c.REJECT_ACTION: _("Reject"),

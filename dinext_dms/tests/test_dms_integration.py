@@ -137,6 +137,11 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertNotIn("approval_actions", detail["effective"])
         actions = {action["label"]: action for action in detail["working"]["approval_actions"]}
         self.assertEqual(set(actions), {"Approve", "Reject"})
+        self.assertEqual(actions["Approve"]["action"], c.APPROVE_ACTION)
+        self.assertEqual(actions["Approve"]["next_state"], c.APPROVED)
+        self.assertFalse(actions["Approve"]["comment_is_required"])
+        self.assertEqual(actions["Reject"]["action"], c.REJECT_ACTION)
+        self.assertEqual(actions["Reject"]["next_state"], c.REJECTED)
         self.assertTrue(actions["Reject"]["comment_is_required"])
         self.assertNotEqual(actions["Approve"]["transition_uuid"], actions["Reject"]["transition_uuid"])
         view = console.save_saved_view("My active approvals", filters)

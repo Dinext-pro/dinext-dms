@@ -43,7 +43,6 @@ describe("DMS voting after a Desk user switch", () => {
 		cy.get(voteButtons).should(($buttons) => expect(actionLabels($buttons)).to.deep.equal(directActions));
 		cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("vote");
 		cy.get(".managed-sidebar button[aria-label='Approve']").click();
-		cy.contains(".modal:visible button", /^Approve$/).click();
 		cy.wait("@vote").its("response.statusCode").should("eq", 200);
 		cy.contains(".paperless-card", title).find(".doc-action-marker").should("not.exist");
 		cy.location("pathname").should("eq", consolePath);
