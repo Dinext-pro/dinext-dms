@@ -1,5 +1,70 @@
+.paperless-app {
+    --dms-grid-card-size: clamp(220px, 15vw, 300px);
+    --dms-grid-gap: 14px;
+    --dms-grid-sidebar-columns: 2;
+}
+
 .paperless-app .paperless-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+    grid-template-columns: repeat(auto-fill, var(--dms-grid-card-size));
+    grid-auto-rows: var(--dms-grid-card-size);
+}
+
+@media (min-width: 2048px) {
+    #page-document-management-console:has(.view-toggles .active > .fa-th) > .page-body,
+    #page-document-management-console:has(.view-toggles .active > .fa-th) > .page-head > .container {
+        max-width: none;
+    }
+
+    .paperless-app {
+        --dms-grid-sidebar-columns: 3;
+    }
+}
+
+@media (min-width: 2560px) {
+    .paperless-app {
+        --dms-grid-sidebar-columns: 4;
+    }
+}
+
+@media (width > 992px) {
+    .paperless-app .paperless-grid {
+        gap: var(--dms-grid-gap);
+    }
+
+    .paperless-app.sidebar-open:has(.view-toggles .active > .fa-th) .paperless-content {
+        /* Allow for the list padding and a vertical scrollbar. */
+        flex: 0 0 calc(
+            var(--dms-grid-sidebar-columns) * (var(--dms-grid-card-size) + var(--dms-grid-gap))
+            - var(--dms-grid-gap) + 24px
+        );
+    }
+
+    .paperless-app.sidebar-open:has(.view-toggles .active > .fa-th) .managed-sidebar {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: none;
+    }
+}
+
+@media (max-width: 992px) {
+    .paperless-app {
+        height: calc(100dvh - 120px);
+    }
+
+    .paperless-app .paperless-grid {
+        justify-content: center;
+    }
+
+    .paperless-app.sidebar-open:has(.managed-sidebar) .paperless-toolbar {
+        display: none;
+    }
+
+    .paperless-app .managed-sidebar {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+        margin-inline: 0;
+    }
 }
 
 .paperless-grid .dms-grid-thumbnail {

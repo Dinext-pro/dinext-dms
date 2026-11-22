@@ -71,3 +71,75 @@ describe("Document thumbnails in Grid View", () => {
 		cy.contains(".paperless-card", fixture.pdf).find(thumbnail).should("not.exist");
 	});
 });
+
+describe("Grid View layout with an open document", () => {
+	const content = ".paperless-content";
+	const sidebar = ".managed-sidebar";
+	const close = ".btn-close-sidebar";
+
+	function checkCardSize(size) {
+		cy.contains(".paperless-card", fixture.pdf).should(($card) => {
+			const { width, height } = $card[0].getBoundingClientRect();
+			expect(width, "card width").to.be.closeTo(size, 0.5);
+			expect(height, "card height").to.be.closeTo(size, 0.5);
+		});
+	}
+
+	it("keeps square cards at desktop sizes and gives the sidebar the remaining width", () => {
+		cy.viewport(1280, 900);
+		openGrid(fixture.pdf);
+
+		for (const [width, size, columns] of [[1280, 220, 2], [1600, 240, 2], [2048, 300, 3], [2560, 300, 4]]) {
+			cy.viewport(width, 900);
+			checkCardSize(size);
+			cy.contains(".paperless-card", fixture.pdf).click();
+			cy.get("#dms-console-revision").should("have.value", fixture.effective);
+			checkCardSize(size);
+			cy.get(grid).should(($grid) => {
+				const tracks = $grid[0].ownerDocument.defaultView.getComputedStyle($grid[0]).gridTemplateColumns;
+				expect(tracks.trim().split(/\s+/)).to.deep.equal(Array(columns).fill(`${size}px`));
+			});
+			cy.get(".paperless-main").should(($main) => {
+				const main = $main[0].getBoundingClientRect();
+				const list = $main.find(content)[0].getBoundingClientRect();
+				const panel = $main.find(sidebar)[0].getBoundingClientRect();
+				expect(panel.left - list.right, "gap between grid and sidebar").to.be.within(0, 20);
+				expect(main.right - panel.right, "remaining space after sidebar").to.be.within(0, 5);
+			});
+			if (width === 1280) {
+				cy.get(".paperless-app").screenshot("grid-sidebar-desktop", { disableTimersAndAnimations: false });
+			}
+			cy.get(sidebar).find(close).click();
+			cy.get(sidebar).should("not.exist");
+			checkCardSize(size);
+		}
+	});
+
+	it("fills the console on mobile and restores the same grid when closed", () => {
+		cy.viewport(390, 844);
+		login();
+		visitDesk(consolePath);
+		const search = ".paperless-toolbar .search-box input";
+		cy.get(search).type(fixture.pdf);
+		for (const width of [390, 320]) {
+			cy.viewport(width, 844);
+			checkCardSize(220);
+			cy.contains(".paperless-card", fixture.pdf).click();
+			cy.get(content).should("not.be.visible");
+			cy.get("#dms-console-revision").should("have.value", fixture.effective);
+			cy.get(".paperless-main").should(($main) => {
+				const main = $main[0].getBoundingClientRect();
+				const panel = $main.find(sidebar)[0].getBoundingClientRect();
+				expect(panel.width, "sidebar width").to.be.closeTo(main.width, 1);
+				expect(panel.right, "sidebar right edge").to.be.at.most(width);
+				expect($main[0].ownerDocument.documentElement.scrollWidth, "page width").to.be.at.most(width);
+			});
+			if (width === 390) {
+				cy.get(sidebar).screenshot("grid-sidebar-mobile", { disableTimersAndAnimations: false });
+			}
+			cy.get(sidebar).find(close).should("be.visible").click();
+			cy.get(search).should("have.value", fixture.pdf);
+			checkCardSize(220);
+		}
+	});
+});
