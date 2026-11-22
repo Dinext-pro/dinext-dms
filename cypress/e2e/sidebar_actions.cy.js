@@ -8,7 +8,9 @@ const voteButtons = "button[data-action^='vote-']";
 function openRevision(document) {
 	login(reviewer);
 	visitDesk(consolePath + "?" + new URLSearchParams({ document }));
-	cy.get("#dms-console-revision option:checked").should("contain.text", "Working Revision");
+	cy.get("#dms-console-revision").contains("option", "Working Revision").invoke("val").then((name) => {
+		cy.get("#dms-console-revision").select(name);
+	});
 }
 
 describe("Document sidebar workflow actions", () => {
@@ -38,6 +40,42 @@ describe("Document sidebar workflow actions", () => {
 				const right = $tools.closest(footer)[0].getBoundingClientRect().right;
 				expect(right - bounds.right).to.be.within(0, 20);
 			});
+		}
+	});
+
+	it("keeps every document action in the right group for an editor", () => {
+		login(Cypress.env("dmsSidebarEditor") || "localhost-dms-editor@example.test");
+		visitDesk(consolePath + "?" + new URLSearchParams({ document: Cypress.env("dmsSidebarEditable") }));
+		cy.get("#dms-console-revision option:checked").should("contain.text", "Effective Revision");
+		cy.get(footer).should(($footer) => {
+			const actions = $footer.find("button, a");
+			const utilities = [...$footer.find(".dms-sidebar-utilities button, .dms-sidebar-utilities a")];
+			expect(utilities.map((item) => item.getAttribute("aria-label"))).to.include.members([
+				"New Revision", "Edit Tags", "Add Reference", "Copy Link", "Download Original File",
+			]);
+			expect(utilities).to.have.length(actions.length);
+			const right = $footer[0].getBoundingClientRect().right;
+			expect(right - utilities.at(-1).getBoundingClientRect().right).to.be.within(0, 20);
+		});
+	});
+
+	it("shows the icons configured for the workflow actions in buttons and in the menu", () => {
+		for (const [fixture, menu] of [["dmsSidebarApprove", false], ["dmsSidebarMultiple", true]]) {
+			openRevision(Cypress.env(fixture));
+			if (menu) cy.get(footer).contains("button", "Workflow").click();
+			for (const [label, action] of [["Approve", "Approve Document Revision"], ["Reject", "Reject Document Revision"]]) {
+				cy.get(footer).find(`${voteButtons}[aria-label="${label}"]`).should(($button) => {
+					const doc = $button[0].ownerDocument;
+					const { frappe } = doc.defaultView;
+					expect(frappe.boot.workflow_action_icons[action]).to.be.a("string").and.not.be.empty;
+					const expected = doc.createElement("div");
+					expected.innerHTML = frappe.dinext.workflowTransitionLabel({ action }, label);
+					const iconHref = (element) => element?.getAttribute("href") || element?.getAttribute("xlink:href");
+					const href = iconHref(expected.querySelector("use"));
+					expect(href).to.be.a("string").and.not.be.empty;
+					expect(iconHref($button.find("use")[0])).to.equal(href);
+				});
+			}
 		}
 	});
 

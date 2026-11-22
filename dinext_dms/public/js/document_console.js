@@ -657,14 +657,12 @@
 								:disabled="busy" @click="runAction(action.run)" v-html="action.html"></button>
 						</template>
 					</div>
-					<div v-if="availableActions.length" class="dms-sidebar-tools">
+					<div class="dms-sidebar-utilities">
 						<button v-for="action in availableActions" :key="action.key" :data-action="action.key"
 							type="button" class="btn btn-default dms-icon-btn" :title="action.label" :aria-label="action.label"
 							:disabled="busy" @click="runAction(action.run)">
 							<i class="fa" :class="action.icon" aria-hidden="true"></i>
 						</button>
-					</div>
-					<div class="dms-sidebar-utilities">
 						<button type="button" class="btn btn-default dms-icon-btn" data-action="reference"
 							:title="text.addReference" :aria-label="text.addReference"
 							:disabled="busy" @click="openReferenceDialog">

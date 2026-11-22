@@ -50,20 +50,16 @@
 }
 
 .managed-sidebar .sidebar-footer .dms-sidebar-workflow,
-.managed-sidebar .sidebar-footer .dms-sidebar-tools,
 .managed-sidebar .sidebar-footer .dms-sidebar-utilities {
     display: flex;
     align-items: center;
     gap: 6px;
-}
-
-.managed-sidebar .sidebar-footer .dms-sidebar-workflow,
-.managed-sidebar .sidebar-footer .dms-sidebar-tools {
     flex-wrap: wrap;
     min-width: 0;
 }
 
 .managed-sidebar .sidebar-footer .dms-sidebar-utilities {
+    justify-content: flex-end;
     margin-inline-start: auto;
 }
 
