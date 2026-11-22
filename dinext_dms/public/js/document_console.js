@@ -332,11 +332,19 @@
 
 		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
 
-		function showRevision() {
+		async function showRevision() {
 			if (!currentRevision.value) return;
 			const chosen = present(currentRevision.value, detail.value);
 			const page = Number(new URLSearchParams(window.location.search).get("page"));
 			if (Number.isInteger(page) && page > 0) chosen.search_page = page;
+
+			const previous = selected_doc.value;
+			if (previous?.document_download && chosen.document_download !== previous.document_download) {
+				// The PDF viewer reads its source when mounted.
+				previous.document_file = null;
+				await Vue.nextTick();
+				if (selected_doc.value !== previous || currentRevision.value?.name !== chosen.revision) return;
+			}
 			selected_doc.value = chosen;
 		}
 
@@ -359,7 +367,7 @@
 				if (!chosen) throw new Error("Revision unavailable");
 				detail.value = result;
 				revision.value = chosen.name;
-				showRevision();
+				await showRevision();
 			} catch {
 				if (requestId === detailRequest) detailError.value = __("Document is unavailable.");
 			}
@@ -535,6 +543,7 @@
 			next: __("Next"),
 			yourActionRequired: __("Your action required"),
 			revision: __("Revision"),
+			close: __("Close"),
 			noPreview: __("PDF preview is unavailable."),
 			relatedRecords: __("Related Records"),
 			copyLink: __("Copy Link"),
@@ -619,15 +628,44 @@
 					`, { selectDocument, view_mode }, ["document"]),
 					data: () => ({ failedThumbnail: null }),
 				},
-				sidebar_top: component(`
-					<div class="managed-revision">
-						<label for="dms-console-revision">{{ text.revision }}</label>
-						<select id="dms-console-revision" class="form-control" v-model="revision" @change="showRevision">
-							<option v-for="item in detail.history" :key="item.name" :value="item.name">{{ revisionLabel(item) }}</option>
-						</select>
-						<p v-if="!document.document_file" class="text-muted">{{ text.noPreview }}</p>
-					</div>
-				`, { detail, revision, revisionLabel, showRevision, document: selected_doc }),
+				sidebar_top: {
+					template: `
+						<div ref="anchor" class="managed-revision" v-show="!headerTarget || !document.document_file">
+							<Teleport :to="headerTarget" :disabled="!headerTarget">
+								<div v-if="currentRevision" class="dms-revision-picker" :title="revisionLabel(currentRevision)">
+									<span class="dms-revision-full" aria-hidden="true">{{ revisionLabel(currentRevision) }}</span>
+									<span class="dms-revision-compact" aria-hidden="true">{{ __("Rev. {0}", [currentRevision.number]) }}</span>
+									<i class="fa fa-chevron-down" aria-hidden="true"></i>
+									<select id="dms-console-revision" v-model="revision" :aria-label="text.revision" @change="showRevision">
+										<option v-for="item in detail.history" :key="item.name" :value="item.name">{{ revisionLabel(item) }}</option>
+									</select>
+								</div>
+							</Teleport>
+							<p v-if="!document.document_file" class="text-muted">{{ text.noPreview }}</p>
+						</div>
+					`,
+					setup() {
+						const anchor = ref(null);
+						const headerTarget = Vue.shallowRef(null);
+						Vue.onMounted(() => {
+							const sidebar = anchor.value?.closest(".managed-sidebar");
+							const header = sidebar?.querySelector(":scope > .sidebar-header");
+							const close = header?.querySelector(":scope > .btn-close-sidebar");
+							if (!close) return;
+
+							const host = close.ownerDocument.createElement("div");
+							host.className = "dms-revision-host";
+							close.before(host);
+							close.setAttribute("aria-label", text.close);
+							headerTarget.value = host;
+							const heading = header.querySelector("h4");
+							Vue.watchEffect(() => heading?.setAttribute("title", selected_doc.value?.document_name || ""));
+						});
+						Vue.onUnmounted(() => headerTarget.value?.remove());
+						return { __, text, anchor, headerTarget, detail, revision, currentRevision, revisionLabel,
+							showRevision, document: selected_doc };
+					},
+				},
 				sidebar_metadata: component(`
 					<div v-if="document.company" class="meta-item">
 						<div class="meta-icon"><i class="fa fa-building-o"></i></div>

@@ -73,6 +73,7 @@ Revision Number,Номер редакции
 Revision not found.,Редакция не найдена.
 Revision routes must require the Review Requested flag.,Маршрут должен запускаться только после отметки об отправке на согласование.
 Revision {0},Редакция {0}
+Rev. {0},Ред. {0}
 Save Draft,Сохранить черновик
 Save revision changes through the Documents page.,Сохраняйте изменения редакций через раздел «Документы».
 Seal the revision before taking a final decision.,Перед итоговым решением зафиксируйте редакцию.
