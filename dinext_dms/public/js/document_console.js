@@ -244,6 +244,137 @@
 		]);
 	}
 
+	function setupSearchToolbar(Vue, selectedDoc, isFullscreen, closeDocument) {
+		const { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } = Vue;
+		const anchor = ref(null);
+		const target = shallowRef(null);
+		const button = ref(null);
+		const controlsId = ref(null);
+		const smallScreen = ref(false);
+		const scrolled = ref(false);
+		const hovered = ref(false);
+		const focused = ref(false);
+		const manual = ref(null);
+		const automaticCompact = computed(() => scrolled.value || Boolean(selectedDoc.value));
+		const compact = computed(() => automaticCompact.value || manual.value === "closed");
+		const staysOpen = computed(() => manual.value === "open" || !compact.value);
+		const expanded = computed(() => staysOpen.value || (!smallScreen.value && (hovered.value || focused.value)));
+		const label = computed(() => {
+			if (staysOpen.value) return __("Collapse search");
+			return expanded.value ? __("Keep search open") : __("Expand search");
+		});
+
+		let toolbar;
+		let app;
+		let listeners;
+		let assignedId = false;
+		let suppressHover = false;
+
+		watch(automaticCompact, () => { manual.value = null; });
+
+		function collapse() {
+			const menu = toolbar.querySelector(".categories-dropdown-menu, .tags-dropdown-menu");
+			menu?.parentElement.querySelector(":scope > button")?.click();
+			suppressHover = hovered.value || toolbar.matches(":hover");
+			hovered.value = false;
+			focused.value = false;
+			manual.value = "closed";
+		}
+
+		function toggleSearch() {
+			if (staysOpen.value) collapse();
+			else manual.value = "open";
+		}
+
+		onMounted(() => {
+			toolbar = anchor.value?.closest(".paperless-toolbar");
+			app = toolbar?.closest(".paperless-app");
+			const searchBox = toolbar?.querySelector(":scope > .search-box");
+			const search = searchBox?.querySelector("input");
+			const list = app?.querySelector(":scope > .paperless-main > .paperless-content");
+			if (!search || !list) return;
+
+			const owner = toolbar.ownerDocument;
+			const screen = owner.defaultView.matchMedia("(max-width: 992px)");
+			listeners = new AbortController();
+			const { signal } = listeners;
+			const host = owner.createElement("span");
+			host.className = "dms-search-toggle-host";
+			searchBox.after(host);
+			target.value = host;
+			assignedId = !toolbar.id;
+			if (assignedId) toolbar.id = "dms-document-search";
+			controlsId.value = toolbar.id;
+
+			const updateScreen = () => { smallScreen.value = screen.matches; };
+			updateScreen();
+			screen.addEventListener("change", updateScreen, { signal });
+
+			list.addEventListener("scroll", () => {
+				if (!list.getClientRects().length) return;
+				if (list.scrollTop >= 24) scrolled.value = true;
+				else if (list.scrollTop <= 0) scrolled.value = false;
+			}, { passive: true, signal });
+
+			toolbar.addEventListener("pointerover", (event) => {
+				if (event.pointerType === "mouse" && !suppressHover && !button.value?.contains(event.target)) {
+					hovered.value = true;
+				}
+			}, { signal });
+			toolbar.addEventListener("pointerleave", () => {
+				hovered.value = false;
+				suppressHover = false;
+			}, { signal });
+
+			toolbar.addEventListener("focusin", (event) => {
+				if (event.target !== button.value && (event.target === search || expanded.value)) {
+					focused.value = true;
+				}
+			}, { signal });
+			toolbar.addEventListener("focusout", (event) => {
+				if (!toolbar.contains(event.relatedTarget)) focused.value = false;
+			}, { signal });
+
+			toolbar.addEventListener("input", (event) => {
+				if (event.target === search && !event.isComposing && smallScreen.value && selectedDoc.value) {
+					closeDocument();
+				}
+			}, { signal });
+
+			owner.addEventListener("keydown", (event) => {
+				if (event.key !== "Escape" || event.defaultPrevented || isFullscreen.value ||
+					!expanded.value || !toolbar.getClientRects().length) return;
+				const inOverlay = compact.value && (app.contains(event.target) || event.target === owner.body);
+				if (!toolbar.contains(event.target) && !inOverlay) return;
+
+				event.preventDefault();
+				collapse();
+				button.value?.focus({ preventScroll: true });
+			}, { signal });
+
+			watchEffect(() => {
+				app.dataset.dmsSearchLayout = compact.value ? "compact" : "flow";
+				const active = owner.activeElement;
+				if (!expanded.value && toolbar.contains(active) && active !== search &&
+					!target.value?.contains(active) && (smallScreen.value || !active.closest(".view-toggles"))) {
+					button.value?.focus({ preventScroll: true });
+				}
+				toolbar.dataset.dmsSearchOpen = String(expanded.value);
+			});
+		});
+
+		onUnmounted(() => {
+			if (!listeners) return;
+			listeners.abort();
+			target.value?.remove();
+			delete app.dataset.dmsSearchLayout;
+			delete toolbar.dataset.dmsSearchOpen;
+			if (assignedId) toolbar.removeAttribute("id");
+		});
+
+		return { anchor, target, button, controlsId, expanded, staysOpen, label, toggleSearch };
+	}
+
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen }) {
 		const { computed, ref } = Vue;
 		const defaultFilters = {
@@ -598,11 +729,28 @@
 						</div>
 					</template>
 				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals }),
-				toolbar_actions: component(`
-					<button v-if="settings.can_create" class="btn-upload" @click="newDocument">
-						<i class="fa fa-cloud-upload"></i> {{ text.newDocument }}
-					</button>
-				`, { settings, newDocument: () => upload(settings.value, null, afterSave) }),
+				toolbar_actions: {
+					template: `
+						<span ref="anchor" hidden></span>
+						<Teleport v-if="target" :to="target">
+							<button ref="button" type="button" class="btn-refresh dms-search-toggle"
+								:aria-label="label" :title="label" :aria-expanded="expanded" :aria-controls="controlsId"
+								@click="toggleSearch">
+								<i class="fa" :class="staysOpen ? 'fa-chevron-up' : expanded ? 'fa-thumb-tack' : 'fa-chevron-down'"
+									aria-hidden="true"></i>
+							</button>
+						</Teleport>
+						<button v-if="settings.can_create" class="btn-upload" @click="newDocument">
+							<i class="fa fa-cloud-upload"></i> {{ text.newDocument }}
+						</button>
+					`,
+					setup() {
+						return {
+							...setupSearchToolbar(Vue, selected_doc, is_fullscreen, () => selectDocument(null)),
+							text, settings, newDocument: () => upload(settings.value, null, afterSave),
+						};
+					},
+				},
 				list_status: component(`
 					<div v-if="listError" class="alert alert-warning" role="status">
 						{{ listError }}

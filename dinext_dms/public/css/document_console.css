@@ -1,3 +1,79 @@
+.paperless-app[data-dms-search-layout] {
+    --dms-search-row-height: 44px;
+    --dms-search-toggle-size: 34px;
+    --dms-search-gap: 8px;
+    position: relative;
+}
+
+.paperless-app[data-dms-search-layout] > .paperless-toolbar {
+    flex-shrink: 0;
+    gap: var(--dms-search-gap);
+}
+
+.paperless-app[data-dms-search-layout="compact"]::before {
+    content: "";
+    flex: 0 0 calc(var(--dms-search-row-height) + 12px);
+}
+
+.paperless-app[data-dms-search-layout="compact"] > .paperless-toolbar {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 4px;
+    z-index: 100;
+    min-height: var(--dms-search-row-height);
+    padding: 4px 12px;
+    margin: 0;
+}
+
+.paperless-toolbar[data-dms-search-open="false"] {
+    flex-wrap: nowrap;
+}
+
+.paperless-toolbar[data-dms-search-open="false"] > :not(.search-box, .dms-search-toggle-host, .doc-count, .view-toggles) {
+    display: none;
+}
+
+.paperless-toolbar .dms-search-toggle-host {
+    flex: 0 0 auto;
+}
+
+.paperless-toolbar .dms-search-toggle {
+    display: grid;
+    place-items: center;
+    width: var(--dms-search-toggle-size);
+    height: var(--dms-search-toggle-size);
+    padding: 0;
+}
+
+.paperless-toolbar .dms-search-toggle:focus-visible {
+    outline: 2px solid var(--pc-primary);
+    outline-offset: 2px;
+}
+
+@media (max-width: 992px) {
+    .paperless-app[data-dms-search-layout] {
+        --dms-search-row-height: 54px;
+        --dms-search-toggle-size: 44px;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box {
+        flex: 1 0 calc(100% - var(--dms-search-toggle-size) - var(--dms-search-gap));
+        max-width: none;
+        min-width: 0;
+        order: 0;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar .search-box input,
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar .search-box input:focus {
+        height: var(--dms-search-toggle-size);
+        font-size: 16px;
+    }
+
+    .paperless-toolbar[data-dms-search-open="false"] > .view-toggles {
+        display: none;
+    }
+}
+
 .paperless-app {
     --dms-grid-card-size: clamp(220px, 15vw, 300px);
     --dms-grid-gap: 14px;
@@ -53,10 +129,6 @@
 
     .paperless-app .paperless-grid {
         justify-content: center;
-    }
-
-    .paperless-app.sidebar-open:has(.managed-sidebar) .paperless-toolbar {
-        display: none;
     }
 
     .paperless-app .managed-sidebar {
