@@ -1,3 +1,21 @@
+.paperless-app .paperless-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+}
+
+.paperless-grid .dms-grid-thumbnail {
+    order: -1;
+    width: 116px;
+    height: 108px;
+    max-width: 100%;
+    min-height: 0;
+    margin-bottom: 10px;
+    object-fit: contain;
+}
+
+.paperless-grid .paperless-card:has(> .dms-grid-thumbnail) > .doc-icon-wrapper {
+    display: none;
+}
+
 /* Personal workflow action in the document list */
 .paperless-app .doc-action-marker {
     display: inline-flex;

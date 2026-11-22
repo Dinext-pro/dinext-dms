@@ -31,6 +31,7 @@
 			original_download: revisionUrl(revision.name, "original"),
 			document_file: revision.preview_ready ? "preview.pdf" : null,
 			document_download: revision.preview_ready ? revisionUrl(revision.name, "preview") : null,
+			thumbnail_url: revision.preview_ready ? revisionUrl(revision.name, "thumbnail") : null,
 			ocr_status: revision.ocr_status,
 			party_type: context?.doctype,
 			party_name: context?.name,
@@ -606,12 +607,18 @@
 						<button class="btn btn-default btn-sm" :disabled="next === null" @click="fetchDocuments(next)">{{ text.next }}</button>
 					</div>
 				`, { loading, start, next, fetchDocuments }),
-				row_indicator: component(`
-					<button v-if="document.action_revision" type="button" class="doc-action-marker"
-						@click.stop="selectDocument(document, document.action_revision)">
-						<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
-					</button>
-				`, { selectDocument }, ["document"]),
+				row_indicator: {
+					...component(`
+						<img v-if="view_mode === 'grid' && document.thumbnail_url && document.thumbnail_url !== failedThumbnail"
+							:key="document.thumbnail_url" :src="document.thumbnail_url" class="dms-grid-thumbnail"
+							alt="" loading="lazy" decoding="async" @error="failedThumbnail = $event.target.getAttribute('src')" />
+						<button v-if="document.action_revision" type="button" class="doc-action-marker"
+							@click.stop="selectDocument(document, document.action_revision)">
+							<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
+						</button>
+					`, { selectDocument, view_mode }, ["document"]),
+					data: () => ({ failedThumbnail: null }),
+				},
 				sidebar_top: component(`
 					<div class="managed-revision">
 						<label for="dms-console-revision">{{ text.revision }}</label>

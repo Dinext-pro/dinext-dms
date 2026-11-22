@@ -1,6 +1,7 @@
 """Supported entry points for the Dinext document workspace."""
 
 from pathlib import PurePath
+from subprocess import SubprocessError
 from urllib.parse import quote
 
 import frappe
@@ -8,7 +9,7 @@ from frappe import _
 from frappe.utils import cint
 from werkzeug.wrappers import Response
 
-from dinext_dms import approvals, catalog
+from dinext_dms import approvals, catalog, thumbnails
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision
 from dinext_dms.ingestion import ingest as store_revision
@@ -126,20 +127,11 @@ def read_revision(revision: str, representation: str = "original"):
         filename, content = read_original(record)
         content_type = "application/octet-stream"
         disposition = "attachment"
-    elif representation == "preview":
+    elif representation in ("preview", "thumbnail"):
         version = version_for(record.document, record.source_version_id)
         if version.file_checksum != record.original_sha256 or version.original_id != record.original_file:
             frappe.throw(_("The preview does not match this revision."), frappe.PermissionError)
-        if version.preview_checksum:
-            filename = f"{PurePath(version.file_name).stem}.pdf"
-            content = read_blob(version.name, "preview", version.preview_checksum)
-        elif PurePath(version.file_name).suffix.lower() == ".pdf":
-            filename, content = read_original(record)
-        else:
-            frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
-        if not content.startswith(b"%PDF-"):
-            frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
-        content_type = "application/pdf"
+        filename, content, content_type = _preview_representation(version, representation)
         disposition = "inline"
     else:
         frappe.throw(_("Unknown document representation."))
@@ -151,6 +143,35 @@ def read_revision(revision: str, representation: str = "original"):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "sandbox"
     return response
+
+
+def _preview_representation(version, representation):
+    if version.preview_checksum:
+        kind, checksum = "preview", version.preview_checksum
+    elif PurePath(version.file_name).suffix.lower() == ".pdf":
+        kind, checksum = "original", version.file_checksum
+    else:
+        frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
+
+    filename = PurePath(version.file_name).stem
+    cache_key = f"dinext-dms-thumbnail:v1:{version.name}:{checksum}"
+    if representation == "thumbnail":
+        cached = frappe.cache.get_value(cache_key, expires=True)
+        if cached is not None:
+            return f"{filename}.png", cached, "image/png"
+
+    content = read_blob(version.name, kind, checksum)
+    if not content.startswith(b"%PDF-"):
+        frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
+    if representation == "preview":
+        return f"{filename}.pdf", content, "application/pdf"
+
+    try:
+        thumbnail = thumbnails.render(content)
+    except (OSError, SubprocessError):
+        frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
+    frappe.cache.set_value(cache_key, thumbnail, expires_in_sec=3600)
+    return f"{filename}.png", thumbnail, "image/png"
 
 
 @frappe.whitelist(methods=["POST"])
