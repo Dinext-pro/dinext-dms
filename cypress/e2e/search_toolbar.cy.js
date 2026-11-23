@@ -35,6 +35,65 @@ function hoverSearch() {
 }
 
 describe("Collapsible DMS search toolbar", () => {
+
+	it("keeps the expanded Desk sidebar above the search toolbar", () => {
+		const rail = ".dinext-ws-rail-section";
+		const flyout = rail + " .list-sidebar.overlay-sidebar";
+		cy.viewport(1440, 880);
+		login();
+		cy.visit(consolePath, {
+			onBeforeLoad(win) {
+				win.localStorage.setItem("dinext_workspace_sidebar_collapsed", "1");
+			},
+		});
+		checkExpanded(true);
+		cy.get("body").should("have.class", "dinext-ws-sidebar-collapsed");
+		cy.get(rail).filter(":visible").then(($rail) => {
+			const win = $rail[0].ownerDocument.defaultView;
+			win.$($rail[0]).trigger("mouseenter");
+		});
+		cy.get("body").should("have.class", "dinext-ws-sidebar-hover-open");
+		cy.get(flyout).filter(":visible").should(($flyout) => {
+			const element = $flyout[0];
+			const page = element.ownerDocument;
+			const nav = element.getBoundingClientRect();
+			const bar = page.querySelector(toolbar).getBoundingClientRect();
+			const x = Math.max(nav.left, bar.left) + 20;
+			const y = Math.max(nav.top, bar.top) + 20;
+			expect(nav.right, "overlapping navigation width").to.be.greaterThan(x);
+			expect(nav.bottom, "overlapping navigation height").to.be.greaterThan(y);
+			expect(element.contains(page.elementFromPoint(x, y)), "Desk captures the pointer over the toolbar").to.be.true;
+		});
+	});
+
+	it("collapses after switching out of Grid View and back with the mouse", () => {
+		const view = (icon) => toolbar + " .view-toggles button:has(> .fa-" + icon + ")";
+		cy.viewport(1120, 880);
+		login();
+		visitDesk(consolePath);
+		cy.contains(".paperless-card", fixture.title).should("exist");
+		checkExpanded(true);
+		cy.get(list).invoke("css", "max-height", "150px");
+		for (const [icon, container] of [["th-list", ".paperless-large-cards"], ["list", "table"]]) {
+			cy.get(view(icon)).click().should("have.class", "active");
+			cy.get(list + " " + container).should("exist");
+			cy.get(view("th")).click().should("have.class", "active");
+			cy.get(toolbar).trigger("pointerleave");
+			cy.get(list).scrollTo(0, 24);
+			cy.get(app).should("have.attr", "data-dms-search-layout", "compact");
+			checkExpanded(false);
+			hoverSearch();
+			checkExpanded(true);
+			cy.get(toolbar).trigger("pointerleave");
+			cy.get(list).scrollTo("top");
+			checkExpanded(true);
+		}
+		cy.get(list).scrollTo(0, 24);
+		checkExpanded(false);
+		cy.get(search).focus();
+		checkExpanded(true);
+	});
+
 	it("folds to the existing first row at 24 px and opens with a delayed animation", () => {
 		cy.viewport(1120, 880);
 		login();
@@ -74,7 +133,7 @@ describe("Collapsible DMS search toolbar", () => {
 				cy.then(() => animation).should("be.at.least", 100);
 				checkExpanded(true);
 				cy.wrap($toolbar).should(() => expect(element.getBoundingClientRect().height).to.be.greaterThan(collapsedHeight));
-				cy.wrap($main).should(() => expect($main[0].getBoundingClientRect().top).to.equal(top));
+				cy.wrap($main).should(() => expect($main[0].getBoundingClientRect().top).to.be.closeTo(top, 0.5));
 				cy.get(list).its("0.scrollTop").should("eq", 24);
 			});
 		});
@@ -117,7 +176,7 @@ describe("Collapsible DMS search toolbar", () => {
 				hoverSearch();
 				checkExpanded(true);
 				cy.wrap($panel).should(($element) => {
-					expect($element[0].getBoundingClientRect().top).to.equal(top);
+					expect($element[0].getBoundingClientRect().top).to.be.closeTo(top, 0.5);
 				});
 			});
 

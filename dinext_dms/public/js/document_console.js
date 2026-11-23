@@ -405,6 +405,14 @@
 				if (!toolbar.contains(event.relatedTarget)) focused.value = false;
 			}, { signal });
 
+			toolbar.addEventListener("click", (event) => {
+				// Switching views with the mouse leaves DOM focus on the button.
+				if (event.detail > 0 && event.target.closest(".view-toggles button")) focused.value = false;
+			}, { signal });
+			toolbar.addEventListener("keydown", (event) => {
+				if (event.key !== "Escape") focused.value = true;
+			}, { signal });
+
 			toolbar.addEventListener("input", (event) => {
 				if (event.target === search && !event.isComposing && smallScreen.value && selectedDoc.value) {
 					closeDocument();

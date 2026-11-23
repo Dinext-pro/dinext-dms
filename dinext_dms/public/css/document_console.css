@@ -4,6 +4,7 @@
     --dms-search-toggle-size: 44px;
     --dms-search-gap: 8px;
     position: relative;
+    isolation: isolate;
 }
 
 .paperless-app[data-dms-search-layout]::before {
