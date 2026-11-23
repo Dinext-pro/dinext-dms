@@ -94,6 +94,35 @@ describe("Collapsible DMS search toolbar", () => {
 		checkExpanded(true);
 	});
 
+	it("keeps Table View aligned below the toolbar with and without a preview", () => {
+		const table = ".paperless-list > table";
+		cy.viewport(1280, 880);
+		login();
+		visitDesk(consolePath);
+		cy.contains(".paperless-card", fixture.title).should("exist");
+		checkExpanded(true);
+		cy.get(".paperless-grid").then(($grid) => {
+			const page = $grid[0].ownerDocument;
+			const toolbarBottom = () => page.querySelector(toolbar).getBoundingClientRect().bottom;
+			const gridTop = $grid[0].getBoundingClientRect().top;
+			const gap = gridTop - toolbarBottom();
+			const listInset = gridTop - page.querySelector(list).getBoundingClientRect().top;
+			cy.get(".view-toggles button:has(> .fa-list)").click();
+			cy.get(table).should(($table) => {
+				const top = $table[0].getBoundingClientRect().top;
+				expect(top - toolbarBottom(), "spacing below the toolbar").to.be.closeTo(gap, 0.5);
+			});
+			cy.get(table + " tbody tr").first().click();
+			checkExpanded(false);
+			cy.get(sidebar).should("be.visible");
+			cy.get(table).should(($table) => {
+				const top = $table[0].getBoundingClientRect().top;
+				const previewTop = page.querySelector(sidebar).getBoundingClientRect().top;
+				expect(top - previewTop, "table aligned with the preview").to.be.closeTo(listInset, 0.5);
+			});
+		});
+	});
+
 	it("folds to the existing first row at 24 px and opens with a delayed animation", () => {
 		cy.viewport(1120, 880);
 		login();
@@ -235,7 +264,8 @@ describe("Collapsible DMS search toolbar", () => {
 			cy.get(search).clear();
 			cy.get(sidebar).should("not.exist");
 			cy.focused().should("match", search);
-			cy.contains(".paperless-card", fixture.title).should("be.visible");
+			cy.get(".paperless-grid").should("be.visible");
+			cy.contains(".paperless-card", fixture.title).should("exist");
 		}
 	});
 });

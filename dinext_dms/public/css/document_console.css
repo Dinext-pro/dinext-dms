@@ -88,6 +88,10 @@
     }
 }
 
+.paperless-app .paperless-list > .table {
+    margin-block-start: 0;
+}
+
 .paperless-app {
     --dms-grid-card-size: clamp(220px, 15vw, 300px);
     --dms-grid-gap: 14px;
