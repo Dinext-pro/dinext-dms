@@ -18,17 +18,16 @@ function openDocument() {
 }
 
 function checkExpanded(open) {
-	cy.get(toggle).should("have.attr", "aria-expanded", String(open));
-	cy.get(categoryButton).should(open ? "be.visible" : "not.be.visible");
+	cy.get(toolbar).should("have.attr", "data-dms-search-open", String(open));
+	cy.get(toolbar).should("not.have.attr", "data-dms-search-animating");
 }
 
-function pressTab() {
-	for (const type of ["rawKeyDown", "keyUp"]) {
-		cy.then(() => Cypress.automation("remote:debugger:protocol", {
-			command: "Input.dispatchKeyEvent",
-			params: { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
-		}));
-	}
+function firstRow(element, expanded) {
+	const searchBox = element.querySelector(".search-box").getBoundingClientRect();
+	return [...element.children].filter((child) => {
+		const box = child.getBoundingClientRect();
+		return box.height > 0 && (expanded ? box.top < searchBox.bottom && box.bottom > searchBox.top : !child.inert);
+	}).map((child) => [child.className, child.textContent.trim(), Math.round(child.getBoundingClientRect().left)]);
 }
 
 function hoverSearch() {
@@ -36,28 +35,47 @@ function hoverSearch() {
 }
 
 describe("Collapsible DMS search toolbar", () => {
-	it("collapses at 24 px, overlays the list, and supports pinning and keyboard focus", () => {
-		cy.viewport(1280, 880);
+	it("folds to the existing first row at 24 px and opens with a delayed animation", () => {
+		cy.viewport(1120, 880);
 		login();
 		visitDesk(consolePath);
 		cy.contains(".paperless-card", fixture.title).should("exist");
 		checkExpanded(true);
+		cy.get(toggle).should("not.exist");
 		cy.get(list).invoke("css", "max-height", "150px").scrollTo(0, 23);
 		checkExpanded(true);
-		cy.get(list).scrollTo(0, 24);
-		cy.get(app).should("have.attr", "data-dms-search-layout", "compact");
-		checkExpanded(false);
+		cy.get(toolbar).then(($toolbar) => {
+			const element = $toolbar[0];
+			const original = firstRow(element, true);
+			cy.get(list).scrollTo(0, 24);
+			cy.get(app).should("have.attr", "data-dms-search-layout", "compact");
+			checkExpanded(false);
+			cy.wrap($toolbar).should(() => {
+				expect(firstRow(element, false)).to.deep.equal(original);
+			});
 
-		cy.get(".paperless-main").then(($main) => {
-			const top = $main[0].getBoundingClientRect().top;
-			cy.get(list).then(($list) => {
-				const scrollTop = $list[0].scrollTop;
-				hoverSearch();
-				checkExpanded(true);
-				cy.wrap($main).should(($element) => {
-					expect($element[0].getBoundingClientRect().top).to.equal(top);
+			cy.get(".paperless-main").then(($main) => {
+				const win = element.ownerDocument.defaultView;
+				const top = $main[0].getBoundingClientRect().top;
+				const collapsedHeight = element.getBoundingClientRect().height;
+				const animation = new Cypress.Promise((resolve) => {
+					let hoveredAt;
+					element.addEventListener("pointerover", () => {
+						hoveredAt = win.performance.now();
+					}, { once: true });
+					function onHeightTransition(event) {
+						if (event.target !== element || event.propertyName !== "height") return;
+						element.removeEventListener("transitionstart", onHeightTransition);
+						resolve(win.performance.now() - hoveredAt);
+					}
+					element.addEventListener("transitionstart", onHeightTransition);
 				});
-				cy.wrap($list).its("0.scrollTop").should("eq", scrollTop);
+				hoverSearch();
+				cy.then(() => animation).should("be.at.least", 100);
+				checkExpanded(true);
+				cy.wrap($toolbar).should(() => expect(element.getBoundingClientRect().height).to.be.greaterThan(collapsedHeight));
+				cy.wrap($main).should(() => expect($main[0].getBoundingClientRect().top).to.equal(top));
+				cy.get(list).its("0.scrollTop").should("eq", 24);
 			});
 		});
 		cy.get(toolbar).trigger("pointerleave");
@@ -65,25 +83,24 @@ describe("Collapsible DMS search toolbar", () => {
 
 		cy.get(search).focus();
 		checkExpanded(true);
-		cy.get(toggle).click().blur();
-		cy.get(toolbar).trigger("pointerleave");
-		checkExpanded(true);
 		cy.get(categoryButton).click();
 		cy.get(".categories-dropdown-menu").should("be.visible");
 		cy.get(categoryButton).trigger("keydown", { key: "Escape" });
 		checkExpanded(false);
-		cy.focused().should("have.class", toggle.slice(1));
-		cy.get(search).focus();
-		checkExpanded(true);
+		cy.focused().should("match", search);
 		cy.get(".categories-dropdown-menu").should("not.exist");
 		cy.get(search).blur();
-		cy.get(toolbar).trigger("pointerleave");
-		cy.get(toggle).focus();
-		pressTab();
-		cy.focused().should(($button) => expect($button.closest(".view-toggles")).to.have.length(1));
-		checkExpanded(false);
 		cy.get(list).scrollTo("top");
 		checkExpanded(true);
+
+		cy.viewport(1600, 1000);
+		cy.get(toolbar).then(($toolbar) => {
+			const element = $toolbar[0];
+			const original = firstRow(element, true);
+			cy.get(list).scrollTo(0, 24);
+			checkExpanded(false);
+			cy.wrap($toolbar).should(() => expect(firstRow(element, false)).to.deep.equal(original));
+		});
 	});
 
 	it("overlays an open preview and keeps tags, categories and saved views usable in both themes", () => {
@@ -92,32 +109,27 @@ describe("Collapsible DMS search toolbar", () => {
 		for (const theme of ["light", "dark"]) {
 			openDocument();
 			checkExpanded(false);
-			cy.get(toolbar + " .doc-count").should("be.visible");
-			cy.get(toolbar + " .view-toggles").should("be.visible");
+			cy.get(toggle).should("not.exist");
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
 			cy.get("html").should("have.attr", "data-theme", theme);
 			cy.get(sidebar).then(($panel) => {
 				const top = $panel[0].getBoundingClientRect().top;
-				cy.get(toggle).click();
+				hoverSearch();
 				checkExpanded(true);
 				cy.wrap($panel).should(($element) => {
 					expect($element[0].getBoundingClientRect().top).to.equal(top);
 				});
 			});
-			cy.get(toggle).blur();
-			cy.get(toolbar).trigger("pointerleave");
-			cy.get("body").trigger("keydown", { key: "Escape" });
-			checkExpanded(false);
-			cy.focused().should("have.class", toggle.slice(1));
-			cy.get(toggle).click();
+
 			cy.get(categoryButton).click();
 			cy.contains(".categories-dropdown-menu label", fixture.category).find("input").check();
 			cy.get(tagButton).click();
 			cy.contains(".tags-dropdown-menu label", fixture.tag).find("input").check();
 			cy.get(sidebar).should("be.visible");
-			cy.get(toggle).click();
+			cy.get(search).focus().trigger("keydown", { key: "Escape" });
 			checkExpanded(false);
-			cy.get(toggle).click();
+			cy.get(search).blur().focus();
+			checkExpanded(true);
 			cy.get(categoryButton).should("contain.text", "Categories: 1");
 			cy.get(tagButton).should("contain.text", "Tags: 1");
 			cy.get("[aria-label='Saved views']").select(fixture.savedView);
@@ -142,7 +154,7 @@ describe("Collapsible DMS search toolbar", () => {
 			cy.get(search).focus();
 			checkExpanded(false);
 			cy.get(toolbar).should(($toolbar) => {
-				const visible = [...$toolbar[0].children].filter((element) => element.getClientRects().length);
+				const visible = [...$toolbar[0].children].filter((element) => element.getClientRects().length && !element.inert);
 				expect(visible.map((element) => element.className)).to.deep.equal(["search-box", "dms-search-toggle-host"]);
 				const [field, button] = [$toolbar.find(searchInput)[0], $toolbar.find(toggle)[0]]
 					.map((element) => element.getBoundingClientRect());

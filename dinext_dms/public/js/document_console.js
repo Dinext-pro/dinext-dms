@@ -255,34 +255,58 @@
 		const hovered = ref(false);
 		const focused = ref(false);
 		const manual = ref(null);
+		const expanded = ref(true);
+		const compactLayout = ref(false);
 		const automaticCompact = computed(() => scrolled.value || Boolean(selectedDoc.value));
-		const compact = computed(() => automaticCompact.value || manual.value === "closed");
-		const staysOpen = computed(() => manual.value === "open" || !compact.value);
-		const expanded = computed(() => staysOpen.value || (!smallScreen.value && (hovered.value || focused.value)));
-		const label = computed(() => {
-			if (staysOpen.value) return __("Collapse search");
-			return expanded.value ? __("Keep search open") : __("Expand search");
-		});
+		const compact = computed(() => automaticCompact.value || (smallScreen.value && manual.value === "closed"));
+		const wantedOpen = computed(() => !compact.value || (smallScreen.value
+			? manual.value === "open" : hovered.value || focused.value));
+		const label = computed(() => expanded.value ? __("Collapse search") : __("Expand search"));
+		const openDelay = 120;
+		const closeDelay = 220;
+		const motionDuration = 180;
 
 		let toolbar;
 		let app;
 		let listeners;
+		let observer;
+		let childrenObserver;
+		let frame;
+		let motionTimer;
 		let assignedId = false;
 		let suppressHover = false;
+		let lowerRows = [];
 
 		watch(automaticCompact, () => { manual.value = null; });
+		watch(compact, (value, _, cleanup) => {
+			const timer = setTimeout(() => { compactLayout.value = value; }, value ? closeDelay : openDelay);
+			cleanup(() => clearTimeout(timer));
+		});
+
+		function dismissMenu() {
+			const menu = toolbar?.querySelector(".categories-dropdown-menu, .tags-dropdown-menu");
+			menu?.parentElement.querySelector(":scope > button")?.click();
+		}
+
+		watch(wantedOpen, (value, _, cleanup) => {
+			if (expanded.value === value) return;
+			const timer = setTimeout(() => {
+				if (!value) dismissMenu();
+				expanded.value = value;
+			}, value ? openDelay : closeDelay);
+			cleanup(() => clearTimeout(timer));
+		});
 
 		function collapse() {
-			const menu = toolbar.querySelector(".categories-dropdown-menu, .tags-dropdown-menu");
-			menu?.parentElement.querySelector(":scope > button")?.click();
+			dismissMenu();
 			suppressHover = hovered.value || toolbar.matches(":hover");
 			hovered.value = false;
 			focused.value = false;
-			manual.value = "closed";
+			if (smallScreen.value) manual.value = "closed";
 		}
 
 		function toggleSearch() {
-			if (staysOpen.value) collapse();
+			if (wantedOpen.value) collapse();
 			else manual.value = "open";
 		}
 
@@ -295,7 +319,9 @@
 			if (!search || !list) return;
 
 			const owner = toolbar.ownerDocument;
-			const screen = owner.defaultView.matchMedia("(max-width: 992px)");
+			const win = owner.defaultView;
+			const screen = win.matchMedia("(max-width: 992px)");
+			const reducedMotion = win.matchMedia("(prefers-reduced-motion: reduce)");
 			listeners = new AbortController();
 			const { signal } = listeners;
 			const host = owner.createElement("span");
@@ -306,9 +332,60 @@
 			if (assignedId) toolbar.id = "dms-document-search";
 			controlsId.value = toolbar.id;
 
-			const updateScreen = () => { smallScreen.value = screen.matches; };
+			const updateScreen = () => {
+				smallScreen.value = screen.matches;
+				manual.value = null;
+			};
 			updateScreen();
 			screen.addEventListener("change", updateScreen, { signal });
+
+			function updateTabOrder() {
+				for (const child of toolbar.children) {
+					child.inert = !expanded.value && lowerRows.includes(child);
+				}
+			}
+
+			function measureRows() {
+				if (!toolbar.clientWidth) return;
+				const first = searchBox.getBoundingClientRect();
+				const row = [];
+				const remainder = [];
+				for (const child of toolbar.children) {
+					const box = child.getBoundingClientRect();
+					if (!box.height) continue;
+					(box.top < first.bottom && box.bottom > first.top ? row : remainder).push({ child, box });
+				}
+
+				lowerRows = remainder.map(({ child }) => child);
+				if (!expanded.value && lowerRows.some((child) => child.contains(owner.activeElement))) {
+					(button.value || search).focus({ preventScroll: true });
+				}
+				updateTabOrder();
+
+				const top = toolbar.getBoundingClientRect().top;
+				const styles = win.getComputedStyle(toolbar);
+				const padding = parseFloat(styles.paddingBottom) + parseFloat(styles.borderBottomWidth);
+				const firstBottom = Math.max(first.bottom, ...row.map(({ box }) => box.bottom));
+				const fullBottom = Math.max(firstBottom, ...remainder.map(({ box }) => box.bottom));
+				app.style.setProperty("--dms-search-row-height", `${Math.ceil(firstBottom - top + padding)}px`);
+				app.style.setProperty("--dms-search-full-height", `${Math.ceil(fullBottom - top + padding)}px`);
+			}
+
+			function scheduleMeasurement() {
+				win.cancelAnimationFrame(frame);
+				frame = win.requestAnimationFrame(measureRows);
+			}
+
+			observer = new win.ResizeObserver(scheduleMeasurement);
+			function observeControls() {
+				observer.disconnect();
+				observer.observe(toolbar);
+				for (const child of toolbar.children) observer.observe(child);
+				scheduleMeasurement();
+			}
+			childrenObserver = new win.MutationObserver(observeControls);
+			childrenObserver.observe(toolbar, { childList: true });
+			observeControls();
 
 			list.addEventListener("scroll", () => {
 				if (!list.getClientRects().length) return;
@@ -317,20 +394,13 @@
 			}, { passive: true, signal });
 
 			toolbar.addEventListener("pointerover", (event) => {
-				if (event.pointerType === "mouse" && !suppressHover && !button.value?.contains(event.target)) {
-					hovered.value = true;
-				}
+				if (event.pointerType === "mouse" && !suppressHover) hovered.value = true;
 			}, { signal });
 			toolbar.addEventListener("pointerleave", () => {
 				hovered.value = false;
 				suppressHover = false;
 			}, { signal });
-
-			toolbar.addEventListener("focusin", (event) => {
-				if (event.target !== button.value && (event.target === search || expanded.value)) {
-					focused.value = true;
-				}
-			}, { signal });
+			toolbar.addEventListener("focusin", () => { focused.value = true; }, { signal });
 			toolbar.addEventListener("focusout", (event) => {
 				if (!toolbar.contains(event.relatedTarget)) focused.value = false;
 			}, { signal });
@@ -343,36 +413,48 @@
 
 			owner.addEventListener("keydown", (event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || isFullscreen.value ||
-					!expanded.value || !toolbar.getClientRects().length) return;
+					!expanded.value || (!compact.value && !smallScreen.value) || !toolbar.getClientRects().length) return;
 				const inOverlay = compact.value && (app.contains(event.target) || event.target === owner.body);
 				if (!toolbar.contains(event.target) && !inOverlay) return;
 
 				event.preventDefault();
+				(button.value || search).focus({ preventScroll: true });
 				collapse();
-				button.value?.focus({ preventScroll: true });
 			}, { signal });
 
-			watchEffect(() => {
-				app.dataset.dmsSearchLayout = compact.value ? "compact" : "flow";
-				const active = owner.activeElement;
-				if (!expanded.value && toolbar.contains(active) && active !== search &&
-					!target.value?.contains(active) && (smallScreen.value || !active.closest(".view-toggles"))) {
-					button.value?.focus({ preventScroll: true });
+			watch(expanded, () => {
+				clearTimeout(motionTimer);
+				if (!reducedMotion.matches) {
+					toolbar.dataset.dmsSearchAnimating = "";
+					motionTimer = setTimeout(() => { delete toolbar.dataset.dmsSearchAnimating; }, motionDuration);
 				}
+				updateTabOrder();
+			});
+			watchEffect(() => {
+				app.dataset.dmsSearchLayout = compactLayout.value ? "compact" : "flow";
 				toolbar.dataset.dmsSearchOpen = String(expanded.value);
 			});
+			measureRows();
 		});
 
 		onUnmounted(() => {
 			if (!listeners) return;
 			listeners.abort();
+			observer.disconnect();
+			childrenObserver.disconnect();
+			toolbar.ownerDocument.defaultView.cancelAnimationFrame(frame);
+			clearTimeout(motionTimer);
+			for (const child of lowerRows) child.inert = false;
 			target.value?.remove();
 			delete app.dataset.dmsSearchLayout;
 			delete toolbar.dataset.dmsSearchOpen;
+			delete toolbar.dataset.dmsSearchAnimating;
+			app.style.removeProperty("--dms-search-row-height");
+			app.style.removeProperty("--dms-search-full-height");
 			if (assignedId) toolbar.removeAttribute("id");
 		});
 
-		return { anchor, target, button, controlsId, expanded, staysOpen, label, toggleSearch };
+		return { anchor, target, button, controlsId, expanded, smallScreen, label, toggleSearch };
 	}
 
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen }) {
@@ -732,11 +814,11 @@
 				toolbar_actions: {
 					template: `
 						<span ref="anchor" hidden></span>
-						<Teleport v-if="target" :to="target">
+						<Teleport v-if="target && smallScreen" :to="target">
 							<button ref="button" type="button" class="btn-refresh dms-search-toggle"
 								:aria-label="label" :title="label" :aria-expanded="expanded" :aria-controls="controlsId"
 								@click="toggleSearch">
-								<i class="fa" :class="staysOpen ? 'fa-chevron-up' : expanded ? 'fa-thumb-tack' : 'fa-chevron-down'"
+								<i class="fa" :class="expanded ? 'fa-chevron-up' : 'fa-chevron-down'"
 									aria-hidden="true"></i>
 							</button>
 						</Teleport>

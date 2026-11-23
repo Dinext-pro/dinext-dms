@@ -1,40 +1,46 @@
 .paperless-app[data-dms-search-layout] {
     --dms-search-row-height: 44px;
-    --dms-search-toggle-size: 34px;
+    --dms-search-full-height: var(--dms-search-row-height);
+    --dms-search-toggle-size: 44px;
     --dms-search-gap: 8px;
     position: relative;
 }
 
-.paperless-app[data-dms-search-layout] > .paperless-toolbar {
-    flex-shrink: 0;
-    gap: var(--dms-search-gap);
+.paperless-app[data-dms-search-layout]::before {
+    content: "";
+    flex: 0 0 calc(var(--dms-search-full-height) + 12px);
+    transition: flex-basis 180ms ease;
 }
 
 .paperless-app[data-dms-search-layout="compact"]::before {
-    content: "";
-    flex: 0 0 calc(var(--dms-search-row-height) + 12px);
+    flex-basis: calc(var(--dms-search-row-height) + 12px);
 }
 
-.paperless-app[data-dms-search-layout="compact"] > .paperless-toolbar {
+.paperless-app[data-dms-search-layout] > .paperless-toolbar {
     position: absolute;
     inset-block-start: 0;
     inset-inline: 4px;
     z-index: 100;
-    min-height: var(--dms-search-row-height);
+    box-sizing: border-box;
+    height: var(--dms-search-full-height);
+    align-content: flex-start;
+    gap: var(--dms-search-gap);
     padding: 4px 12px;
     margin: 0;
+    transition: height 180ms ease;
 }
 
-.paperless-toolbar[data-dms-search-open="false"] {
-    flex-wrap: nowrap;
+.paperless-app[data-dms-search-layout] > .paperless-toolbar[data-dms-search-open="false"] {
+    height: var(--dms-search-row-height);
+    overflow: clip;
 }
 
-.paperless-toolbar[data-dms-search-open="false"] > :not(.search-box, .dms-search-toggle-host, .doc-count, .view-toggles) {
-    display: none;
+.paperless-toolbar[data-dms-search-animating] {
+    overflow: clip;
 }
 
 .paperless-toolbar .dms-search-toggle-host {
-    flex: 0 0 auto;
+    display: none;
 }
 
 .paperless-toolbar .dms-search-toggle {
@@ -53,7 +59,11 @@
 @media (max-width: 992px) {
     .paperless-app[data-dms-search-layout] {
         --dms-search-row-height: 54px;
-        --dms-search-toggle-size: 44px;
+    }
+
+    .paperless-toolbar .dms-search-toggle-host {
+        display: block;
+        flex: 0 0 auto;
     }
 
     .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box {
@@ -68,9 +78,12 @@
         height: var(--dms-search-toggle-size);
         font-size: 16px;
     }
+}
 
-    .paperless-toolbar[data-dms-search-open="false"] > .view-toggles {
-        display: none;
+@media (prefers-reduced-motion: reduce) {
+    .paperless-app[data-dms-search-layout]::before,
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar {
+        transition: none;
     }
 }
 
