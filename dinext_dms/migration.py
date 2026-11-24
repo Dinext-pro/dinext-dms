@@ -61,6 +61,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
     target = _legacy_source(source, actor)
     destination = frappe._dict(
         {
+            c.OWNER_FIELD: c.PROVIDER,
             c.MANAGEMENT_MODE: c.ARCHIVE,
             c.COMPANY: company,
             "category": category,
