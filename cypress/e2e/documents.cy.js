@@ -9,16 +9,20 @@ const company = fixture.company || "DMS Acceptance Company";
 const archive = fixture.archive || "DMS Acceptance Archive";
 const controlled = fixture.controlled || "DMS Acceptance Controlled";
 
-function newDraft(title, category) {
+function newDraft(title, category, project) {
+	cy.intercept("POST", api + "ingest").as("saveDraft");
 	visitDesk(consolePath);
 	cy.contains(".paperless-toolbar button", "New Document").click();
 	cy.get(".modal:visible").within(() => {
 		cy.get('[data-fieldname="title"] input').type(title);
 		cy.get('[data-fieldname="category"] select').select(category);
 		cy.get('[data-fieldname="company"] select').select(company);
-		if (fixture.project) {
+		if (project) {
 			cy.get('[data-fieldname="primary_doctype"] select').select("Project");
-			cy.window().then((win) => win.cur_dialog.fields_dict.primary_name.set_value(fixture.project));
+			cy.window().then((win) => win.cur_dialog.fields_dict.primary_name.set_value(project));
+			cy.window().should((win) => {
+				expect(win.cur_dialog.get_value("primary_name")).to.equal(project);
+			});
 		}
 		cy.get('input[type="file"]').selectFile({
 			contents: Cypress.Buffer.from("Synthetic console document " + title),
@@ -27,6 +31,7 @@ function newDraft(title, category) {
 		});
 		cy.contains("button", "Save Draft").click();
 	});
+	cy.wait("@saveDraft").its("response.statusCode").should("eq", 200);
 	cy.get(revision).should("contain", "Working Revision");
 }
 
@@ -74,7 +79,7 @@ describe("Dinext document actions in the native console", () => {
 	});
 
 	it("sends a fixed revision to the existing approval queue", () => {
-		newDraft("Controlled console " + Date.now(), controlled);
+		newDraft("Controlled console " + Date.now(), controlled, fixture.project);
 		cy.get(sidebar).find('button[aria-label="Request Review"]').click();
 		cy.get(revision).should("contain", "Revision 1 · Pending Approval");
 		cy.get(sidebar + " select").invoke("val").then((revisionId) => {

@@ -52,6 +52,7 @@ override_whitelisted_methods = {
     "frappe.desk.search.get_link_title": "dinext_dms.link_permissions.get_link_title",
     "frappe.desk.search.search_link": "dinext_dms.link_permissions.search_link",
     "frappe.desk.search.search_widget": "dinext_dms.link_permissions.search_widget",
+    "frappe.utils.global_search.search": "dinext_dms.link_permissions.search_global",
     "frappe.desk.desktop.get_desktop_page": "dinext_dms.navigation.get_desktop_page",
     "dinext_common.workspace_hub.get_workspace_hub": "dinext_dms.navigation.get_workspace_hub",
     "dinext_common.workspace_hub.get_dinext_hub": "dinext_dms.navigation.get_dinext_hub",

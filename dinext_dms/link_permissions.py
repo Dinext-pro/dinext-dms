@@ -1,8 +1,11 @@
-"""Keep standard Frappe link lookups within managed document permissions."""
+"""Keep managed documents out of standard Frappe search and link lookups."""
 
 import frappe
 from frappe import client
 from frappe.desk import search
+from frappe.utils import global_search
+
+from document_management.frappe_document_management.utils.document_provider import standalone_filters
 
 from dinext_dms import constants as c
 from dinext_dms.access import PROTECTED_DOCTYPES, is_managed_name, require_no_protected_shares
@@ -47,7 +50,7 @@ def search_link(
     reference_doctype: str | None = None,
     ignore_user_permissions: bool = False,
 ):
-    if not _protected(doctype):
+    if doctype != c.DOCUMENT and not _protected(doctype):
         return _fallback(search_link, search.search_link)(
             doctype, txt, query=query, filters=filters, page_length=page_length, searchfield=searchfield,
             reference_doctype=reference_doctype, ignore_user_permissions=ignore_user_permissions,
@@ -81,8 +84,10 @@ def search_widget(
     ignore_user_permissions: bool = False,
 ):
     implementation = search.search_widget
-    if _protected(doctype):
+    protected = _protected(doctype)
+    if protected:
         require_no_protected_shares((doctype,))
+    if protected or doctype == c.DOCUMENT:
         if not frappe.has_permission(doctype, "select") and not frappe.has_permission(doctype, "read"):
             return []
         query = None
@@ -107,3 +112,17 @@ def get_link_title(doctype: str, docname: str | int):
 def validate_link(doctype: str, docname: str, fields: list[str] | str | None = None):
     _check_record(doctype, docname)
     return client.validate_link(doctype, docname, fields)
+
+
+@frappe.whitelist()
+def search_global(text: str, start: int = 0, limit: int = 20, doctype: str = ""):
+    results = _fallback(search_global, global_search.search)(text, start=start, limit=limit, doctype=doctype)
+    # Global Search may index all rows on rebuild and skips row-level permissions.
+    names = {row["name"] for row in results if row["doctype"] == c.DOCUMENT}
+    if not names:
+        return results
+
+    visible = set(
+        frappe.get_all(c.DOCUMENT, filters=standalone_filters({"name": ("in", names)}), pluck="name")
+    )
+    return [row for row in results if row["doctype"] != c.DOCUMENT or row["name"] in visible]
