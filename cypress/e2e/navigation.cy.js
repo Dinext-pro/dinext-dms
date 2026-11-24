@@ -60,9 +60,9 @@ describe("Dinext DMS navigation", () => {
 
 		login(Cypress.env("nonDmsActor") || "dms-no-role@example.test");
 		cy.request({
-			method: "POST",
+			method: "GET",
 			url: "/api/method/frappe.desk.desktop.get_desktop_page",
-			body: { page: JSON.stringify({ name: "Document Management", title: "Document Management", public: 1 }) },
+			qs: { page: JSON.stringify({ name: "Document Management", title: "Document Management", public: 1 }) },
 		}).its("body.message.shortcuts.items").should((items) => {
 			expect(items.some((item) => item.link_to === "dinext-attachments")).to.equal(false);
 		});

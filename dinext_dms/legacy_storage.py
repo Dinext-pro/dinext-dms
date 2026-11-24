@@ -48,7 +48,10 @@ def transfer(phase="plan"):
         documents = (
             frappe.get_all(
                 _LEGACY_DOCUMENT,
-                filters={c.MANAGEMENT_MODE: ("is", "set")},
+                filters={
+                    c.MANAGEMENT_MODE: ("is", "set"),
+                    **({c.OWNER_FIELD: ("is", "not set")} if frappe.db.has_column(_LEGACY_DOCUMENT, c.OWNER_FIELD) else {}),
+                },
                 fields=[*_AUDIT_FIELDS, *_DOCUMENT_FIELDS],
                 order_by="name",
             )
@@ -86,7 +89,7 @@ def _transfer_documents(documents, phase):
     _check_references(retired, revisions, [file.file_url for file in files.values()])
 
     if phase != "plan":
-        for doctype in (c.DOCUMENT, c.VERSION, c.TAG_LINK):
+        for doctype in (c.LEGACY_DOCUMENT, c.VERSION, c.TAG_LINK):
             if not frappe.db.table_exists(doctype):
                 raise frappe.ValidationError(f"Install the {doctype} schema before copying legacy records.")
 
@@ -121,10 +124,10 @@ def _transfer_documents(documents, phase):
         _copy_row(c.VERSION, values, phase)
 
     for document in documents:
-        _copy_row(c.DOCUMENT, document, phase)
+        _copy_row(c.LEGACY_DOCUMENT, document, phase)
 
     for tag in _rows(_LEGACY_TAG, retired.get(_LEGACY_TAG, set()), [*_AUDIT_FIELDS, "parent", "tag", "idx"]):
-        tag.update(parenttype=c.DOCUMENT, parentfield="tags")
+        tag.update(parenttype=c.LEGACY_DOCUMENT, parentfield="tags")
         _copy_row(c.TAG_LINK, tag, phase)
 
     if phase == "cleanup":

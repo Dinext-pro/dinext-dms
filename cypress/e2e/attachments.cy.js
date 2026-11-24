@@ -184,7 +184,7 @@ describe("Dinext attachment registration", () => {
 		cy.contains(`${results} tbody tr`, filename).contains("a", "Open Document").click();
 		cy.location("pathname").should("eq", "/app/document-management-console");
 		cy.get(".paperless-sidebar .sidebar-header").contains(title).should("be.visible");
-		cy.get(".paperless-sidebar .managed-revision option:checked")
+		cy.get("#dms-console-revision option:checked")
 			.should("contain", "Revision 1 · Registered").and("contain", "Effective Revision");
 		cy.get(".paperless-sidebar").contains("a", `${sourceType}: ${sourceRecord}`).should("be.visible");
 		cy.get('.paperless-sidebar a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {

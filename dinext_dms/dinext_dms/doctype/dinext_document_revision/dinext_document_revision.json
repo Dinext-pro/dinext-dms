@@ -92,7 +92,7 @@
    "label": "Document",
    "fieldtype": "Link",
    "read_only": 1,
-   "options": "Dinext Document",
+   "options": "Document",
    "reqd": 1,
    "hidden": 1,
    "search_index": 1

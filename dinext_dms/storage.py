@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 
 import frappe
 from frappe import _
+from document_management.frappe_document_management.utils.document_provider import provider_write
 
 from dinext_dms import constants as c
 
@@ -84,7 +85,8 @@ def version_for(document, version_name):
 
 def append_version(document, filename, content):
     if document.is_new():
-        document.insert(ignore_permissions=True)
+        with provider_write(c.PROVIDER):
+            document.insert(ignore_permissions=True)
 
     checksum = hashlib.sha256(content).hexdigest()
     version_name = frappe.db.get_value(

@@ -70,11 +70,14 @@ def index_revision(revision_name):
         parent = frappe.db.get_value(
             c.DOCUMENT,
             revision.document,
-            [c.EFFECTIVE, "is_deleted"],
+            [c.EFFECTIVE, "is_deleted", c.OWNER_FIELD],
             as_dict=True,
             for_update=True,
         )
-        if not parent or parent.is_deleted or parent.get(c.EFFECTIVE) != revision_name:
+        if (
+            not parent or parent.get(c.OWNER_FIELD) != c.PROVIDER
+            or parent.is_deleted or parent.get(c.EFFECTIVE) != revision_name
+        ):
             return False
         original = frappe.db.get_value(
             c.VERSION,

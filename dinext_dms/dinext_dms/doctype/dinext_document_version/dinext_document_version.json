@@ -19,7 +19,7 @@
    "fieldname": "document",
    "label": "Document",
    "fieldtype": "Link",
-   "options": "Dinext Document",
+   "options": "Document",
    "reqd": 1,
    "search_index": 1
   },

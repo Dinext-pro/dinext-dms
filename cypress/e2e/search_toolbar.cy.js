@@ -113,6 +113,7 @@ describe("Collapsible DMS search toolbar", () => {
 				expect(top - toolbarBottom(), "spacing below the toolbar").to.be.closeTo(gap, 0.5);
 			});
 			cy.get(table + " tbody tr").first().click();
+			cy.get(list).scrollTo("top");
 			checkExpanded(false);
 			cy.get(sidebar).should("be.visible");
 			cy.get(table).should(($table) => {

@@ -18,6 +18,17 @@ def configure():
                 ignore_permissions=True
             )
     fields = {
+        c.DOCUMENT: [
+            _field(c.OWNER_FIELD, "Document Provider", "Data", no_copy=1),
+            _field(c.MANAGEMENT_MODE, "Document Mode", "Select", options="\nArchive\nControlled", no_copy=1),
+            _field(c.COMPANY, "Company", "Link", options="Company", ignore_user_permissions=1, no_copy=1),
+            _field(c.TARGET_DOCTYPE, "Primary Context Type", "Link", options="DocType", no_copy=1),
+            _field(c.TARGET_NAME, "Primary Context", "Dynamic Link", options=c.TARGET_DOCTYPE, no_copy=1),
+            _field(c.TARGET_CREATION, "Primary Context Creation", "Datetime", no_copy=1),
+            _field(c.EFFECTIVE, "Effective Revision", "Link", options=c.REVISION, no_copy=1),
+            _field(c.WORKING, "Working Revision", "Link", options=c.REVISION, no_copy=1),
+            _field(c.TAGS_FIELD, "Tags", "Table", options=c.TAG_LINK, no_copy=1),
+        ],
         c.CATEGORY: [
             _field(
                 c.CATEGORY_MODE,

@@ -37,6 +37,7 @@ doc_events["DocShare"] = {
     "validate": "dinext_dms.access.validate_native_share",
 }
 doc_events["Purchase Invoice"] = {"before_validate": "dinext_dms.evidence.set_invoice_evidence"}
+doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
 doctype_js = {
     doctype: "public/js/business_documents.js" for doctype in ["Project", "Task", "Contract", "CRM Deal"]
 }

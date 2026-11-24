@@ -3,7 +3,7 @@ import { login, visitDesk } from "../support/desk";
 const api = "/api/method/dinext_dms.api.";
 const consolePath = "/app/document-management-console";
 const sidebar = ".paperless-sidebar";
-const revision = sidebar + " .managed-revision option:checked";
+const revision = "#dms-console-revision option:checked";
 const fixture = Cypress.env("documentConsole") || {};
 const company = fixture.company || "DMS Acceptance Company";
 const archive = fixture.archive || "DMS Acceptance Archive";

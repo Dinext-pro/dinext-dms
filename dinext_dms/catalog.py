@@ -195,7 +195,10 @@ def _matching_references(doctype, name):
             references[row.document].append(row.revision)
     primary = frappe.get_all(
         c.DOCUMENT,
-        filters={c.TARGET_DOCTYPE: doctype, c.TARGET_NAME: name, c.TARGET_CREATION: target.creation},
+        filters={
+            c.OWNER_FIELD: c.PROVIDER, c.TARGET_DOCTYPE: doctype, c.TARGET_NAME: name,
+            c.TARGET_CREATION: target.creation,
+        },
         pluck="name",
     )
     for document in primary:
@@ -239,7 +242,10 @@ def list_documents(
         return {"items": [], "next": None}
 
     references = _matching_references(target_doctype, target_name) if target_doctype else None
-    filters = {c.MANAGEMENT_MODE: c.ARCHIVE if scope == "archive" else ("in", c.MODES)}
+    filters = {
+        c.OWNER_FIELD: c.PROVIDER,
+        c.MANAGEMENT_MODE: c.ARCHIVE if scope == "archive" else ("in", c.MODES),
+    }
     if company:
         filters[c.COMPANY] = company
     if category:
@@ -295,7 +301,7 @@ def list_documents(
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user):
                 continue
-            if required_tags and not required_tags.issubset(row.tag for row in parent.tags):
+            if required_tags and not required_tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
                 continue
             selected = parent.get(c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE)
             options_ = references[name] if references is not None else [None]

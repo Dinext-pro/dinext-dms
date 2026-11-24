@@ -4,7 +4,8 @@ import frappe
 from frappe import client
 from frappe.desk import search
 
-from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
+from dinext_dms import constants as c
+from dinext_dms.access import PROTECTED_DOCTYPES, is_managed_name, require_no_protected_shares
 
 
 def _protected(doctype):
@@ -22,6 +23,8 @@ def _fallback(method, original):
 
 
 def _check_record(doctype, name):
+    if frappe.session.user != "Administrator" and doctype == c.DOCUMENT and is_managed_name(name):
+        raise frappe.PermissionError
     if not _protected(doctype):
         return
     try:

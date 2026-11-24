@@ -162,6 +162,7 @@ def ingest(
                 "title": title,
                 "status": c.DRAFT,
                 "category": category,
+                c.OWNER_FIELD: c.PROVIDER,
                 c.MANAGEMENT_MODE: management_mode,
                 c.COMPANY: company,
                 c.TARGET_DOCTYPE: primary_doctype,

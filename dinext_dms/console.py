@@ -5,6 +5,7 @@ from pathlib import PurePath
 
 import frappe
 from frappe import _
+from document_management.frappe_document_management.utils.document_provider import provider_write
 from frappe.utils import cint
 
 from dinext_dms import catalog
@@ -94,7 +95,7 @@ def _with_tags(names, options):
             filters={
                 "parent": ("in", list(tags_by_document)),
                 "parenttype": c.DOCUMENT,
-                "parentfield": "tags",
+                "parentfield": c.TAGS_FIELD,
                 "tag": ("in", list(visible_tags)),
             },
             fields=["parent", "tag"],
@@ -233,14 +234,15 @@ def update_tags(document: str, add=None, remove=None):
         or any(not allowed.get(name) or not allowed[name].is_active for name in additions)
     ):
         frappe.throw(_("One or more tags are unavailable."))
-    assigned = {row.tag for row in parent.tags}
+    assigned = {row.tag for row in parent.get(c.TAGS_FIELD)}
     if assigned.intersection(removals) or additions - assigned:
-        for row in list(parent.tags):
+        for row in list(parent.get(c.TAGS_FIELD)):
             if row.tag in removals:
                 parent.remove(row)
         for tag in sorted(additions - assigned):
-            parent.append("tags", {"tag": tag})
-        parent.save(ignore_permissions=True)
+            parent.append(c.TAGS_FIELD, {"tag": tag})
+        with provider_write(c.PROVIDER):
+            parent.save(ignore_permissions=True)
     return _with_tags((parent.name,), list(allowed.values()))[parent.name]
 
 

@@ -9,7 +9,7 @@ from frappe.permissions import get_user_permissions
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
 
-PROTECTED_DOCTYPES = (c.DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK)
+PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK)
 
 
 def require_no_protected_shares(doctypes):
@@ -43,7 +43,7 @@ def company_allowed(company, user):
     grants = [
         row
         for row in get_user_permissions(user).get("Company", [])
-        if not row.get("applicable_for") or row["applicable_for"] in {c.DOCUMENT, c.REVISION}
+        if not row.get("applicable_for") or row["applicable_for"] in {c.DOCUMENT, c.LEGACY_DOCUMENT, c.REVISION}
     ]
     if grants:
         return any(row["doc"] == company for row in grants)
@@ -90,7 +90,10 @@ def allowed_category_mode(name, user, user_roles):
 
 
 def document_allowed(document, user, purpose="read"):
-    if not user or user == "Guest" or not document.get(c.MANAGEMENT_MODE) or document.is_deleted:
+    if (
+        not user or user == "Guest" or document.get(c.OWNER_FIELD) != c.PROVIDER
+        or document.get(c.MANAGEMENT_MODE) not in c.MODES or document.is_deleted
+    ):
         return False
     user_roles = roles(user)
     expected = {
@@ -232,8 +235,22 @@ def hide_internal(user=None, doctype=None):
     return "1=0"
 
 
+def is_managed_name(name):
+    return bool(
+        name and frappe.get_meta(c.DOCUMENT).has_field(c.OWNER_FIELD)
+        and frappe.db.get_value(c.DOCUMENT, name, c.OWNER_FIELD) == c.PROVIDER
+    )
+
+
+def validate_document_attachment(doc, method=None):
+    if doc.attached_to_doctype == c.DOCUMENT and is_managed_name(doc.attached_to_name):
+        frappe.throw(_("Document is unavailable."), frappe.PermissionError)
+
+
 def validate_native_share(doc, method=None):
     if doc.share_doctype in PROTECTED_DOCTYPES or (
+        doc.share_doctype == c.DOCUMENT and is_managed_name(doc.share_name)
+    ) or (
         doc.share_doctype == "Document Saved View" and (doc.share_name or "").startswith("dinext-")
     ):
         frappe.throw(_("Protected document records cannot be shared."), frappe.PermissionError)

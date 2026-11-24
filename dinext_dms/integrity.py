@@ -10,7 +10,9 @@ def verify_recovery():
     frappe.only_for("System Manager")
     issues = []
     count = 0
-    for name in frappe.get_all(c.DOCUMENT, filters={c.MANAGEMENT_MODE: ("in", c.MODES)}, pluck="name"):
+    for name in frappe.get_all(
+        c.DOCUMENT, filters={c.OWNER_FIELD: c.PROVIDER}, pluck="name"
+    ):
         parent = frappe.get_doc(c.DOCUMENT, name)
         for field in (c.EFFECTIVE, c.WORKING):
             pointer = parent.get(field)
