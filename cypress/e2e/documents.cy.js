@@ -1,4 +1,4 @@
-import { login, visitDesk } from "../support/desk";
+import { login, selectDeskLink, visitDesk } from "../support/desk";
 
 const api = "/api/method/dinext_dms.api.";
 const consolePath = "/app/document-management-console";
@@ -18,8 +18,8 @@ function newDraft(title, category, project) {
 		cy.get('[data-fieldname="category"] select').select(category);
 		cy.get('[data-fieldname="company"] select').select(company);
 		if (project) {
-			cy.get('[data-fieldname="primary_doctype"] select').select("Project");
-			cy.window().then((win) => win.cur_dialog.fields_dict.primary_name.set_value(project));
+			selectDeskLink('[data-fieldname="primary_doctype"]', "Project");
+			selectDeskLink('[data-fieldname="primary_name"]', project);
 			cy.window().should((win) => {
 				expect(win.cur_dialog.get_value("primary_name")).to.equal(project);
 			});
@@ -37,6 +37,23 @@ function newDraft(title, category, project) {
 
 describe("Dinext document actions in the native console", () => {
 	beforeEach(() => login());
+
+	it("clears the chosen record when switching to another installed DocType", () => {
+		expect(fixture.project, "synthetic context record").to.be.a("string").and.not.be.empty;
+		visitDesk(consolePath);
+		cy.contains(".paperless-toolbar button", "New Document").click();
+		cy.get(".modal:visible").within(() => {
+			const type = '[data-fieldname="primary_doctype"]';
+			const record = '[data-fieldname="primary_name"]';
+			selectDeskLink(type, "Project");
+			selectDeskLink(record, fixture.project);
+			selectDeskLink(type, "Note");
+			cy.get(record).find("input").should("be.visible").and("have.value", "");
+			cy.window().should((win) => {
+				expect(win.cur_dialog.get_value("primary_doctype")).to.eq("Note");
+			});
+		});
+	});
 
 	it("loads the Dinext provider through the native Desk page", () => {
 		cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*").as("dinextList");

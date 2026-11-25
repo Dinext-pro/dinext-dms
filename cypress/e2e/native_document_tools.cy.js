@@ -1,4 +1,4 @@
-import { login, visitDesk } from "../support/desk";
+import { login, selectDeskLink, visitDesk } from "../support/desk";
 
 const base = "/app/document-management-console";
 const fixtures = Cypress.env("dmsNativeTools") || {};
@@ -36,8 +36,8 @@ describe("Native document tools in Dinext DMS", () => {
 			cy.contains(".modal-title", "Map ZIP documents").should("be.visible");
 			cy.get(".modal.show [data-fieldname='category'] select").select(sample.category);
 			cy.get(".modal.show [data-fieldname='company'] select").select(sample.company);
-			cy.get(".modal.show [data-fieldname='primary_doctype'] select").select("Project");
-			cy.window().then((win) => win.cur_dialog.fields_dict.primary_name.set_value(sample.project));
+			selectDeskLink(".modal.show [data-fieldname='primary_doctype']", "Project");
+			selectDeskLink(".modal.show [data-fieldname='primary_name']", sample.project);
 			cy.get(".modal.show select[aria-label='Revision']").select(1);
 			cy.get(".modal.show select[aria-label='Revision']").should(($revision) => {
 				expect($revision.val(), "selected revision").to.be.a("string").and.not.be.empty;

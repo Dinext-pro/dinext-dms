@@ -27,16 +27,10 @@ REGISTRAR = "Dinext DMS Registrar"
 APPROVER = "Dinext DMS Approver"
 ROLES = (READER, EDITOR, REGISTRAR, APPROVER)
 
-TARGET_TYPES = (
-    "Project",
-    "Task",
-    "Contract",
-    "CRM Deal",
-    "Customer",
-    "Supplier",
-    "Purchase Invoice",
-    "Sales Invoice",
-)
+SETTINGS = "Document Management Settings"
+LINK_RULES = "custom_dinext_link_rules"
+LINK_RULE = "Dinext DMS Link Rule"
+
 MANAGEMENT_MODE = "custom_management_mode"
 COMPANY = "custom_company"
 TARGET_DOCTYPE = "custom_primary_doctype"

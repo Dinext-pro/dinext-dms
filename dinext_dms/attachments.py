@@ -27,7 +27,9 @@ from dinext_dms.attachment_sources import (
 )
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ALLOWED_EXTENSIONS, ingest, validate_upload
+from dinext_dms.link_rules import can_link_target
 from dinext_dms.revisions import register_archive
+from dinext_dms.target_records import target_creation, target_meta
 
 _PAGE_SIZE = 25
 _BATCH_LIMIT = 25
@@ -54,9 +56,11 @@ def _require_registrar():
 
 
 def _source_filters(doctype):
-    if doctype not in c.TARGET_TYPES or not frappe.db.exists("DocType", doctype):
-        raise frappe.ValidationError(_("Choose a supported source document type."))
-    meta = frappe.get_meta(doctype)
+    meta = target_meta(doctype)
+    if not meta:
+        raise frappe.ValidationError(_("Choose an installed source document type."))
+    if meta.issingle or meta.is_virtual:
+        return []
     fields = []
     for key, link_doctype in _LINK_FILTERS.items():
         field = meta.get_field(key)
@@ -68,13 +72,11 @@ def _source_filters(doctype):
 
 
 @frappe.whitelist(methods=["GET"])
-def options():
+def options(source_doctype=None):
     _require_registrar()
     available = catalog.options()
     return {
-        "sources": [
-            {"doctype": dt, "extra_filters": _source_filters(dt)} for dt in available["target_types"]
-        ],
+        "extra_filters": _source_filters(source_doctype) if source_doctype else [],
         "companies": available["companies"],
         "categories": [row["name"] for row in available["categories"] if row["mode"] == c.ARCHIVE],
         "formats": _FORMATS,
@@ -150,7 +152,7 @@ def _selection(file, target):
             str(file.modified),
             target.doctype,
             target.name,
-            str(target.creation),
+            str(target_creation(target)),
         ]
     )
 
@@ -236,7 +238,7 @@ def candidates(source_doctype, filters=None, start=0):
                     "selection": _selection(file, target) if supported else None,
                     "can_select": supported
                     and not mapping
-                    and bool(check_target(source_doctype, target.name, user=user, permission="write")),
+                    and can_link_target(target, user),
                     "preview_inline": supported and fmt in _INLINE,
                     **_visible_registration(mapping, user),
                 }
@@ -294,9 +296,7 @@ def preview(file, selection):
 def _register_one(source_doctype, entry, company, category):
     user = frappe.session.user
     source, target = _source(entry["file"], entry["selection"], for_update=True)
-    if target.doctype != source_doctype or not check_target(
-        target.doctype, target.name, creation=target.creation, user=user, permission="write"
-    ):
+    if target.doctype != source_doctype:
         raise frappe.PermissionError(_("You can no longer register this attachment."))
 
     mapping = find_registration(source)
@@ -307,6 +307,8 @@ def _register_one(source_doctype, entry, company, category):
             **_visible_registration(mapping, user),
         }
 
+    if not can_link_target(target, user):
+        raise frappe.PermissionError(_("You can no longer register this attachment."))
     filename, content = _read_source(source)
     request_id = f"attachment-{source_key(source)}"
     title = PurePath(filename).stem.translate(str.maketrans("<>", "‹›"))[:140].strip() or filename[:140]

@@ -9,6 +9,7 @@ from frappe.core.doctype.file.file import has_permission
 
 from dinext_dms import constants as c
 from dinext_dms.identity import canonical_json, fingerprint
+from dinext_dms.target_records import target_creation
 
 REGISTRATION_FIELDS = (
     "name",
@@ -30,7 +31,7 @@ def local_attachment(file):
     return (
         not file.is_folder
         and (file.file_url or "").startswith(prefix)
-        and file.attached_to_doctype in c.TARGET_TYPES
+        and bool(file.attached_to_doctype)
         and bool(file.attached_to_name and file.file_name)
     )
 
@@ -113,7 +114,7 @@ def origin_allowed(document, target, user):
     if (
         not target
         or (revision.primary_doctype, revision.primary_name) != (target.doctype, target.name)
-        or str(revision.primary_creation) != str(target.creation)
+        or str(revision.primary_creation) != str(target_creation(target))
     ):
         return False
     try:

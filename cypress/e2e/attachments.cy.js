@@ -1,10 +1,10 @@
-import { login, visitDesk } from "../support/desk";
+import { login, selectDeskLink, visitDesk } from "../support/desk";
 
 const api = "/api/method/dinext_dms.attachments.";
 const sourceType = "Project";
 const company = Cypress.env("attachmentCompany") || "DMS Acceptance Company";
 const category = Cypress.env("attachmentCategory") || "DMS Acceptance Archive";
-const sourceField = '.dinext-attachments [data-fieldname="source_doctype"] select';
+const sourceField = '.dinext-attachments [data-fieldname="source_doctype"]';
 const fileRow = ".dinext-attachments-list tbody tr";
 const confirm = ".modal:visible .dinext-attachments-confirm";
 const results = ".dinext-attachments-results";
@@ -31,7 +31,7 @@ function list(prefix) {
 	cy.intercept({ method: "GET", pathname: api + "candidates" }, (request) => {
 		if (String(request.query.filters || "").includes(prefix)) request.alias = "attachmentSearch";
 	});
-	cy.get(sourceField).select(sourceType);
+	selectDeskLink(sourceField, sourceType);
 	cy.get('.dinext-attachments [data-fieldname="project"]').should("be.visible");
 	cy.get('.dinext-attachments [data-fieldname="search"] input').clear().type(prefix).should("have.value", prefix);
 	cy.get(".dinext-attachments-filter-form").submit();
@@ -70,9 +70,9 @@ describe("Dinext attachment registration", () => {
 		cy.intercept("POST", api + "register_selected").as("register");
 		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
 		cy.location("pathname").should("eq", "/app/dinext-attachments");
-		cy.get(sourceField).should("have.value", "");
+		cy.get(sourceField).find("input").should("have.value", "");
 		cy.get('.dinext-attachments [data-fieldname="search"]').should("not.exist");
-		cy.get(sourceField).select("Customer");
+		selectDeskLink(sourceField, "Customer");
 		cy.get('.dinext-attachments [data-fieldname="record"]').should("be.visible");
 		cy.get('.dinext-attachments [data-fieldname="project"]').should("not.exist");
 

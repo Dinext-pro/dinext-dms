@@ -30,3 +30,10 @@ export function visitDesk(path) {
 		}
 	});
 }
+
+export function selectDeskLink(selector, value) {
+	cy.get(selector).find("input").clear().type(value, { parseSpecialCharSequences: false });
+	return cy.get(selector).find(".awesomplete [role='option']")
+		.filter((_, option) => option.ownerDocument.defaultView.$(option).data("item.autocomplete")?.value === value)
+		.first().click();
+}

@@ -97,17 +97,19 @@
 			this.page.main.get(0).append(this.root);
 			this.selected = new Map();
 			this.lookup = 0;
-			frappe.require("/assets/dinext_dms/css/attachments.css");
 		}
 
 		async show() {
 			if (this.source) {
-				if (this.source.value) this.loadCandidates();
+				if (this.rows) this.loadCandidates();
 				return;
 			}
 			this.root.replaceChildren(node("p", "text-muted", __("Loading…")));
 			try {
-				this.settings = await request("options");
+				[this.settings] = await Promise.all([
+					request("options"),
+					frappe.require(["/assets/dinext_dms/css/attachments.css", "/assets/dinext_dms/js/target_picker.js"]),
+				]);
 			} catch {
 				this.showError(this.root, __("Attachment registration is unavailable."), () => this.show());
 				return;
@@ -117,10 +119,15 @@
 
 		build() {
 			const filters = node("section", "dinext-attachments-panel");
-			this.source = selectField(filters, "source_doctype", __("Source Record Type"),
-				__("Select a record type"), this.settings.sources.map(({ doctype }) => [doctype, __(doctype)]));
-			this.source.classList.add("dinext-attachments-source");
-			this.source.addEventListener("change", () => this.changeSource());
+			const label = __("Source Record Type");
+			this.source = frappe.ui.form.make_control({
+				parent: $(filters), render_input: true,
+				df: frappe.dinext_dms.targetPicker.typeField("source_doctype", label, {
+					onchange: () => this.changeSource(this.source.get_value() || ""),
+				}),
+			});
+			this.source.$wrapper.addClass("dinext-attachments-source");
+			this.source.$input.attr("aria-label", label);
 			this.filterForm = node("form", "dinext-attachments-filter-form");
 			this.filterForm.addEventListener("submit", (event) => {
 				event.preventDefault();
@@ -131,22 +138,37 @@
 			this.results = node("section", "dinext-attachments-panel dinext-attachments-results");
 			this.candidates = node("section", "dinext-attachments-panel");
 			this.root.replaceChildren(filters, this.results, this.candidates);
-			this.changeSource();
+			this.changeSource("");
 		}
 
-		changeSource() {
-			this.lookup++;
+		async changeSource(doctype) {
+			const lookup = ++this.lookup;
+			this.sourceDoctype = doctype;
+			this.rows = null;
 			this.selected.clear();
 			this.results.hidden = true;
 			this.results.replaceChildren();
 			this.filterForm.replaceChildren();
 			this.candidates.replaceChildren();
-			const sourceType = this.settings.sources.find(({ doctype }) => doctype === this.source.value);
-			this.filterForm.hidden = !sourceType;
-			if (!sourceType) {
+			this.filterForm.hidden = true;
+			if (!doctype) {
 				this.candidates.append(node("p", "text-muted", __("Choose a source record type to find attachments.")));
 				return;
 			}
+
+			this.candidates.append(node("p", "text-muted", __("Loading…")));
+			let options;
+			try {
+				options = await request("options", { source_doctype: doctype });
+			} catch {
+				if (lookup === this.lookup) {
+					this.showError(this.candidates, __("Attachments could not be loaded."), () => this.changeSource(doctype));
+				}
+				return;
+			}
+			if (lookup !== this.lookup) return;
+			this.candidates.replaceChildren();
+			this.filterForm.hidden = false;
 
 			const fields = node("div", "dinext-attachments-filters");
 			this.filterFields = new Map();
@@ -154,8 +176,8 @@
 			search.type = "search";
 			search.maxLength = 140;
 			this.filterFields.set("search", () => search.value);
-			this.addLinkFilter(fields, "record", __("Source Record"), sourceType.doctype);
-			for (const { key, label, options } of sourceType.extra_filters) {
+			this.addLinkFilter(fields, "record", __("Source Record"), doctype, "read");
+			for (const { key, label, options } of options.extra_filters) {
 				this.addLinkFilter(fields, key, __(label), options);
 			}
 			const from = field(fields, "from_date", __("Added From"), node("input"));
@@ -189,11 +211,14 @@
 			this.applyFilters();
 		}
 
-		addLinkFilter(parent, name, label, target) {
+		addLinkFilter(parent, name, label, target, purpose) {
 			if (target) {
+				const caption = frappe.utils.escape_html(label);
+				const df = purpose
+					? frappe.dinext_dms.targetPicker.recordField(name, caption, target, purpose)
+					: { fieldtype: "Link", fieldname: name, label: caption, options: target };
 				const control = frappe.ui.form.make_control({
-					parent: $(parent), render_input: true,
-					df: { fieldtype: "Link", fieldname: name, label: frappe.utils.escape_html(label), options: target },
+					parent: $(parent), render_input: true, df,
 				});
 				control.$input.attr("aria-label", label);
 				this.filterFields.set(name, () => control.get_value());
@@ -219,7 +244,7 @@
 			let response;
 			try {
 				response = await request("candidates", {
-					source_doctype: this.source.value, filters: this.activeFilters, start: this.starts.at(-1),
+					source_doctype: this.sourceDoctype, filters: this.activeFilters, start: this.starts.at(-1),
 				});
 			} catch {
 				if (lookup === this.lookup) {
@@ -312,7 +337,7 @@
 		confirm() {
 			const selected = Array.from(this.selected.values());
 			if (!selected.length) return;
-			const sourceDoctype = this.source.value;
+			const sourceDoctype = this.sourceDoctype;
 			const panel = node("div", "dinext-attachments-confirm");
 			const { viewport, body } = table([__("File"), __("Source Record")]);
 			for (const item of selected) {

@@ -76,10 +76,10 @@
 					options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1 },
 				{ fieldtype: "Select", fieldname: "company", label: __("Company"),
 					options: ["", ...settings.companies], reqd: 1 },
-				{ fieldtype: "Select", fieldname: "primary_doctype", label: __("Primary Context Type"),
-					options: ["", ...settings.target_types] },
-				{ fieldtype: "Dynamic Link", fieldname: "primary_name", label: __("Primary Context"),
-					options: "primary_doctype", depends_on: "eval:doc.primary_doctype" },
+				...frappe.dinext_dms.targetPicker.fields({
+					typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
+					recordName: "primary_name", recordLabel: __("Primary Context"),
+				}),
 			);
 		} else if (reference) {
 			fields.push({ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") });
@@ -130,12 +130,12 @@
 		dialog.show();
 	}
 
-	function addReference(settings, document, afterSave) {
+	function addReference(document, afterSave) {
 		const fields = [
-			{ fieldtype: "Select", fieldname: "target_doctype", label: __("Reference Type"),
-				options: ["", ...settings.target_types], reqd: 1 },
-			{ fieldtype: "Dynamic Link", fieldname: "target_name", label: __("Reference"),
-				options: "target_doctype", reqd: 1 },
+			...frappe.dinext_dms.targetPicker.fields({
+				typeName: "target_doctype", typeLabel: __("Reference Type"),
+				recordName: "target_name", recordLabel: __("Reference"), required: true,
+			}),
 			{ fieldtype: "Select", fieldname: "revision", label: __("Pinned Revision"),
 				options: ["", ...document.history.map(({ name, number }) => ({
 					value: name, label: __("Revision {0}", [number]),
@@ -242,7 +242,7 @@
 			window.Vue?.compile || loadScript("/assets/frappe/node_modules/vue/dist/vue.global.prod.js"),
 			window.LoanManagerPdfSearchViewer?.version === "5.7.284-9" ||
 				loadScript("/assets/document_management/js/pdf_search_viewer.v5_7_284_9.js"),
-			frappe.require("/assets/dinext_dms/css/document_console.css"),
+			frappe.require(["/assets/dinext_dms/css/document_console.css", "/assets/dinext_dms/js/target_picker.js"]),
 		]);
 	}
 
@@ -674,8 +674,9 @@
 			}
 		}
 
+		const canAddReference = computed(() => Boolean(detail.value?.can_edit_tags));
 		function openReferenceDialog() {
-			return runAction(() => addReference(settings.value, detail.value, afterSave));
+			if (canAddReference.value) return runAction(() => addReference(detail.value, afterSave));
 		}
 
 		async function fetchViews() {
@@ -1027,7 +1028,7 @@
 							:disabled="busy" @click="runAction(action.run)">
 							<i class="fa" :class="action.icon" aria-hidden="true"></i>
 						</button>
-						<button type="button" class="btn btn-default dms-icon-btn" data-action="reference"
+						<button v-if="canAddReference" type="button" class="btn btn-default dms-icon-btn" data-action="reference"
 							:title="text.addReference" :aria-label="text.addReference"
 							:disabled="busy" @click="openReferenceDialog">
 							<i class="fa fa-link" aria-hidden="true"></i>
@@ -1041,7 +1042,7 @@
 							<i class="fa fa-download" aria-hidden="true"></i>
 						</a>
 					</div>
-				`, { workflowActions, availableActions, busy, runAction, openReferenceDialog, copyLink, document: selected_doc }),
+				`, { workflowActions, availableActions, busy, runAction, canAddReference, openReferenceDialog, copyLink, document: selected_doc }),
 			},
 		};
 	}

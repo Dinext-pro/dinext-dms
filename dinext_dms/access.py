@@ -1,6 +1,7 @@
 """Read and action policy shared by the API and standard Frappe permissions."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 import frappe
 from frappe import _
@@ -8,6 +9,9 @@ from frappe.permissions import get_user_permissions
 
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
+from dinext_dms.target_records import target_creation, target_meta
+
+_CHECKING_TARGETS = ContextVar("dinext_dms_checking_targets", default=())
 
 CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
 PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, *CHAT_DOCTYPES)
@@ -53,25 +57,49 @@ def company_allowed(company, user):
 
 
 def check_target(doctype, name, *, user, permission="read", creation=None):
-    if doctype not in c.TARGET_TYPES or not name or not frappe.db.exists("DocType", doctype):
+    meta = target_meta(doctype)
+    if not meta or not isinstance(name, str) or not name or (meta.issingle and name != doctype):
         return None
+    identity = (doctype, name)
+    checking = _CHECKING_TARGETS.get()
+    if identity in checking:
+        return None
+    token = _CHECKING_TARGETS.set((*checking, identity))
     try:
-        target = frappe.get_doc(doctype, name)
-    except frappe.DoesNotExistError:
+        with permission_user(user):
+            target = frappe.get_doc(doctype, name)
+            if target.doctype != doctype or target.name != name or not target_creation(target):
+                return None
+            if creation is not None and str(target_creation(target)) != str(creation):
+                return None
+            if target_permission(target, user, permission):
+                return target
+    except (frappe.DoesNotExistError, frappe.PermissionError, NotImplementedError):
         frappe.clear_last_message()
-        return None
-    if creation is not None and str(target.creation) != str(creation):
-        return None
+    finally:
+        _CHECKING_TARGETS.reset(token)
+    return None
+
+
+def target_permission(target, user, permission):
+    if target.doctype == c.DOCUMENT and target.get(c.OWNER_FIELD) == c.PROVIDER:
+        return document_allowed(target, user, "edit" if permission == "write" else "read")
+    if target.doctype == c.REVISION and permission == "read":
+        return revision_allowed(target, user)
     with permission_user(user):
-        if not frappe.has_permission(doctype, permission, doc=target, user=user):
-            return None
-    return target
+        return bool(frappe.has_permission(target.doctype, permission, doc=target, user=user))
 
 
 def target_company(target):
-    if target.get("company"):
+    if target.doctype == "Company":
+        return target.name
+    if target.doctype == c.DOCUMENT and target.get(c.OWNER_FIELD) == c.PROVIDER:
+        return target.get(c.COMPANY)
+    company = target.meta.get_field("company")
+    if company and company.fieldtype == "Link" and company.options == "Company" and target.get("company"):
         return target.company
-    if target.doctype == "Task" and target.get("project"):
+    project = target.meta.get_field("project")
+    if project and project.fieldtype == "Link" and project.options == "Project" and target.get("project"):
         return frappe.db.get_value("Project", target.project, "company")
     return None
 
@@ -116,7 +144,6 @@ def document_allowed(document, user, purpose="read", *, allow_deleted=False):
         document.get(c.TARGET_DOCTYPE),
         document.get(c.TARGET_NAME),
         user=user,
-        permission="write" if purpose == "edit" else "read",
         creation=document.get(c.TARGET_CREATION),
     )
     with permission_user(user):

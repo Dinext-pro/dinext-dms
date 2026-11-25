@@ -61,10 +61,10 @@
 					options: ["", ...options.categories.map(({ name }) => name)] },
 				{ fieldtype: "Select", fieldname: "company", label: __("Company"),
 					options: ["", ...options.companies] },
-				{ fieldtype: "Select", fieldname: "primary_doctype", label: __("Primary Context Type"),
-					options: ["", ...options.target_types] },
-				{ fieldtype: "Dynamic Link", fieldname: "primary_name", label: __("Primary Context"),
-					options: "primary_doctype", depends_on: "eval:doc.primary_doctype" },
+				...frappe.dinext_dms.targetPicker.fields({
+					typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
+					recordName: "primary_name", recordLabel: __("Primary Context"),
+				}),
 				{ fieldtype: "HTML", fieldname: "entries" },
 			], __("Import Selected Versions"), async (values) => {
 				const mappings = entries.map((row) => {

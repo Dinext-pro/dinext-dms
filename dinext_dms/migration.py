@@ -17,7 +17,9 @@ from dinext_dms.attachment_sources import (
     source_key,
 )
 from dinext_dms.ingestion import ingest, validate_upload
+from dinext_dms.link_rules import can_link_target
 from dinext_dms.revisions import register_archive
+from dinext_dms.target_records import target_creation
 
 
 def _legacy_source(file, actor):
@@ -26,7 +28,7 @@ def _legacy_source(file, actor):
     if not legacy_file_has_permission(file, "read", user=actor):
         raise frappe.PermissionError("You cannot read this attachment.")
 
-    target = check_target(file.attached_to_doctype, file.attached_to_name, user=actor, permission="write")
+    target = check_target(file.attached_to_doctype, file.attached_to_name, user=actor)
     if not target:
         raise frappe.PermissionError("You cannot migrate an attachment from this business record.")
     return target
@@ -45,7 +47,7 @@ def _migration_mapping(source, company, category, target, digest):
         or mapping.company != company
         or mapping.primary_doctype != target.doctype
         or mapping.primary_name != target.name
-        or str(mapping.primary_creation) != str(target.creation)
+        or str(mapping.primary_creation) != str(target_creation(target))
         or mapping.workflow_state not in (c.DRAFT, c.REGISTERED)
     ):
         raise frappe.ValidationError(
@@ -67,7 +69,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             "category": category,
             c.TARGET_DOCTYPE: target.doctype,
             c.TARGET_NAME: target.name,
-            c.TARGET_CREATION: target.creation,
+            c.TARGET_CREATION: target_creation(target),
         }
     )
     require_document(destination, "edit")
@@ -94,6 +96,8 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             "document": mapping.document,
             "revision": mapping.name,
         }
+    if not mapping and not can_link_target(target, actor):
+        raise frappe.PermissionError("You cannot migrate an attachment from this business record.")
     if dry_run:
         return {**result, "status": "eligible"}
     request_id = f"legacy-file-{hashlib.sha256(evidence.encode()).hexdigest()}"

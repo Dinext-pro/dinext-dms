@@ -10,11 +10,13 @@ import frappe
 from frappe import _
 
 from dinext_dms import constants as c
-from dinext_dms.access import check_target, require_document, require_revision, target_company
+from dinext_dms.access import require_document, require_revision, target_company
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
+from dinext_dms.link_rules import check_link_target
 from dinext_dms.processing import enqueue_processing
 from dinext_dms.revisions import allow_revision_write, snapshot
 from dinext_dms.storage import append_version
+from dinext_dms.target_records import target_creation
 
 ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
 _SIGNATURES = {
@@ -108,7 +110,7 @@ def resolve_destination(
             frappe.throw(_("Select a document mode and a complete primary context."))
         target = None
         if primary_doctype:
-            target = check_target(primary_doctype, primary_name, user=frappe.session.user, permission="write")
+            target = check_link_target(primary_doctype, primary_name, user=frappe.session.user)
             if not target or target_company(target) not in (None, company):
                 frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
         parent = frappe.new_doc(c.DOCUMENT).update(
@@ -121,7 +123,7 @@ def resolve_destination(
                 c.COMPANY: company,
                 c.TARGET_DOCTYPE: primary_doctype,
                 c.TARGET_NAME: primary_name,
-                c.TARGET_CREATION: target.creation if target else None,
+                c.TARGET_CREATION: target_creation(target) if target else None,
             }
         )
         require_document(parent, "edit")

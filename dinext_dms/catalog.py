@@ -16,6 +16,8 @@ from dinext_dms.access import (
     target_company,
 )
 from dinext_dms.identity import fingerprint
+from dinext_dms.link_rules import check_link_target
+from dinext_dms.target_records import target_creation
 
 SCOPES = {"effective", "working", "archive", "processing_errors"}
 
@@ -110,22 +112,12 @@ def _visible_references(parent, user):
 
 def link(document, target_doctype, target_name, revision=None, relation="Related"):
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent)
-    target = check_target(target_doctype, target_name, user=frappe.session.user, permission="write")
+    require_document(parent, "edit")
+    target = check_target(target_doctype, target_name, user=frappe.session.user)
     if not target or target_company(target) not in (None, parent.get(c.COMPANY)):
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
     if relation not in {"Related", "Evidence"} or (relation == "Evidence" and not revision):
         frappe.throw(_("Evidence must refer to a specific revision."))
-    if relation == "Evidence" and target_doctype == "Purchase Invoice":
-        from dinext_dms.evidence import EVIDENCE_FIELD
-
-        if not target.meta.has_field(EVIDENCE_FIELD):
-            frappe.throw(
-                _("Enable document evidence for purchase invoices before linking it to an approval.")
-            )
-        target = frappe.get_doc(target_doctype, target_name, for_update=True)
-        if target.docstatus != 0:
-            frappe.throw(_("Add document evidence before submitting the invoice."))
     if not revision:
         detail(document)
     else:
@@ -135,24 +127,26 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         require_revision(pinned, parent=parent)
         if relation == "Evidence" and pinned.workflow_state not in {c.REGISTERED, c.APPROVED}:
             frappe.throw(_("Evidence must be registered or approved."))
-    key = fingerprint([document, target_doctype, target_name, str(target.creation), revision, relation])
+    key = fingerprint([document, target_doctype, target_name, str(target_creation(target)), revision, relation])
     previous = frappe.db.get_value(c.REFERENCE, {"reference_key": key}, "name")
     if previous:
         return previous
+    if not check_link_target(
+        target_doctype, target_name, user=frappe.session.user, creation=target_creation(target)
+    ):
+        frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
     reference = frappe.get_doc(
         {
             "doctype": c.REFERENCE,
             "document": document,
             "target_doctype": target_doctype,
             "target_name": target_name,
-            "target_creation": target.creation,
+            "target_creation": target_creation(target),
             "revision": revision,
             "relation": relation,
             "reference_key": key,
         }
     ).insert(ignore_permissions=True)
-    if relation == "Evidence" and target_doctype == "Purchase Invoice":
-        target.save()
     return reference.name
 
 
@@ -174,7 +168,6 @@ def options():
             for name in frappe.get_all("Company", pluck="name", order_by="name")
             if company_allowed(name, user)
         ],
-        "target_types": [doctype for doctype in c.TARGET_TYPES if frappe.db.exists("DocType", doctype)],
     }
 
 
@@ -184,7 +177,7 @@ def _matching_references(doctype, name):
         frappe.throw(_("You do not have access to this context."), frappe.PermissionError)
     rows = frappe.get_all(
         c.REFERENCE,
-        filters={"target_doctype": doctype, "target_name": name, "target_creation": target.creation},
+        filters={"target_doctype": doctype, "target_name": name, "target_creation": target_creation(target)},
         fields=["document", "revision"],
         order_by="creation asc",
     )
@@ -197,7 +190,7 @@ def _matching_references(doctype, name):
         c.DOCUMENT,
         filters={
             c.OWNER_FIELD: c.PROVIDER, c.TARGET_DOCTYPE: doctype, c.TARGET_NAME: name,
-            c.TARGET_CREATION: target.creation,
+            c.TARGET_CREATION: target_creation(target),
         },
         pluck="name",
     )

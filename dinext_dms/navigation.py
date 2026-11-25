@@ -4,7 +4,6 @@ import frappe
 from dinext_common import workspace_hub
 from dinext_dms import is_enabled
 from dinext_common.setup.hub_catalog import DINEXT_HUB_SETTINGS, SETTINGS_HUB_SETTINGS, register_hub_items
-from dinext_common.setup.workspace import ensure_default_dinext_hub_settings, nest_settings_children
 from frappe.desk import desktop
 
 from dinext_dms.access import can_import_attachments
@@ -22,8 +21,13 @@ def configure_navigation():
         frappe.db.set_value("Workspace", DOCUMENTS_WORKSPACE, "title", "My Documents", update_modified=False)
         frappe.clear_document_cache("Workspace", DOCUMENTS_WORKSPACE)
 
-    ensure_default_dinext_hub_settings()
-    nest_settings_children()
+    if (
+        frappe.db.exists("Workspace", SETTINGS_WORKSPACE)
+        and frappe.db.exists("Workspace", "Settings")
+        and frappe.db.get_value("Workspace", SETTINGS_WORKSPACE, "parent_page") != "Settings"
+    ):
+        frappe.db.set_value("Workspace", SETTINGS_WORKSPACE, "parent_page", "Settings", update_modified=False)
+        frappe.clear_document_cache("Workspace", SETTINGS_WORKSPACE)
     _configure_attachment_shortcut()
     _register_card(
         DINEXT_HUB_SETTINGS,

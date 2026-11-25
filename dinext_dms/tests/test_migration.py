@@ -21,8 +21,12 @@ class TestLegacyMigration(TestCase):
         self.enterContext(patch.object(migration, "is_enabled", return_value=True))
         self.enterContext(patch.object(migration, "require_document"))
         self.enterContext(patch.object(migration, "document_allowed", return_value=True))
-        self.target = frappe._dict(doctype="Project", name="PROJ-1", company="Company", creation="2026-01-30")
+        self.target = frappe._dict(
+            doctype="Project", name="PROJ-1", company="Company", creation="2026-01-30",
+            meta=frappe._dict(issingle=0),
+        )
         self.enterContext(patch.object(migration, "check_target", return_value=self.target))
+        self.enterContext(patch.object(migration, "can_link_target", return_value=True))
         self.permission = self.enterContext(
             patch.object(migration, "legacy_file_has_permission", return_value=True)
         )

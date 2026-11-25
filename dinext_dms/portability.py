@@ -394,7 +394,8 @@ def confirm_import(package_id, mappings, operation_key):
                     _denied()
             else:
                 dest["management_mode"] = None
-            resolve_destination(**dest, allow_working=bool(duplicate))
+            if not duplicate:
+                resolve_destination(**dest)
             _selected_content(zf, source, version)
             entries.append((source, version, dest, operation_id))
         # Any unhandled failure rolls back the request and runs append_version's private blob cleanup.

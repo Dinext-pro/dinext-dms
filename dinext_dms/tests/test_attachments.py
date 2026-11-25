@@ -35,10 +35,10 @@ class TestAttachmentRegistration(FrappeTestCase):
 
     def test_applicable_filters_and_read_only_preview(self):
         frappe.set_user(AUTHOR)
-        sources = {source["doctype"]: source["extra_filters"] for source in attachments.options()["sources"]}
-        self.assertIn("project", {row["key"] for row in sources["Project"]})
-        self.assertIn("project", {row["key"] for row in sources["Task"]})
-        self.assertNotIn("project", {row["key"] for row in sources["Customer"]})
+        self.assertIn("project", {row["key"] for row in attachments.options("Project")["extra_filters"]})
+        self.assertIn("project", {row["key"] for row in attachments.options("Task")["extra_filters"]})
+        self.assertNotIn("project", {row["key"] for row in attachments.options("Customer")["extra_filters"]})
+        self.assertEqual(attachments.options("Note")["extra_filters"], [])
         self.assertEqual(self.candidates(project="unrelated project"), [])
         self.assertEqual(self.candidates(format="pdf"), [])
         self.assertEqual(self.candidates(to_date="2000-01-01"), [])

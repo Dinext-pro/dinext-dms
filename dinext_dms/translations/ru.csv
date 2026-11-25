@@ -314,3 +314,10 @@ Download,Скачать
 Yandex Cloud AI Studio could not complete the request.,Yandex Cloud AI Studio не смог обработать запрос.
 Wait for the response before renaming the conversation.,Дождитесь ответа перед переименованием разговора.
 Configure Yandex Cloud AI Studio for document search and chat.,Настройте Yandex Cloud AI Studio для поиска и чата по документам.
+Document Link Rules,Правила привязки
+Required Permission,Требуемые полномочия
+Block if Submitted,"Блокировать, если документ проведён"
+Select a DocType with independent records.,Выберите тип самостоятельного документа.
+Select Read or Write for each document link rule.,Укажите право чтения или записи для каждого правила привязки.
+Add at most one general rule and one rule for each DocType.,Добавьте одно общее правило и не более одного правила для каждого типа документа.
+Choose an installed source document type.,Выберите установленный тип документа-источника.

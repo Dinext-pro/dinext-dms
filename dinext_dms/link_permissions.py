@@ -11,6 +11,11 @@ from dinext_dms import constants as c
 from dinext_dms.access import PROTECTED_DOCTYPES, is_managed_name, require_no_protected_shares
 
 
+_PICKER_TYPES = "dinext_dms.target_picker.search_types"
+_PICKER_RECORDS = "dinext_dms.target_picker.search_records"
+_PICKER_QUERIES = {_PICKER_TYPES, _PICKER_RECORDS}
+
+
 def _protected(doctype):
     return frappe.session.user != "Administrator" and doctype in PROTECTED_DOCTYPES
 
@@ -50,7 +55,7 @@ def search_link(
     reference_doctype: str | None = None,
     ignore_user_permissions: bool = False,
 ):
-    if doctype != c.DOCUMENT and not _protected(doctype):
+    if query not in _PICKER_QUERIES and doctype != c.DOCUMENT and not _protected(doctype):
         return _fallback(search_link, search.search_link)(
             doctype, txt, query=query, filters=filters, page_length=page_length, searchfield=searchfield,
             reference_doctype=reference_doctype, ignore_user_permissions=ignore_user_permissions,
@@ -83,6 +88,12 @@ def search_widget(
     reference_doctype: str | None = None,
     ignore_user_permissions: bool = False,
 ):
+    if query in _PICKER_QUERIES:
+        from dinext_dms.target_picker import search_records, search_types
+
+        picker = search_types if query == _PICKER_TYPES else search_records
+        values = picker(doctype, txt, searchfield or "name", start, page_length, filters)
+        return [{"name": row[0]} for row in values] if as_dict else values
     implementation = search.search_widget
     protected = _protected(doctype)
     if protected:

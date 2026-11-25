@@ -26,7 +26,7 @@ Create a Document Category for each mode. Set **Dinext Document Mode** and add t
 
 Open **Documents** in Desk at `/app/document-management-console`. Project, task, contract and deal forms list related revisions in **Documents**. Managers use **My Approvals** to follow decisions. Original downloads check access to the specific revision.
 
-Purchase Invoice can include pinned DMS revisions in its approval fingerprint. Set `dinext_dms_invoice_evidence` in the site configuration before migration. Check open invoice approvals before adding the manifest field.
+Use **Document Management Settings** to set a general link rule or a rule for an individual DocType. The default requires read access and allows submitted targets.
 
 ## Backup and restore
 
