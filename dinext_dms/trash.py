@@ -1,0 +1,192 @@
+"""Lifecycle of documents owned by Dinext."""
+
+from functools import partial
+
+import frappe
+from frappe import _
+from frappe.model.delete_doc import get_dynamic_linked_docs, get_linked_docs
+from frappe.utils import cint, now_datetime
+
+from dinext_dms import constants as c
+from dinext_dms.access import document_allowed, require_document
+from dinext_dms.catalog import revision_view
+from dinext_dms.revisions import _enqueue_index_update
+from dinext_dms.storage import remove_blob
+
+_ACTIVE_ROUNDS = ("Open", "Stalled", "Finalizing", "Conflicted")
+_PAGE_LENGTH = 25
+
+
+def _locked(document, *, deleted):
+    parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+    require_document(parent, "edit", allow_deleted=deleted)
+    if bool(parent.is_deleted) != deleted:
+        frappe.throw(_("The document has already changed. Refresh the console."))
+    return parent
+
+
+def _revisions(document):
+    return frappe.db.get_values(
+        c.REVISION, {"document": document},
+        ["name", "workflow_state", "sealed_at", "docstatus"], as_dict=True, for_update=True,
+    )
+
+
+def _workflow_sources(document, revisions):
+    yield {"reference_doctype": c.DOCUMENT, "reference_name": document}
+    if revisions:
+        yield {"reference_doctype": c.REVISION, "reference_name": ("in", [row.name for row in revisions])}
+
+
+def _workflow_task(document, revisions, *, active=False):
+    for filters in _workflow_sources(document, revisions):
+        if active:
+            filters["round_status"] = ("in", _ACTIVE_ROUNDS)
+        if frappe.db.get_value("Workflow Task", filters, "name", for_update=True):
+            return True
+    return False
+
+
+@frappe.whitelist(methods=["GET"])
+def list_trashed(start=0, query="", filters=None):
+    from dinext_dms.console import _available, _filters, options
+
+    selected = _filters(filters)
+    if not _available(selected, options()):
+        return {"items": [], "next": None, "unavailable": True}
+    requested = {c.OWNER_FIELD: c.PROVIDER, "is_deleted": 1}
+    if selected["company"]:
+        requested[c.COMPANY] = selected["company"]
+    if selected["categories"]:
+        requested["category"] = ("in", selected["categories"])
+    tags = set(selected["tags"])
+    user = frappe.session.user
+    start = max(0, cint(start))
+    needle = str(selected["query"] or query or "").strip().casefold()[:180]
+    cursor = 0
+    visible = 0
+    items = []
+    while names := frappe.get_all(
+        c.DOCUMENT, filters=requested,
+        pluck="name", order_by="deleted_at desc, name desc", start=cursor, limit=100,
+    ):
+        for name in names:
+            parent = frappe.get_doc(c.DOCUMENT, name)
+            if not document_allowed(parent, user, "edit", allow_deleted=True):
+                continue
+            if tags and not tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
+                continue
+            if needle and needle not in f"{parent.title} {parent.name}".casefold():
+                continue
+            visible += 1
+            if visible <= start:
+                continue
+            if len(items) == _PAGE_LENGTH:
+                return {"items": items, "next": start + len(items)}
+            revision = parent.get(c.EFFECTIVE) or parent.get(c.WORKING)
+            item = revision_view(frappe.get_doc(c.REVISION, revision)) if revision else {
+                "name": name, "title": parent.title, "document": name,
+            }
+            items.append({
+                **item, "category": parent.category, "deleted_at": parent.deleted_at,
+                "can_purge": user == "Administrator" and not parent.get(c.EFFECTIVE)
+                and not parent.get(c.TARGET_DOCTYPE),
+            })
+        cursor += len(names)
+    return {"items": items, "next": None}
+
+
+@frappe.whitelist(methods=["POST"])
+def move_to_trash(document: str):
+    parent = _locked(document, deleted=False)
+    revisions = _revisions(document)
+    if any(r.workflow_state == c.PENDING for r in revisions) or _workflow_task(document, revisions, active=True):
+        frappe.throw(_("Finish the open approval or acknowledgment before moving this document to trash."))
+    frappe.db.set_value(c.DOCUMENT, parent.name, {
+        "is_deleted": 1, "deleted_at": now_datetime(), "deleted_by": frappe.session.user,
+    })
+    from dinext_dms.sharing import revoke_for_trash
+
+    revoke_for_trash(parent)
+
+
+@frappe.whitelist(methods=["POST"])
+def restore(document: str):
+    parent = _locked(document, deleted=True)
+    frappe.db.set_value(c.DOCUMENT, document, {"is_deleted": 0, "deleted_at": None, "deleted_by": None})
+    if revision := parent.get(c.EFFECTIVE):
+        _enqueue_index_update(revision)
+
+
+def _delete_blobs(versions):
+    for row in versions:
+        remove_blob(row.name, "original", row.file_checksum)
+        if row.preview_checksum:
+            remove_blob(row.name, "preview", row.preview_checksum)
+
+
+def _disposable_contexts(document, revisions):
+    contexts = []
+    for filters in _workflow_sources(document, revisions):
+        if frappe.db.get_value("Workflow Process", filters, "name", for_update=True):
+            return None
+        rows = frappe.db.get_values(
+            "Workflow Document Context", filters,
+            ["name", "active_process", "last_process", "routing_error", "error_workflow"],
+            as_dict=True, for_update=True,
+        )
+        if any(row.active_process or row.last_process or row.routing_error or row.error_workflow for row in rows):
+            return None
+        contexts.extend(row.name for row in rows)
+    return contexts
+
+
+def _referenced(parent, revisions, versions, contexts):
+    if parent.get(c.TARGET_DOCTYPE) or parent.get(c.EFFECTIVE) or _workflow_task(parent.name, revisions):
+        return True
+    if any(frappe.db.exists(doctype, {"document": parent.name})
+           for doctype in (c.REFERENCE, "Document Link", "Document Share Link")):
+        return True
+    targets = {(c.DOCUMENT, parent.name)}
+    targets.update((c.REVISION, row.name) for row in revisions)
+    targets.update((c.VERSION, row.name) for row in versions)
+    removed = targets | {("Workflow Document Context", name) for name in contexts}
+    for doctype, name in targets:
+        if any(frappe.db.exists(reference, filters) for reference, filters in (
+            ("File", {"attached_to_doctype": doctype, "attached_to_name": name}),
+            ("DocShare", {"share_doctype": doctype, "share_name": name}),
+            ("Dynamic Link", {"link_doctype": doctype, "link_name": name}),
+        )):
+            return True
+        doc = parent if doctype == c.DOCUMENT else frappe.get_doc(doctype, name)
+        for link in get_linked_docs(doc) + get_dynamic_linked_docs(doc):
+            if (link["reference_doctype"], link["reference_docname"]) not in removed:
+                return True
+    return False
+
+
+@frappe.whitelist(methods=["POST"])
+def purge(document: str):
+    if frappe.session.user != "Administrator":
+        frappe.throw(_("Only Administrator can permanently remove a draft."), frappe.PermissionError)
+    parent = _locked(document, deleted=True)
+    revisions = _revisions(document)
+    versions = frappe.db.get_values(
+        c.VERSION, {"document": document}, ["name", "file_checksum", "preview_checksum"],
+        as_dict=True, for_update=True,
+    )
+    contexts = _disposable_contexts(document, revisions)
+    if (
+        not revisions
+        or any(r.sealed_at or r.docstatus or r.workflow_state not in {c.DRAFT, c.WITHDRAWN} for r in revisions)
+        or contexts is None
+        or _referenced(parent, revisions, versions, contexts)
+    ):
+        frappe.throw(_("Only drafts without references, sealed revisions or Workflow history can be removed."))
+    if contexts:
+        frappe.db.delete("Workflow Document Context", {"name": ("in", contexts)})
+    frappe.db.delete(c.TAG_LINK, {"parent": document, "parenttype": c.DOCUMENT})
+    frappe.db.delete(c.VERSION, {"document": document})
+    frappe.db.delete(c.REVISION, {"document": document})
+    frappe.db.delete(c.DOCUMENT, {"name": document, c.OWNER_FIELD: c.PROVIDER})
+    frappe.db.after_commit.add(partial(_delete_blobs, versions))

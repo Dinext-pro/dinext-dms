@@ -71,7 +71,7 @@ def _pdf_text(path):
     import pdfplumber
 
     with pdfplumber.open(path) as pdf:
-        return "\n".join(page.extract_text() for page in pdf.pages)[:2_000_000]
+        return "\f".join(page.extract_text() or "" for page in pdf.pages)[:2_000_000]
 
 
 def _process_original(file_name, content):
@@ -127,7 +127,10 @@ def _process_original(file_name, content):
 def process_version(document, version_name):
     from dinext_dms.search import index_processed_version
 
-    values = _job_fields(document, version_name)
+    try:
+        values = _job_fields(document, version_name)
+    except frappe.DoesNotExistError:
+        return
     if values.ocr_status == "Completed" or _active(values):
         return
     lease = frappe.generate_hash(length=24)
@@ -136,22 +139,33 @@ def process_version(document, version_name):
         {"ocr_status": "Processing", "processing_started_at": now_datetime(), "lease": lease},
     )
     frappe.db.commit()
-    version = version_for(document, version_name)
+    preview = None
     try:
+        version = version_for(document, version_name)
         content = read_blob(version.name, "original", version.file_checksum)
         text, preview = _process_original(version.file_name, content)
-        checksum = write_blob(version.name, "preview", preview) if preview is not None else None
         result = {
             "ocr_status": "Completed",
             "ocr_content": text,
-            "preview_checksum": checksum,
-            "preview_status": "Completed" if checksum or version.file_name.lower().endswith(".pdf") else "Skipped",
+            "preview_status": "Completed" if preview or version.file_name.lower().endswith(".pdf") else "Skipped",
         }
     except (OSError, RuntimeError, ValueError, frappe.ValidationError, frappe.DoesNotExistError, subprocess.SubprocessError):
-        frappe.logger("dinext_dms").warning("Processing failed for document version %s", version.name, exc_info=True)
+        frappe.logger("dinext_dms").warning("Processing failed for document version %s", version_name, exc_info=True)
         result = dict(_FAILURE)
-    if _job_fields(document, version_name).lease != lease:
+    try:
+        current = _job_fields(document, version_name)
+    except frappe.DoesNotExistError:
         return
+    if current.lease != lease:
+        return
+    if result["ocr_status"] == "Completed":
+        try:
+            result["preview_checksum"] = (
+                write_blob(version_name, "preview", preview) if preview is not None else current.preview_checksum
+            )
+        except (OSError, frappe.ValidationError):
+            frappe.logger("dinext_dms").warning("Could not write preview for version %s", version_name, exc_info=True)
+            result = dict(_FAILURE)
     frappe.db.set_value(c.VERSION, version_name, {**result, "lease": None, "processing_started_at": None})
     frappe.db.commit()
     if result["ocr_status"] == "Completed":

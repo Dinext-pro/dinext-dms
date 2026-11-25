@@ -1,0 +1,267 @@
+"""Semantic retrieval over private, exact revisions of Dinext documents."""
+
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import quote
+
+import frappe
+import numpy as np
+from frappe import _
+from frappe.utils import cint
+from document_management.frappe_document_management.rag.chunking import chunk_pages
+
+from dinext_dms import catalog, constants as c
+from dinext_dms.access import document_allowed, revision_allowed
+from dinext_dms.rag_config import configured, embed, get_config
+from dinext_dms.storage import version_content
+
+
+def parse_filters(raw):
+    source = frappe.parse_json(raw) if raw else {}
+    if not isinstance(source, dict):
+        frappe.throw(_("Invalid document filters."))
+    filters = {}
+    for key in ("company", "category", "target_doctype", "target_name"):
+        value = source.get(key)
+        if value:
+            if not isinstance(value, str) or len(value) > 140:
+                frappe.throw(_("Invalid document filters."))
+            filters[key] = value
+    for key in ("categories", "tags"):
+        if source.get(key):
+            values = source[key]
+            if not isinstance(values, list) or len(values) > 100 or any(
+                not isinstance(value, str) or len(value) > 140 for value in values
+            ):
+                frappe.throw(_("Invalid document filters."))
+            filters[key] = values
+    if bool(filters.get("target_doctype")) != bool(filters.get("target_name")):
+        frappe.throw(_("Select a complete business context."))
+    if source.get("scope", "effective") not in {"effective", "archive", "working", "processing_errors"}:
+        frappe.throw(_("Unknown document filter."))
+    if source.get("scope"):
+        filters["scope"] = source["scope"]
+    if source.get("my_approvals"):
+        filters["my_approvals"] = True
+    return filters
+
+
+def _index():
+    directory = Path(frappe.get_site_path("private", "dinext_dms_semantic"))
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(directory / "vectors.sqlite3", timeout=15)
+    db.execute("""CREATE TABLE IF NOT EXISTS chunks (
+        site TEXT NOT NULL, document TEXT NOT NULL, revision TEXT NOT NULL, sha TEXT NOT NULL,
+        signature TEXT NOT NULL, position INTEGER NOT NULL, page INTEGER NOT NULL,
+        content TEXT NOT NULL, vector BLOB NOT NULL,
+        PRIMARY KEY (site, document, revision, sha, signature, position))""")
+    return db
+
+
+def _signature(config):
+    return json.dumps([config.document_model, config.query_model,
+                       config.chunk_size, config.chunk_overlap])
+
+
+def binding(document, revision, *, effective):
+    """Resolve immutable content identity and apply the calling user's exact revision policy."""
+    try:
+        parent = frappe.get_doc(c.DOCUMENT, document)
+        record = frappe.get_doc(c.REVISION, revision)
+    except frappe.DoesNotExistError:
+        frappe.clear_last_message()
+        return None
+    if (parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or record.document != document
+            or (effective and not _is_effective(parent, record))
+            or not document_allowed(parent, frappe.session.user)
+            or not revision_allowed(record, frappe.session.user, parent=parent)):
+        return None
+    version = frappe.db.get_value(
+        c.VERSION, {"name": record.source_version_id, "document": document},
+        ["file_checksum", "original_id"], as_dict=True,
+    )
+    if (not version or not record.original_sha256 or version.file_checksum != record.original_sha256
+            or version.original_id != record.original_file):
+        return None
+    return {"document": document, "revision": revision, "sha": record.original_sha256,
+            "effective": effective, "title": record.title, "version": record.revision_number}
+
+
+def _is_effective(parent, record):
+    return (parent.get(c.EFFECTIVE) == record.name and record.sealed_at
+            and record.workflow_state in {c.APPROVED, c.REGISTERED})
+
+
+def readable(source):
+    current = binding(source["document"], source["revision"], effective=source["effective"])
+    return bool(current and current["sha"] == source["sha"])
+
+
+def _refresh_reads():
+    # Called only in read-only retrieval stages. Observe concurrent commits and evict request-local ACL caches.
+    if getattr(frappe.local, "job", None) or getattr(frappe.local, "request", None):
+        frappe.db.rollback()
+        frappe.local.cache.clear()
+        frappe.local.role_permissions = {}
+        frappe.local.user_perms = None
+
+
+def _require_sources(sources):
+    _refresh_reads()
+    if not all(readable(src) for src in sources):
+        frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
+
+
+def _encode(record, config, source, exact=None):
+    exact = exact or version_content(record.document, record.source_version_id)
+    if exact["checksum"] != record.original_sha256:
+        return []
+    text = exact["text"] or ""
+    chunks = chunk_pages(text.split("\f"), config.chunk_size, config.chunk_overlap)
+    if not chunks:
+        chunks = chunk_pages([record.title], config.chunk_size, config.chunk_overlap)
+    if not chunks:
+        return []
+    vectors = embed([chunk.content for chunk in chunks], config, before_send=lambda: _require_sources([source]))
+    return [(chunk.chunk_index, chunk.page_number if "\f" in text else 0, chunk.content, vector.tobytes())
+            for chunk, vector in zip(chunks, vectors, strict=True)]
+
+
+def index_revision(revision_name):
+    """Background worker. Never enroll working, historical or trashed content."""
+    if not configured():
+        return False
+    record = frappe.get_doc(c.REVISION, revision_name)
+    parent = frappe.get_doc(c.DOCUMENT, record.document)
+    if parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or not _is_effective(parent, record):
+        return False
+    config = get_config()
+    source = binding(parent.name, record.name, effective=True)
+    if not source:
+        return False
+    original = version_content(record.document, record.source_version_id)
+    rows = _encode(record, config, source, original)
+    # Confirm the OCR snapshot also matches: the same revision may finish OCR mid-job.
+    # Current locking read also serializes concurrent publication and OCR index jobs.
+    parent = frappe.get_doc(c.DOCUMENT, record.document, for_update=True)
+    if parent.is_deleted or not _is_effective(parent, record) or parent.get(c.OWNER_FIELD) != c.PROVIDER:
+        return False
+    version = frappe.db.get_value(c.VERSION, {"name": record.source_version_id, "document": record.document},
+                                  ["original_id", "file_checksum", "ocr_content"], as_dict=True, for_update=True)
+    if (not version or version.original_id != record.original_file or version.file_checksum != record.original_sha256
+            or (version.ocr_content or "") != original["text"]):
+        return False
+    key = (frappe.local.site, record.document, record.name, record.original_sha256, _signature(config))
+    with closing(_index()) as db, db:
+        db.execute("DELETE FROM chunks WHERE site=? AND document=?", key[:2])
+        db.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?)", [key + row for row in rows])
+    return True
+
+
+def enqueue_revision(revision_name):
+    if revision_name and configured():
+        frappe.enqueue("dinext_dms.semantic.index_revision", revision_name=revision_name,
+                       queue="long", timeout=1800, enqueue_after_commit=True)
+
+
+def rebuild_index():
+    """Explicit bench command. Queue one job per current effective document."""
+    get_config()
+    revisions = frappe.get_all(c.DOCUMENT, filters={c.OWNER_FIELD: c.PROVIDER, "is_deleted": 0,
+                                c.EFFECTIVE: ["is", "set"]}, pluck=c.EFFECTIVE)
+    for revision in revisions:
+        enqueue_revision(revision)
+    return len(revisions)
+
+
+def _eligible(filters):
+    cursor = 0
+    while True:
+        result = catalog.list_documents(**filters, start=cursor)
+        for item in result["items"]:
+            current = binding(item["document"], item["name"], effective=True)
+            if current:
+                yield current
+        cursor = result["next"]
+        if cursor is None:
+            return
+
+
+def _rows(sources, config):
+    signature = _signature(config)
+    with closing(_index()) as db:
+        for source in sources:
+            if source["effective"]:
+                entries = db.execute(
+                    "SELECT position,page,content,vector FROM chunks "
+                    "WHERE site=? AND document=? AND revision=? AND sha=? AND signature=?",
+                    (frappe.local.site, source["document"], source["revision"], source["sha"], signature),
+                )
+            else:
+                # A pinned working or historical version lives in this request only.
+                entries = _encode(frappe.get_doc(c.REVISION, source["revision"]), config, source)
+            for _, page, content, vector in entries:
+                yield source, page, content, np.frombuffer(vector, dtype="float32")
+
+
+def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_sources=()):
+    config = get_config()
+    if pinned:
+        if not readable(pinned):
+            return []
+        sources = [pinned]
+    else:
+        sources = _eligible(filters)
+    query_vector = None
+    scored = []
+    for source, page, content, vector in _rows(sources, config):
+        if query_vector is None:
+            query_vector = embed([query], config, query=True,
+                                 before_send=lambda: _require_sources(question_sources))[0]
+        score = float(np.dot(vector, query_vector))
+        if score >= config.min_semantic_score:
+            scored.append({**source, "page": page, "content": content, "score": score})
+    scored.sort(key=lambda row: row["score"], reverse=True)
+    selected = []
+    seen = set()
+    for row in scored:
+        if distinct and row["revision"] in seen:
+            continue
+        if readable(row):
+            selected.append(row)
+            seen.add(row["revision"])
+        if len(selected) == limit:
+            break
+    return selected
+
+
+def reference(chunk):
+    return {key: chunk[key] for key in ("document", "revision", "title", "version", "page", "score")} | {
+        "url": "/app/dinext-document-revision/" + quote(chunk["revision"], safe=""),
+        "excerpt": chunk["content"][:360],
+    }
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def search(query: str, filters=None, limit=20):
+    query = (query or "").strip()
+    if not query or len(query) > 4000:
+        frappe.throw(_("Enter a search query of up to 4000 characters."))
+    maximum = max(1, min(cint(limit), 100))
+    filters = parse_filters(filters)
+    if not configured():
+        return {"results": [], "status": "unconfigured"}
+    chunks = retrieve(query, filters, limit=maximum, distinct=True)
+    if chunks:
+        _refresh_reads()
+    results = {}
+    for chunk in chunks:
+        if not readable(chunk):
+            continue
+        ref = reference(chunk)
+        results.setdefault(chunk["revision"], {**ref, "snippet": ref["excerpt"]})
+        if len(results) >= maximum:
+            break
+    return {"results": list(results.values()), "status": "ready"}

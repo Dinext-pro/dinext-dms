@@ -10,13 +10,21 @@ after_migrate = "dinext_dms.setup.configure"
 
 has_permission = {
     "Dinext Document Revision": "dinext_dms.access.revision_permission",
+    "Document Share Link": "dinext_dms.sharing.share_link_permission",
 }
 permission_query_conditions = {
     "Dinext Document Revision": "dinext_dms.access.revision_query",
+    "Document Share Link": "dinext_dms.sharing.share_link_query",
 }
 for _internal in ("Dinext Document", "Dinext Document Reference", "Dinext Document Version", "Dinext Document Tag"):
     has_permission[_internal] = "dinext_dms.access.deny_internal"
     permission_query_conditions[_internal] = "dinext_dms.access.hide_internal"
+
+for _chat_type in ("Dinext Chat Session", "Dinext Chat Message"):
+    has_permission[_chat_type] = "dinext_dms.access.deny_internal"
+    permission_query_conditions[_chat_type] = "dinext_dms.access.hide_internal"
+
+document_management_disable_standalone_ai = True
 
 workflow_approval_lock_dependencies = ["dinext_dms.approvals.lock_dependencies"]
 workflow_approval_domain_handlers = {
@@ -33,8 +41,8 @@ doc_events = {
     for doctype in ("Workflow Task", "Workflow Process", "Workflow Document Context")
 }
 doc_events["DocShare"] = {
-    "before_insert": "dinext_dms.access.validate_native_share",
-    "validate": "dinext_dms.access.validate_native_share",
+    "before_insert": ["dinext_dms.access.validate_native_share", "dinext_dms.sharing.guard_native_share"],
+    "validate": ["dinext_dms.access.validate_native_share", "dinext_dms.sharing.guard_native_share"],
 }
 doc_events["Purchase Invoice"] = {"before_validate": "dinext_dms.evidence.set_invoice_evidence"}
 doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
@@ -43,7 +51,10 @@ doctype_js = {
 }
 
 
-page_js = {"document-management-console": "public/js/document_console.js"}
+page_js = {
+    "document-management-console": "public/js/document_console.js",
+    "document-chat": "public/js/document_chat.js",
+}
 
 dinext_settings_workspace_children = ["Document Management"]
 app_include_js = ["/assets/dinext_dms/js/document_navigation.js"]
@@ -57,3 +68,15 @@ override_whitelisted_methods = {
     "dinext_common.workspace_hub.get_workspace_hub": "dinext_dms.navigation.get_workspace_hub",
     "dinext_common.workspace_hub.get_dinext_hub": "dinext_dms.navigation.get_dinext_hub",
 }
+
+
+doc_events["Document Share Link"] = {
+    event: "dinext_dms.sharing.guard_share_link" for event in ("validate", "on_trash", "before_rename")
+}
+doc_events["Document Category"] = {"validate": "dinext_dms.sharing.guard_category_policy"}
+
+document_management_guest_share_resolver = {"dinext_dms": "dinext_dms.sharing.resolve_guest_share"}
+after_request = [
+    "document_management.frappe_document_management.utils.document_sharing.set_guest_share_page_headers",
+]
+scheduler_events = {"hourly": ["dinext_dms.portability.cleanup_expired_packages"]}

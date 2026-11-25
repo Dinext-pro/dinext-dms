@@ -1,0 +1,299 @@
+"""Read-only Document Chat for exact Dinext revisions, using the native page and RAG models."""
+
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import add_to_date, get_datetime, now_datetime
+from frappe.utils.password import decrypt, encrypt
+from document_management.frappe_document_management.rag import service
+
+from dinext_dms import constants as c, semantic
+from dinext_dms.access import check_target, roles
+from dinext_dms.rag_config import complete, get_config
+
+SESSION = "Dinext Chat Session"
+MESSAGE = "Dinext Chat Message"
+ACTIVE = ("Queued", "Processing")
+
+
+def _user():
+    user = frappe.session.user
+    if user != "Administrator" and not roles(user).intersection(c.ROLES):
+        frappe.throw(_("Document chat is unavailable."), frappe.PermissionError)
+    return user
+
+
+def _private(value):
+    return encrypt(json.dumps(value, ensure_ascii=False))
+
+
+def _read(value):
+    return json.loads(decrypt(value))
+
+
+def _owned(session, *, lock=False):
+    user = _user()
+    row = frappe.db.get_value(SESSION, {"name": session, "owner": user},
+                              ["name", "title", "scope_data", "modified"], as_dict=True, for_update=lock)
+    if not row:
+        frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
+    return row
+
+
+def _session_view(doc):
+    scope = _read(doc.scope_data)
+    pinned = scope.get("pinned")
+    filters = scope["filters"].copy()
+    if pinned:
+        if not semantic.readable(pinned):
+            return None
+        filters["revision"] = pinned["revision"]
+    if filters.get("target_doctype") and not check_target(
+        filters["target_doctype"], filters["target_name"], user=frappe.session.user
+    ):
+        return None
+    title = _("New conversation")
+    if scope.get("title") and all(semantic.readable(src) for src in scope["title_sources"]):
+        title = scope["title"]
+    elif scope.get("title_question"):
+        first = frappe.db.get_value(MESSAGE, {"name": scope["title_question"], "session": doc.name}, "payload")
+        if first:
+            body = _read(first)
+            if all(semantic.readable(src) for src in body["sources"]):
+                title = body["text"][:80]
+    return {"name": doc.name, "title": title, "filters_json": json.dumps(filters),
+            "last_message_at": doc.modified}
+
+
+def _visible_session(doc):
+    view = _session_view(doc)
+    if view is None:
+        frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
+    return view
+
+
+@frappe.whitelist(methods=["POST"])
+def open_session(document: str | None = None, revision: str | None = None, filters=None):
+    _user()
+    pinned = None
+    if document or revision:
+        if not document or not revision:
+            frappe.throw(_("Select a document and its revision."))
+        pinned = semantic.binding(document, revision, effective=False)
+        if not pinned:
+            frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
+    doc = frappe.get_doc({"doctype": SESSION, "title": _("New conversation"),
+                          "scope_data": _private({"filters": semantic.parse_filters(filters), "pinned": pinned})})
+    doc.insert(ignore_permissions=True)
+    return {"session": doc.name, "name": doc.name, "route": ["document-chat", "dinext", doc.name]}
+
+
+@frappe.whitelist()
+def list_sessions():
+    rows = frappe.get_all(SESSION, filters={"owner": _user()}, fields=["name", "modified", "scope_data"],
+                          order_by="modified desc", limit_page_length=100)
+    return [view for row in rows if (view := _session_view(row))]
+
+
+def _view(row):
+    result = {"name": row.name, "role": row.role, "status": row.status, "content": "", "references": []}
+    if row.status == "Failed":
+        result["error_message"] = _("Generation failed. Check the configured model.")
+    if row.status != "Completed":
+        return result
+    body = _read(row.payload)
+    if not all(semantic.readable(source) for source in body["sources"]):
+        return None
+    return {**result, "content": body["text"], "references": body.get("references", [])}
+
+
+def _rows(session, *, limit, descending=False):
+    return frappe.get_all(MESSAGE, filters={"session": session}, fields=["name", "role", "status", "payload"],
+                          order_by="creation desc, name desc" if descending else "creation asc, name asc",
+                          limit_page_length=limit)
+
+
+@frappe.whitelist()
+def get_session(session: str):
+    doc = _owned(session)
+    return {"session": _visible_session(doc),
+            "messages": [view for row in reversed(_rows(session, limit=500, descending=True)) if (view := _view(row))]}
+
+
+@frappe.whitelist()
+def get_message(message: str):
+    row = frappe.db.get_value(MESSAGE, message, ["name", "session", "role", "status", "payload"], as_dict=True)
+    if not row:
+        frappe.throw(_("Message is unavailable."), frappe.PermissionError)
+    _visible_session(_owned(row.session))
+    # The native poller can clear a previously visible message after revocation.
+    return _view(row) or {"name": row.name, "role": row.role, "status": "Cancelled", "content": "", "references": []}
+
+
+def _active(session):
+    return frappe.db.get_value(MESSAGE, {"session": session, "status": ["in", ACTIVE]}, ["name", "modified"], as_dict=True)
+
+
+def _insert(session, role, status, payload=None):
+    return frappe.get_doc({"doctype": MESSAGE, "session": session, "role": role, "status": status,
+                           "payload": _private(payload) if payload else None}).insert(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def ask_question(session: str, query: str):
+    user = _user()
+    doc = _owned(session, lock=True)
+    query = (query or "").strip()
+    if not query or len(query) > 4000:
+        frappe.throw(_("Enter a question of up to 4000 characters."))
+    config = get_config()
+    count = frappe.db.count(MESSAGE, {"owner": user, "role": "user", "creation": [">=", add_to_date(now_datetime(), minutes=-1)]})
+    if count >= config.rate_limit:
+        frappe.throw(_("Too many questions. Try again in a minute."))
+    active = _active(session)
+    timeout = max(config.timeout * 3 + 120, 900)
+    if active:
+        if get_datetime(active.modified) >= add_to_date(now_datetime(), seconds=-timeout):
+            frappe.throw(_("A response is already being generated."))
+        frappe.db.set_value(MESSAGE, active.name, "status", "Failed")
+    scope = _read(doc.scope_data)
+    _visible_session(doc)
+    _, previous_sources = _history(session, None)
+    if scope.get("pinned"):
+        previous_sources.append(scope["pinned"])
+    question = _insert(session, "user", "Completed", {"text": query, "sources": _sources(previous_sources)})
+    answer = _insert(session, "assistant", "Queued")
+    scope.setdefault("title_question", question.name)
+    frappe.db.set_value(SESSION, session, "scope_data", _private(scope))
+    frappe.enqueue("dinext_dms.chat.generate_answer", queue="long", timeout=timeout, message=answer.name,
+                   question_message=question.name, user=user, enqueue_after_commit=True)
+    return {"session": session, "user_message": question.name, "message": answer.name}
+
+
+def _sources(rows):
+    unique = {}
+    for item in rows:
+        key = (item["document"], item["revision"], item["sha"], item["effective"])
+        unique[key] = dict(zip(("document", "revision", "sha", "effective"), key, strict=True))
+    return list(unique.values())
+
+
+def _history(session, question_message):
+    history, sources = [], []
+    for row in reversed(_rows(session, limit=8, descending=True)):
+        if row.name == question_message or row.status != "Completed" or not row.payload:
+            continue
+        body = _read(row.payload)
+        if all(semantic.readable(source) for source in body["sources"]):
+            history.append(frappe._dict(role=row.role, content=body["text"]))
+            sources.extend(body["sources"])
+    return history, sources
+
+
+def _fresh(user):
+    # A long-running worker must observe commits made during retrieval and generation.
+    frappe.db.commit()
+    frappe.set_user(user)
+
+
+def generate_answer(message, question_message, user):
+    frappe.set_user(user)
+    try:
+        row = frappe.get_doc(MESSAGE, message, for_update=True)
+        doc = _owned(row.session)
+        if row.status != "Queued" or row.role != "assistant":
+            return
+        question = frappe.get_doc(MESSAGE, question_message)
+        if question.session != doc.name or question.role != "user":
+            return
+        frappe.db.set_value(MESSAGE, message, "status", "Processing")
+        _fresh(user)
+        config = get_config()
+        body = _read(question.payload)
+        if not all(semantic.readable(source) for source in body["sources"]):
+            _finish(message, "Cancelled")
+            return
+        query = body["text"]
+        scope = _read(doc.scope_data)
+        limit = min(config.top_k, max(1, (config.context_size - 1500) // config.chunk_size))
+        chunks = semantic.retrieve(query, scope["filters"], pinned=scope["pinned"], limit=limit,
+                                   question_sources=body["sources"])
+        _fresh(user)
+        history, previous_sources = _history(doc.name, question_message)
+        sources = _sources([*body["sources"], *previous_sources, *chunks])
+        # A question/title can quote a document, just like the answer.
+        frappe.db.set_value(MESSAGE, question_message, "payload", _private({"text": query, "sources": sources}))
+        _fresh(user)
+        references = [semantic.reference(chunk) for chunk in chunks]
+        if (not _session_view(_owned(doc.name)) or not all(semantic.readable(source) for source in sources)
+                or frappe.db.get_value(MESSAGE, message, "status") != "Processing"):
+            _finish(message, "Cancelled")
+            return
+        if chunks:
+            evidence = "\n\n".join(
+                f"[SOURCE {n}] {chunk['title']} ({chunk['revision']})\n{chunk['content']}"
+                for n, chunk in enumerate(chunks, 1)
+            )
+            messages = [{"role": "system", "content": service.SYSTEM_PROMPT}, *service._history_messages(history),
+                        {"role": "user", "content": f"Evidence:\n{evidence}\n\nQuestion:\n{query}\nAnswer in the user's language."}]
+            answer = complete(messages, config)
+            citations = [references[i - 1] for i in service._cited_reference_indexes(answer, len(references))]
+        else:
+            answer = _("The available documents contain no evidence for this question.")
+            citations = []
+        _fresh(user)
+        if _session_view(_owned(doc.name)) and all(semantic.readable(source) for source in sources):
+            _finish(message, "Completed", {"text": answer, "sources": sources, "references": citations})
+        else:
+            _finish(message, "Cancelled")
+    except Exception as exc:
+        frappe.db.rollback()
+        # Provider exceptions may contain prompt text. Keep the public error content-free.
+        frappe.log_error(title="Dinext Document Chat", message=type(exc).__name__)
+        _finish(message, "Failed")
+
+
+def _finish(message, status, body=None):
+    state = frappe.db.get_value(MESSAGE, message, "status", for_update=True)
+    if state in ACTIVE:
+        frappe.db.set_value(MESSAGE, message, {"status": status, "payload": _private(body) if body else None})
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_message(message: str):
+    session = frappe.db.get_value(MESSAGE, message, "session")
+    _owned(session, lock=True)
+    _finish(message, "Cancelled")
+    return get_message(message)
+
+
+@frappe.whitelist(methods=["POST"])
+def rename_session(session: str, title: str):
+    doc = _owned(session, lock=True)
+    _visible_session(doc)
+    if _active(session):
+        frappe.throw(_("Wait for the response before renaming the conversation."))
+    title = title.strip()
+    if not title or len(title) > 140:
+        frappe.throw(_("Enter a valid conversation title."))
+    scope = _read(doc.scope_data)
+    sources = [scope["pinned"]] if scope["pinned"] else []
+    for row in _rows(session, limit=500, descending=True):
+        if row.status == "Completed" and row.payload:
+            body = _read(row.payload)
+            if all(semantic.readable(src) for src in body["sources"]):
+                sources.extend(body["sources"])
+    scope.update(title=title, title_sources=_sources(sources))
+    frappe.db.set_value(SESSION, session, "scope_data", _private(scope))
+    return {"title": title}
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_session(session: str):
+    _owned(session, lock=True)
+    if _active(session):
+        frappe.throw(_("Cancel the active response before deleting the conversation."))
+    frappe.db.delete(MESSAGE, {"session": session})
+    frappe.db.delete(SESSION, {"name": session})
+    return {"deleted": session}

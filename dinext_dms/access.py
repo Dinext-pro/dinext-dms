@@ -9,7 +9,8 @@ from frappe.permissions import get_user_permissions
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
 
-PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK)
+CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
+PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, *CHAT_DOCTYPES)
 
 
 def require_no_protected_shares(doctypes):
@@ -89,10 +90,10 @@ def allowed_category_mode(name, user, user_roles):
     return None
 
 
-def document_allowed(document, user, purpose="read"):
+def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     if (
         not user or user == "Guest" or document.get(c.OWNER_FIELD) != c.PROVIDER
-        or document.get(c.MANAGEMENT_MODE) not in c.MODES or document.is_deleted
+        or document.get(c.MANAGEMENT_MODE) not in c.MODES or (document.is_deleted and not allow_deleted)
     ):
         return False
     user_roles = roles(user)
@@ -170,8 +171,8 @@ def _revision_policy(revision, user, *, parent=None):
     )
 
 
-def require_document(document, purpose="read"):
-    if not document_allowed(document, frappe.session.user, purpose):
+def require_document(document, purpose="read", *, allow_deleted=False):
+    if not document_allowed(document, frappe.session.user, purpose, allow_deleted=allow_deleted):
         frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
 
 

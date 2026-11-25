@@ -1,0 +1,246 @@
+import hashlib
+import json
+import tempfile
+import unittest
+import warnings
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+from werkzeug.wrappers import Request
+
+from dinext_dms import constants as c
+from dinext_dms import portability as p
+from dinext_dms.ingestion import ingest
+from dinext_dms.storage import _blob_path
+from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
+from dinext_dms.tests.test_native_features import make_revision, register
+from document_management.frappe_document_management.utils import archive_portability as archive
+
+
+def package(extra=None, mutate=None):
+    stream = BytesIO()
+    with ZipFile(stream, "w") as zf:
+        files = []
+        for number in ("1", "2"):
+            content = number.encode()
+            original = archive.write_archive_member(zf, "DOC-A", number, "original", "notice.txt", content)
+            files.append({"version_number": number, "original": original})
+        manifest = {
+            "format": archive.ARCHIVE_FORMAT, "version": 2, "dependencies": {},
+            "documents": [{"source_name": "DOC-A", "metadata": {"title": "Notice"},
+                           "versions": files, "shares": [{"user": "private@example.com"}]}],
+        }
+        if mutate:
+            mutate(manifest)
+        zf.writestr("manifest.json", json.dumps(manifest))
+        if extra:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                zf.writestr(*extra)
+    stream.seek(0)
+    return ZipFile(stream)
+
+
+def invalid(message, exc=frappe.ValidationError, **kwargs):
+    raise exc(message)
+
+
+@patch.object(frappe, "throw", invalid)
+class TestArchiveInspection(unittest.TestCase):
+    def test_review_lists_every_version_and_discards_permissions(self):
+        with package() as zf:
+            rows = p._inspect(zf)
+        self.assertEqual([v["version"] for v in rows[0]["versions"]], ["1", "2"])
+        self.assertNotIn("shares", rows[0])
+        self.assertEqual(rows[0]["versions"][0]["sha256"], hashlib.sha256(b"1").hexdigest())
+
+    def test_duplicate_and_unlisted_entries_fail(self):
+        for extra in [("manifest.json", b"{}"), ("extra.txt", b"extra")]:
+            with self.subTest(extra=extra[0]), package(extra=extra) as zf:
+                with self.assertRaises(frappe.ValidationError):
+                    p._inspect(zf)
+
+    def test_shared_manifest_reader_rejects_backslash_paths(self):
+        with package(extra=("folder\\extra.txt", b"extra")) as zf:
+            with self.assertRaises(frappe.ValidationError):
+                archive.read_archive_manifest(zf)
+
+    def test_shared_blob_writer_preserves_file_on_name_collision(self):
+        with tempfile.TemporaryDirectory() as directory, package() as zf:
+            existing = Path(directory) / "archive-existing.txt"
+            existing.write_bytes(b"existing")
+            descriptor = archive.read_archive_manifest(zf)["documents"][0]["versions"][0]["original"]
+            with patch.object(frappe, "generate_hash", return_value="existing"), patch.object(
+                frappe, "get_site_path", return_value=str(existing)
+            ):
+                with self.assertRaises(FileExistsError):
+                    archive._extract_blob(zf, descriptor, "unused", "attachment")
+            self.assertEqual(existing.read_bytes(), b"existing")
+
+    def test_checksum_and_cross_version_assignment_fail(self):
+        def wrong_digest(manifest):
+            manifest["documents"][0]["versions"][1]["original"]["checksum"] = "f" * 64
+
+        def repeated_path(manifest):
+            versions = manifest["documents"][0]["versions"]
+            versions[1]["original"] = versions[0]["original"]
+
+        for mutate in (wrong_digest, repeated_path):
+            with self.subTest(mutate=mutate.__name__), package(mutate=mutate) as zf:
+                with self.assertRaises(frappe.ValidationError):
+                    p._inspect(zf)
+
+    def test_missing_and_duplicate_selection_fail(self):
+        with package() as zf:
+            rows = p._inspect(zf)
+        with self.assertRaises(frappe.ValidationError):
+            p._map_versions(rows, [{"document": "DOC-A", "version": "absent"}])
+        with self.assertRaises(frappe.ValidationError):
+            p._map_versions(rows, [{"document": "DOC-A", "version": "1"}] * 2)
+
+    def test_invalid_compressed_payload_raises_validation_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "damaged.zip"
+            with ZipFile(path, "w", ZIP_DEFLATED) as zf:
+                zf.writestr("manifest.json", "{}")
+                member = zf.getinfo("manifest.json")
+            with path.open("r+b") as stream:
+                stream.seek(member.header_offset + len(member.FileHeader()))
+                stream.write(b"\xff" * member.compress_size)
+            with self.assertRaises(frappe.ValidationError), p._open_archive(path) as zf:
+                archive.read_archive_manifest(zf)
+
+    def test_expiry_and_owner_are_checked_before_use(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            p, "_package_root", return_value=Path(directory)
+        ), patch.object(p, "_actor", return_value="reader"):
+            with p._new_package("export") as (key, path, metadata):
+                path.write_bytes(b"ZIP")
+            with patch.object(p, "_actor", return_value="other"):
+                with self.assertRaises(frappe.PermissionError):
+                    p._get_package(key, "export")
+            with patch.object(p.time, "time", return_value=metadata["expires_at"] + 1):
+                with self.assertRaises(frappe.PermissionError):
+                    p._get_package(key, "export")
+                p.cleanup_expired_packages()
+            self.assertFalse(path.exists())
+
+
+class TestArchiveTransfer(FrappeTestCase):
+    def setUp(self):
+        super().setUp()
+        frappe.set_user("Administrator")
+        self.addCleanup(frappe.set_user, "Administrator")
+        seed(with_workflow=False)
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(p, "_package_root", return_value=Path(folder)))
+        self.enterContext(patch("frappe.enqueue"))
+
+    def test_export_denies_mixed_revision_permissions_and_download_after_revocation(self):
+        first = make_revision(content=b"Portable first revision")
+        register(first)
+        second = make_revision(document=first.document, content=b"Portable second revision")
+        register(second)
+        frappe.set_user(READER)
+        rows = [{"document": first.document, "revision": record.name} for record in (first, second)]
+        public = p.export_package([{"document": first.document}])
+        with ZipFile(BytesIO(p.download_package(public["package_id"]).data)) as zf:
+            self.assertEqual([v["version"] for v in p._inspect(zf)[0]["versions"]], ["2"])
+        mixed = p.export_package(rows)
+
+        frappe.db.set_value(c.REVISION, second.name, "workflow_state", c.REJECTED)
+        with self.assertRaises(frappe.PermissionError):
+            p.export_package(rows)
+        with self.assertRaises(frappe.PermissionError):
+            p.download_package(mixed["package_id"])
+        first_only = p.export_package(rows[:1])
+        with ZipFile(BytesIO(p.download_package(first_only["package_id"]).data)) as zf:
+            self.assertEqual([v["version"] for v in p._inspect(zf)[0]["versions"]], ["1"])
+
+    def test_dinext_archive_restores_in_standalone_with_latest_selected_version(self):
+        from document_management.frappe_document_management.utils.archive_lifecycle import permanently_delete_document
+        from document_management.frappe_document_management.utils.file_crypto import read_file_bytes
+
+        first = make_revision(content=b"V2 interoperability first")
+        register(first)
+        second = make_revision(document=first.document, content=b"V2 interoperability second")
+        register(second)
+        exported = p.export_package([{"document": record.document, "revision": record.name}
+                                     for record in (second, first)])
+        data = p.download_package(exported["package_id"]).data
+        with patch("document_management.frappe_document_management.doctype.document.document.Document.enqueue_processing"):
+            restored = archive.restore_document_archive(data)["documents"][0]
+        self.addCleanup(permanently_delete_document, restored)
+        document = frappe.get_doc(c.DOCUMENT, restored)
+        self.assertEqual(str(document.current_version), "2")
+        self.assertEqual([read_file_bytes(row.attachment) for row in document.versions],
+                         [b"V2 interoperability first", b"V2 interoperability second"])
+
+    def test_import_rechecks_destinations_rolls_back_files_and_replays_success(self):
+        body = BytesIO()
+        sources = ["SYNTHETIC-A", "SYNTHETIC-B"]
+        with ZipFile(body, "w") as zf:
+            entries = []
+            for source in sources:
+                original = archive.write_archive_member(zf, source, "1", "original", "notice.txt", source.encode())
+                entries.append({"source_name": source, "metadata": {"title": source}, "shares": [{"user": "Guest"}],
+                                "versions": [{"version_number": 1, "original": original}]})
+            zf.writestr("manifest.json", json.dumps({
+                "format": archive.ARCHIVE_FORMAT, "version": archive.ARCHIVE_VERSION, "documents": entries,
+            }))
+        frappe.set_user(AUTHOR)
+        body.seek(0)
+        upload = Request.from_values(method="POST", data={"file": (body, "archive.zip")})
+        with patch.object(frappe.local, "request", upload, create=True):
+            reviewed = p.preview_import()
+        self.assertEqual([entry["document"] for entry in reviewed["documents"]], sources)
+        mappings = [{"document": source, "version": "1", "company": COMPANY, "category": ARCHIVE_CATEGORY}
+                    for source in sources]
+        operation = frappe.generate_hash(length=22)
+        package_id = reviewed["package_id"]
+        operation_id = p.fingerprint([p.validated_operation("import-archive", operation), 0])
+        ingest_key = p.validated_operation("ingest", operation_id)
+        self.assertFalse(frappe.db.exists(c.REVISION, {"ingest_key": ingest_key}))
+        invalid = [mappings[0], {**mappings[1], "company": "Unknown Company"}]
+        with self.assertRaises(frappe.PermissionError):
+            p.confirm_import(package_id, invalid, operation)
+        self.assertFalse(frappe.db.exists(c.REVISION, {"ingest_key": ingest_key}))
+
+        first_write = []
+
+        def interrupt_second_upload(**kwargs):
+            if first_write:
+                raise RuntimeError("Interrupted synthetic import")
+            revision = ingest(**kwargs)
+            first_write.append(revision)
+            return revision
+
+        with patch.object(p, "ingest", side_effect=interrupt_second_upload):
+            with self.assertRaisesRegex(RuntimeError, "Interrupted synthetic import"):
+                p.confirm_import(package_id, mappings, operation)
+        row = first_write[0]
+        blob = _blob_path(row.source_version_id, "original", row.original_sha256)
+        self.assertTrue(blob.is_file())
+        frappe.db.rollback()
+        self.assertFalse(blob.exists())
+        self.assertFalse(frappe.db.exists(c.REVISION, row.name))
+        self.assertFalse(frappe.db.exists(c.DOCUMENT, row.document))
+
+        frappe.set_user("Administrator")
+        seed(with_workflow=False)
+        frappe.set_user(AUTHOR)
+        result = p.confirm_import(package_id, mappings, operation)
+        self.assertEqual(result, p.confirm_import(package_id, list(reversed(mappings)), operation))
+        with self.assertRaises(frappe.ValidationError):
+            p.confirm_import(package_id, [mappings[0], {**mappings[1], "title": "Changed"}], operation)
+        for record in result["documents"]:
+            revision = frappe.get_doc(c.REVISION, record["revision"])
+            self.assertEqual(frappe.db.get_value(c.DOCUMENT, revision.document, c.WORKING), revision.name)
+            self.assertFalse(frappe.db.get_value(c.DOCUMENT, revision.document, c.EFFECTIVE))
+            self.assertEqual(revision.workflow_state, c.DRAFT)
+            self.assertEqual(p.read_original(revision)[1], record["source"].encode())
+            self.assertFalse(frappe.db.exists("DocShare", {"share_doctype": c.DOCUMENT, "share_name": revision.document}))

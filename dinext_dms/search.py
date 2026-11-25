@@ -109,7 +109,11 @@ def index_processed_version(document, version_id):
     revision = frappe.db.get_value(c.REVISION, revision_name, REVISION_FIELDS, as_dict=True)
     if not revision or revision.document != document or revision.source_version_id != version_id:
         return False
-    return index_revision(revision_name)
+    indexed = index_revision(revision_name)
+    from dinext_dms.semantic import enqueue_revision
+
+    enqueue_revision(revision_name)
+    return indexed
 
 
 def candidate_revisions(query):

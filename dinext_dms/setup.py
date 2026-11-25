@@ -60,6 +60,9 @@ def configure():
             _field(EVIDENCE_FIELD, "Document Evidence Manifest", "Long Text", permlevel=1)
         ]
     create_custom_fields(fields, update=True)
+    from dinext_dms.sharing import configure as configure_sharing
+
+    configure_sharing()
     configure_navigation()
 
 

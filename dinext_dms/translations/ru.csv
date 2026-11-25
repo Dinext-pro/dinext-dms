@@ -248,3 +248,69 @@ Revision,Редакция
 Collapse search,Свернуть поиск
 Keep search open,Оставить поиск раскрытым
 Expand search,Развернуть поиск
+
+Semantic Search,Семантический поиск
+Semantic search is unavailable.,Семантический поиск недоступен.
+Semantic search is available for effective documents.,Семантический поиск доступен для действующих документов.
+Chat with Documents,Чат с документами
+Document Tools,Действия с документами
+Import ZIP,Импорт ZIP
+Export ZIP,Экспорт ZIP
+No effective documents to export.,Нет действующих документов для экспорта.
+Select at least one document.,Выберите хотя бы один документ.
+Map ZIP documents,Сопоставление документов из ZIP
+Select a version,Выберите версию
+Select a version and destination for each imported document.,Выберите версию и назначение для каждого импортируемого документа.
+Import Selected Versions,Импортировать выбранные версии
+Existing document ID (optional),Идентификатор существующего документа (необязательно)
+Document drafts imported,Черновики документов импортированы
+ZIP archive,Архив ZIP
+Preview ZIP,Предпросмотр ZIP
+Select a ZIP archive.,Выберите архив ZIP.
+Trash,Корзина
+Return to Documents,Вернуться к документам
+Move to Trash,Переместить в корзину
+Move this document to trash?,Переместить документ в корзину?
+Delete permanently,Удалить окончательно
+Permanently remove this draft?,Удалить черновик окончательно?
+The document has already changed. Refresh the console.,Документ уже изменился. Обновите консоль.
+Finish the open approval or acknowledgment before moving this document to trash.,Завершите открытое согласование или ознакомление перед переносом документа в корзину.
+Only Administrator can permanently remove a draft.,Окончательно удалить черновик может только Administrator.
+"Only drafts without references, sealed revisions or Workflow history can be removed.","Удалить можно только черновик без связей, зафиксированных редакций и истории согласования."
+External share links,Внешние ссылки
+External share link,Внешняя ссылка
+Expiration (days),Срок действия (дни)
+Searchable PDF,PDF с поиском
+Hide download button,Скрыть кнопку скачивания
+Existing links,Созданные ссылки
+Create and copy link,Создать и скопировать ссылку
+No share links created.,Внешних ссылок пока нет.
+Share link copied to clipboard,Внешняя ссылка скопирована
+Revoked,Отозвана
+Revoke,Отозвать
+Invalid document archive or version selection.,Недопустимый архив документов или набор редакций.
+This document package is unavailable.,ZIP-пакет недоступен.
+The document archive is damaged or unsupported.,Архив документов повреждён или имеет неподдерживаемый формат.
+Select a sealed revision to export.,Выберите зафиксированную редакцию для экспорта.
+The generated document archive is too large.,Размер сформированного ZIP-пакета превышает допустимый предел.
+Select exactly one version for each document in the archive.,Выберите по одной версии для каждого документа в архиве.
+External document link is unavailable.,Внешняя ссылка на документ недоступна.
+External link {0} revoked.,Внешняя ссылка {0} отозвана.
+External link {0} created.,Создана внешняя ссылка {0}.
+Expiration days must be between 1 and 365.,Укажите срок действия от 1 до 365 дней.
+Invalid shared file version.,Выберите допустимый формат файла.
+The PDF preview is not ready.,PDF для просмотра ещё не готов.
+Previous page,Предыдущая страница
+Next page,Следующая страница
+Zoom out,Уменьшить масштаб
+Zoom in,Увеличить масштаб
+Search in document,Поиск по документу
+Next match,Следующее совпадение
+Preview unavailable.,Предпросмотр недоступен.
+PDF preview,Просмотр PDF
+Could not load the PDF preview.,Не удалось загрузить PDF для просмотра.
+Loading document...,Загрузка документа…
+Download,Скачать
+Yandex Cloud AI Studio could not complete the request.,Yandex Cloud AI Studio не смог обработать запрос.
+Wait for the response before renaming the conversation.,Дождитесь ответа перед переименованием разговора.
+Configure Yandex Cloud AI Studio for document search and chat.,Настройте Yandex Cloud AI Studio для поиска и чата по документам.

@@ -157,6 +157,9 @@ def publish_revision(revision):
 
 
 def _enqueue_index_update(revision_name):
+    from dinext_dms.semantic import enqueue_revision
+
+    enqueue_revision(revision_name)
     try:
         frappe.enqueue("dinext_dms.search.index_revision", queue="short", revision_name=revision_name)
     except Exception:

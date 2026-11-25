@@ -84,6 +84,50 @@ def _plain_text(text, label, *, required=False):
     return text
 
 
+def resolve_destination(
+    *, title, document, company, category, management_mode, primary_doctype, primary_name, allow_working=False
+):
+    if document:
+        parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+        require_document(parent, "edit")
+        if any(
+            value and value != current
+            for value, current in (
+                (company, parent.get(c.COMPANY)),
+                (category, parent.category),
+                (management_mode, parent.get(c.MANAGEMENT_MODE)),
+                (primary_doctype, parent.get(c.TARGET_DOCTYPE)),
+                (primary_name, parent.get(c.TARGET_NAME)),
+            )
+        ):
+            frappe.throw(_("Use the existing company, category and context for a new revision."))
+        if parent.get(c.WORKING) and not allow_working:
+            frappe.throw(_("Finish or discard the working revision before creating another."))
+    else:
+        if management_mode not in c.MODES or bool(primary_doctype) != bool(primary_name):
+            frappe.throw(_("Select a document mode and a complete primary context."))
+        target = None
+        if primary_doctype:
+            target = check_target(primary_doctype, primary_name, user=frappe.session.user, permission="write")
+            if not target or target_company(target) not in (None, company):
+                frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
+        parent = frappe.new_doc(c.DOCUMENT).update(
+            {
+                "title": title,
+                "status": c.DRAFT,
+                "category": category,
+                c.OWNER_FIELD: c.PROVIDER,
+                c.MANAGEMENT_MODE: management_mode,
+                c.COMPANY: company,
+                c.TARGET_DOCTYPE: primary_doctype,
+                c.TARGET_NAME: primary_name,
+                c.TARGET_CREATION: target.creation if target else None,
+            }
+        )
+        require_document(parent, "edit")
+    return parent
+
+
 def ingest(
     *,
     filename,
@@ -99,6 +143,7 @@ def ingest(
     primary_name=None,
     source_evidence=None,
     source_attachment_key=None,
+    import_fingerprint=None,
 ):
     actor = frappe.session.user
     key = validated_operation("ingest", operation_id)
@@ -121,6 +166,8 @@ def ingest(
     ]
     if source_attachment_key:
         details.append(source_attachment_key)
+    if import_fingerprint:
+        details.append({"import": import_fingerprint})
     parameters = fingerprint(details)
     # Serialize retransmissions before allocating a second Document or blob.
     frappe.db.get_value("User", actor, "name", for_update=True)
@@ -133,45 +180,10 @@ def ingest(
             frappe.throw(_("This request ID was already used for different document details."))
         return previous
 
-    if document:
-        parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-        require_document(parent, "edit")
-        if any(
-            value and value != current
-            for value, current in (
-                (company, parent.get(c.COMPANY)),
-                (category, parent.category),
-                (management_mode, parent.get(c.MANAGEMENT_MODE)),
-                (primary_doctype, parent.get(c.TARGET_DOCTYPE)),
-                (primary_name, parent.get(c.TARGET_NAME)),
-            )
-        ):
-            frappe.throw(_("Use the existing company, category and context for a new revision."))
-        if parent.get(c.WORKING):
-            frappe.throw(_("Finish or discard the working revision before creating another."))
-    else:
-        if management_mode not in c.MODES or bool(primary_doctype) != bool(primary_name):
-            frappe.throw(_("Select a document mode and a complete primary context."))
-        target = None
-        if primary_doctype:
-            target = check_target(primary_doctype, primary_name, user=actor, permission="write")
-            if not target or target_company(target) not in (None, company):
-                frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
-        parent = frappe.new_doc(c.DOCUMENT).update(
-            {
-                "title": title,
-                "status": c.DRAFT,
-                "category": category,
-                c.OWNER_FIELD: c.PROVIDER,
-                c.MANAGEMENT_MODE: management_mode,
-                c.COMPANY: company,
-                c.TARGET_DOCTYPE: primary_doctype,
-                c.TARGET_NAME: primary_name,
-                c.TARGET_CREATION: target.creation if target else None,
-            }
-        )
-        require_document(parent, "edit")
-
+    parent = resolve_destination(
+        title=title, document=document, company=company, category=category, management_mode=management_mode,
+        primary_doctype=primary_doctype, primary_name=primary_name,
+    )
     version = append_version(parent, filename, content)
     metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash)
     previous = frappe.get_all(

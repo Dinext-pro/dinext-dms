@@ -10,7 +10,7 @@ from frappe.utils import cint
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, require_document, roles
+from dinext_dms.access import document_allowed, require_document, roles, revision_allowed
 from dinext_dms.identity import fingerprint
 
 TAG = "Document Tag"
@@ -207,6 +207,57 @@ def _approval_actions(revision, parent):
 
 
 @frappe.whitelist(methods=["GET"])
+def semantic_documents(filters=None):
+    from dinext_dms.semantic import search
+
+    selected = _filters(filters)
+    settings = options()
+    if not _available(selected, settings):
+        return {"items": [], "next": None, "unavailable": True}
+    if selected["scope"] != "effective" or selected["my_approvals"]:
+        frappe.throw(_("Semantic search is available for effective documents."))
+    hits = search(selected["query"], filters=selected, limit=25)
+    if hits.get("status") == "unconfigured":
+        return {"items": [], "next": None, "notice": _("Configure Yandex Cloud AI Studio for document search and chat.")}
+
+    user = frappe.session.user
+    items = []
+    parents = {}
+    for hit in hits["results"]:
+        parent = frappe.get_doc(c.DOCUMENT, hit["document"])
+        if parent.get(c.EFFECTIVE) != hit["revision"] or not document_allowed(parent, user):
+            continue
+        record = frappe.get_doc(c.REVISION, hit["revision"])
+        if not revision_allowed(record, user, parent=parent):
+            continue
+        parents[parent.name] = parent
+        items.append({
+            **catalog.revision_view(record),
+            "company": parent.get(c.COMPANY),
+            "category": parent.category,
+            "mode": parent.get(c.MANAGEMENT_MODE),
+        })
+
+    assignments = catalog._personal_approval_revisions()
+    assigned = {}
+    if assignments and parents:
+        for candidate in frappe.get_all(
+            c.REVISION, filters={"name": ("in", list(assignments)), "document": ("in", list(parents))},
+            fields=["name", "document", "revision_number"], order_by="revision_number desc, name",
+        ):
+            record = frappe.get_doc(c.REVISION, candidate.name)
+            if revision_allowed(record, user, parent=parents[candidate.document]):
+                assigned.setdefault(candidate.document, []).append(candidate)
+    tags = _with_tags(parents, settings["tags"])
+    for item in items:
+        item["tags"] = tags[item["document"]]
+        if matches := assigned.get(item["document"]):
+            item.update(action_revision=matches[0].name, action_revisions=matches)
+    _add_file_metadata(items)
+    return {"items": items, "next": None}
+
+
+@frappe.whitelist(methods=["GET"])
 def get_document(document: str):
     try:
         result = catalog.detail(document)
@@ -216,6 +267,9 @@ def get_document(document: str):
     parent = frappe.get_doc(c.DOCUMENT, result["name"])
     if working := result["working"]:
         working["approval_actions"] = _approval_actions(working, parent)
+    from dinext_dms.sharing import can_share
+
+    result["can_share"] = bool(result["effective"] and can_share(parent, result["effective"]["name"]))
     result["can_edit_tags"] = document_allowed(parent, frappe.session.user, "edit")
     result["tags"] = _with_tags((parent.name,), _tag_options())[parent.name]
     _add_file_metadata(result["history"])

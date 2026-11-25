@@ -72,12 +72,17 @@ class TestConsole(FrappeTestCase):
         self.make_document(category=category.name)
         frappe.set_user(READER)
         filters = {"categories": [category.name], "scope": "archive", "company": COMPANY, "view_mode": "list"}
-        first = console.save_saved_view("DMS console view", filters)
-        saved = console.save_saved_view("DMS console view", {**filters, "query": "DMS console"})
+        view_name = "DMS console view " + frappe.generate_hash(length=12)
+        first = console.save_saved_view(view_name, filters)
+        saved = console.save_saved_view(view_name, {**filters, "query": "DMS console"})
         self.assertEqual(saved["name"], first["name"])
-        self.assertEqual(console.list_saved_views(), [saved])
+
+        def matching_views():
+            return [row for row in console.list_saved_views() if row["view_name"] == view_name]
+
+        self.assertEqual(matching_views(), [saved])
         frappe.set_user(AUTHOR)
-        self.assertEqual(console.list_saved_views(), [])
+        self.assertEqual(matching_views(), [])
         with self.assertRaises(frappe.DoesNotExistError):
             console.delete_saved_view(saved["name"])
 
@@ -85,12 +90,12 @@ class TestConsole(FrappeTestCase):
         category.set("roles_with_access", [])
         category.save()
         frappe.set_user(READER)
-        self.assertIsNone(console.list_saved_views()[0]["filters"])
+        self.assertIsNone(matching_views()[0]["filters"])
         self.assertEqual(
             console.list_documents(saved["filters"]), {"items": [], "next": None, "unavailable": True}
         )
         console.delete_saved_view(saved["name"])
-        self.assertEqual(console.list_saved_views(), [])
+        self.assertEqual(matching_views(), [])
 
     def test_direct_detail_and_tags_follow_project_access(self):
         tag = self.make_tag()

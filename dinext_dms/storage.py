@@ -70,13 +70,14 @@ def remove_blob(version_name, kind, checksum):
     _blob_path(version_name, kind, checksum).unlink(missing_ok=True)
 
 
-def version_for(document, version_name):
+def version_for(document, version_name, *, for_update=False):
     version = frappe.db.get_value(
         c.VERSION,
         {"name": version_name, "document": document},
         ["name", "file_name", "file_checksum", "file_size", "original_id", "preview_checksum",
          "preview_status", "ocr_status", "ocr_content"],
         as_dict=True,
+        for_update=for_update,
     )
     if not version:
         raise frappe.DoesNotExistError(_("Document version is unavailable."))

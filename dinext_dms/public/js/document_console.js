@@ -18,6 +18,7 @@
 		const context = document.primary_context;
 		return {
 			name: revision.document,
+			sealed: Boolean(revision.sealed_at),
 			revision: revision.name,
 			action_revision: revision.action_revision,
 			document_name: revision.title,
@@ -236,6 +237,7 @@
 	}
 
 	async function prepare() {
+		await loadScript("/assets/dinext_dms/js/native_features.js");
 		await Promise.all([
 			window.Vue?.compile || loadScript("/assets/frappe/node_modules/vue/dist/vue.global.prod.js"),
 			window.LoanManagerPdfSearchViewer?.version === "5.7.284-9" ||
@@ -465,7 +467,7 @@
 		return { anchor, target, button, controlsId, expanded, smallScreen, label, toggleSearch };
 	}
 
-	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen }) {
+	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen, manage_share_links }) {
 		const { computed, ref } = Vue;
 		const defaultFilters = {
 			scope: "effective", company: "", my_approvals: false,
@@ -480,6 +482,13 @@
 		const listError = ref("");
 		const detailError = ref("");
 		const busy = ref(false);
+		const trashMode = ref(false);
+		const semanticMode = ref(false);
+		const semanticAvailable = computed(() => filters.scope === "effective" && !filters.my_approvals && !trashMode.value);
+		const tools = frappe.dinext_dms.documentTools({
+			request, showDialog, settings: () => settings.value, documents: () => documents.value,
+			selectDocument, refresh: () => fetchDocuments(), manageShares: manage_share_links,
+		});
 		const views = ref([]);
 		const viewName = ref("");
 		let listRequest = 0;
@@ -519,15 +528,21 @@
 			loading.value = true;
 			listError.value = "";
 			try {
-				const result = await consoleRequest("list_documents", {
-					filters: JSON.stringify(activeFilters()), start: offset,
-				});
+				const useSemantic = semanticMode.value && semanticAvailable.value && filters.search.trim();
+				const args = { filters: JSON.stringify(activeFilters()), start: offset };
+				const result = trashMode.value
+					? await request("trash", "list_trashed", args)
+					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
 				if (requestId !== listRequest) return;
 				if (result.unavailable) {
 					blockFilters();
 					return;
 				}
-				documents.value = result.items.map((row) => present(row));
+				listError.value = result.notice || "";
+				documents.value = result.items.map((row) => {
+					const view = present(row);
+					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
+				});
 				start.value = offset;
 				next.value = result.next;
 			} catch {
@@ -602,6 +617,7 @@
 		}
 
 		function selectDocument(document, revisionName = document?.revision) {
+			if (trashMode.value && document) return tools.trashActions(document);
 			setDocumentUrl(document?.name);
 			return loadDocument(document?.name, revisionName);
 		}
@@ -619,8 +635,27 @@
 			return label;
 		}
 
-		const availableActions = computed(() => currentRevision.value
-			? actions(settings.value, detail.value, currentRevision.value, afterSave) : []);
+		const availableActions = computed(() => {
+			const item = currentRevision.value;
+			const parent = detail.value;
+			if (!item || !parent) return [];
+			const available = actions(settings.value, parent, item, afterSave);
+			available.push({ key: "chat", label: text.chat, icon: "fa-comment-o",
+				run: () => tools.openChat(parent.name, item.name) });
+			if (item.sealed_at) {
+				available.push({ key: "archive-export", label: text.exportZip, icon: "fa-file-archive-o",
+					run: () => tools.exportZip([{ document: parent.name, revision: item.name }]) });
+			}
+			if (parent.can_share && parent.effective?.name === item.name) {
+				available.push({ key: "external-links", label: text.externalLinks, icon: "fa-external-link",
+					run: () => tools.manageShares({ name: parent.name, revision: item.name }) });
+			}
+			if (parent.can_edit_tags) {
+				available.push({ key: "trash", label: text.moveToTrash, icon: "fa-trash-o",
+					run: () => tools.moveToTrash(parent.name) });
+			}
+			return available;
+		});
 		const workflowActions = computed(() => (currentRevision.value?.approval_actions || []).map((action) => ({
 			key: `vote-${action.transition_uuid}`,
 			label: action.label,
@@ -728,6 +763,7 @@
 		}
 
 		function onShow() {
+			trashMode.value = false;
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = name === selected_doc.value?.name ? revision.value : null;
@@ -745,6 +781,15 @@
 		}
 
 		const text = {
+			semantic: __("Semantic Search"),
+			chat: __("Chat with Documents"),
+			documentTools: __("Document Tools"),
+			importZip: __("Import ZIP"),
+			exportZip: __("Export ZIP"),
+			externalLinks: __("External share links"),
+			trash: __("Trash"),
+			leaveTrash: __("Return to Documents"),
+			moveToTrash: __("Move to Trash"),
 			documentView: __("Document view"),
 			workflow: __("Workflow"),
 			addReference: __("Add Reference"),
@@ -777,6 +822,11 @@
 		});
 
 		return {
+			share_methods: {
+				create: "dinext_dms.sharing.create_share_link",
+				list: "dinext_dms.sharing.get_share_links",
+				revoke: "dinext_dms.sharing.revoke_share_link",
+			},
 			load_documents: loadFromConsole,
 			select_document: selectDocument,
 			on_show: onShow,
@@ -830,14 +880,45 @@
 									aria-hidden="true"></i>
 							</button>
 						</Teleport>
-						<button v-if="settings.can_create" class="btn-upload" @click="newDocument">
+						<button v-if="settings.can_save_view && !trashMode" type="button" class="btn-refresh"
+							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
+							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
+							:disabled="!semanticAvailable" @click="toggleSemantic">
+							<i class="fa fa-search-plus" aria-hidden="true"></i>
+						</button>
+						<div v-if="settings.can_save_view" class="dropdown">
+							<button type="button" class="btn-refresh dropdown-toggle" data-toggle="dropdown"
+								:aria-label="text.documentTools" :title="text.documentTools" aria-haspopup="true">
+								<i class="fa fa-ellipsis-h" aria-hidden="true"></i>
+							</button>
+							<div class="dropdown-menu">
+								<button v-if="!trashMode" type="button" class="dropdown-item" data-dms-tool="chat" @click="openChat">{{ text.chat }}</button>
+								<button v-if="!trashMode" type="button" class="dropdown-item" data-dms-tool="export" @click="tools.chooseExport">{{ text.exportZip }}</button>
+								<button v-if="!trashMode && settings.can_create" type="button" class="dropdown-item"
+									data-dms-tool="import" @click="tools.importZip">{{ text.importZip }}</button>
+								<button v-if="settings.can_create" type="button" class="dropdown-item" data-dms-tool="trash"
+									@click="toggleTrash">{{ trashMode ? text.leaveTrash : text.trash }}</button>
+							</div>
+						</div>
+						<button v-if="settings.can_create && !trashMode" class="btn-upload" @click="newDocument">
 							<i class="fa fa-cloud-upload"></i> {{ text.newDocument }}
 						</button>
 					`,
 					setup() {
 						return {
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen, () => selectDocument(null)),
-							text, settings, newDocument: () => upload(settings.value, null, afterSave),
+							text, settings, tools, trashMode, semanticMode, semanticAvailable,
+							toggleSemantic() {
+								semanticMode.value = !semanticMode.value;
+								return changeFilters();
+							},
+							async toggleTrash() {
+								trashMode.value = !trashMode.value;
+								await selectDocument(null);
+								return changeFilters();
+							},
+							openChat: () => runAction(() => tools.openChat(null, null, activeFilters())),
+							newDocument: () => upload(settings.value, null, afterSave),
 						};
 					},
 				},

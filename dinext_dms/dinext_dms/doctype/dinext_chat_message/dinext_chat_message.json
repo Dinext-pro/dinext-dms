@@ -1,0 +1,49 @@
+{
+ "doctype": "DocType",
+ "module": "Dinext DMS",
+ "name": "Dinext Chat Message",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "session",
+  "role",
+  "status",
+  "payload"
+ ],
+ "fields": [
+  {
+   "fieldname": "session",
+   "fieldtype": "Link",
+   "label": "Session",
+   "read_only": 1,
+   "search_index": 1,
+   "reqd": 1,
+   "options": "Dinext Chat Session"
+  },
+  {
+   "fieldname": "role",
+   "fieldtype": "Select",
+   "label": "Role",
+   "read_only": 1,
+   "reqd": 1,
+   "options": "user\nassistant"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "reqd": 1,
+   "options": "Queued\nProcessing\nCompleted\nFailed\nCancelled"
+  },
+  {
+   "fieldname": "payload",
+   "fieldtype": "Long Text",
+   "label": "Payload",
+   "read_only": 1
+  }
+ ],
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}
