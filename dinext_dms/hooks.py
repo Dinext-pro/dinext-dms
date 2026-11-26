@@ -44,7 +44,9 @@ doc_events["DocShare"] = {
     "before_insert": ["dinext_dms.access.validate_native_share", "dinext_dms.sharing.guard_native_share"],
     "validate": ["dinext_dms.access.validate_native_share", "dinext_dms.sharing.guard_native_share"],
 }
-doc_events["Document Management Settings"] = {"validate": "dinext_dms.link_rules.validate_settings"}
+doc_events["Document Management Settings"] = {
+    "validate": ["dinext_dms.link_rules.validate_settings", "dinext_dms.rag_config.validate_settings"],
+}
 doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
 
 

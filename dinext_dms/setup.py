@@ -37,6 +37,7 @@ def configure():
                 c.LINK_RULES, "Document Link Rules", "Table", options=c.LINK_RULE,
                 insert_after="custom_dinext_link_rules_section", hidden=0, read_only=0,
             ),
+            *_yandex_settings_fields(),
         ],
         c.CATEGORY: [
             _field(
@@ -54,6 +55,26 @@ def configure():
 
     configure_sharing()
     configure_navigation()
+
+
+def _yandex_settings_fields():
+    from dinext_dms.rag_config import API_KEY_FIELD, KEY_FILE_FIELD, PROXY_FIELD
+
+    compatible_providers = (
+        "eval:doc.chat_provider=='OpenAI Compatible' && doc.embedding_provider=='OpenAI Compatible'"
+    )
+    return [
+        _field(
+            KEY_FILE_FIELD, "Yandex Authorized Key File", "Data", insert_after=API_KEY_FIELD,
+            description="Absolute server path to the authorized JSON key for IAM token renewal.",
+            depends_on=compatible_providers, hidden=0, read_only=0,
+        ),
+        _field(
+            PROXY_FIELD, "Yandex HTTPS Proxy", "Password", insert_after=KEY_FILE_FIELD,
+            description="Optional HTTP or HTTPS proxy URL for Yandex AI Studio and IAM.",
+            depends_on=compatible_providers, hidden=0, read_only=0,
+        ),
+    ]
 
 
 def _field(fieldname, label, fieldtype, **options):

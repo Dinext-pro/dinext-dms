@@ -1,4 +1,4 @@
-"""Connection to the site operator's Yandex Cloud AI Studio folder."""
+"""Use Document Management Settings with the OpenAI-compatible API of Yandex AI Studio."""
 
 import json
 import os
@@ -12,16 +12,42 @@ import frappe
 import httpx
 import jwt
 from frappe import _
-from frappe.utils import cint, get_datetime
+from frappe.utils import cint, flt, get_datetime
 from document_management.frappe_document_management.rag import providers
+
+from dinext_dms.constants import SETTINGS
 
 ENDPOINT = "https://ai.api.cloud.yandex.net/v1"
 IAM_ENDPOINT = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
+COMPATIBLE_PROVIDER = "OpenAI Compatible"
+API_KEY_FIELD = "openai_compatible_api_key"
+KEY_FILE_FIELD = "custom_dinext_yandex_key_file"
+PROXY_FIELD = "custom_dinext_yandex_https_proxy"
+CONNECTION_FIELDS = (
+    "enable_semantic_search",
+    "chat_provider",
+    "embedding_provider",
+    "chat_endpoint",
+    "embedding_endpoint",
+    "rag_model",
+    "embedding_model",
+    API_KEY_FIELD,
+    KEY_FILE_FIELD,
+    PROXY_FIELD,
+)
+
+CHAT_URI = re.compile(r"gpt://([a-z0-9-]{1,63})/[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]*)?")
+DOCUMENT_URI = re.compile(
+    r"emb://([a-z0-9-]{1,63})/(text-search|text-embeddings-v2)-doc(/[a-zA-Z0-9._-]*)?"
+)
 
 
 @dataclass(frozen=True)
 class Config:
     folder: str
+    chat_model: str
+    document_model: str
+    query_model: str
     chunk_size: int = 140
     chunk_overlap: int = 25
     context_size: int = 8192
@@ -29,48 +55,98 @@ class Config:
     min_semantic_score: float = 0.25
     rate_limit: int = 10
     timeout: int = 60
+    api_key: str | None = field(default=None, repr=False)
     proxy: str | None = field(default=None, repr=False)
-    key_file: Path | None = None
-
-    @property
-    def document_model(self):
-        return f"emb://{self.folder}/text-search-doc/latest"
-
-    @property
-    def query_model(self):
-        return f"emb://{self.folder}/text-search-query/latest"
-
-    @property
-    def chat_model(self):
-        return f"gpt://{self.folder}/yandexgpt-5.1"
+    key_file: Path | None = field(default=None, repr=False)
 
 
-def _credential():
-    return os.environ.get("YANDEX_API_KEY") or os.environ.get("YANDEX_IAM_TOKEN")
+def _password(settings, fieldname):
+    return settings.get_password(fieldname, raise_exception=False) if settings.get(fieldname) else None
 
 
-def _site_config():
-    folder = frappe.conf.get("dinext_dms_yandex_folder_id") or ""
-    enabled = frappe.conf.get("dinext_dms_yandex_ai_enabled", 0)
-    if not (cint(enabled) and isinstance(folder, str) and re.fullmatch(r"[a-z0-9-]{1,63}", folder)):
+def _proxy_url(settings):
+    value = (_password(settings, PROXY_FIELD) or "").strip()
+    if not value:
         return None
-    path = frappe.conf.get("dinext_dms_yandex_service_account_key_file")
-    key_file = Path(path) if isinstance(path, str) and os.path.isabs(path) else None
-    if not _credential():
+    try:
+        url = httpx.URL(value)
+    except httpx.InvalidURL:
+        url = None
+    if not url or url.scheme not in ("http", "https") or not url.host or url.raw_path != b"/" or url.fragment:
+        raise ValueError(_("Enter an HTTP or HTTPS proxy URL for Yandex AI Studio."))
+    return value
+
+
+def _authorized_key_file(settings):
+    path = Path((settings.get(KEY_FILE_FIELD) or "").strip())
+    try:
+        if path.is_absolute() and path.is_file() and os.access(path, os.R_OK):
+            return path
+    except OSError:
+        pass
+    raise ValueError(_("Enter a Yandex API key or an accessible authorized key file."))
+
+
+def _read_settings(settings):
+    if not cint(settings.get("enable_semantic_search")):
+        return None
+    if settings.chat_provider != COMPATIBLE_PROVIDER or settings.embedding_provider != COMPATIBLE_PROVIDER:
+        raise ValueError(_("Select OpenAI Compatible for both Yandex AI Studio providers."))
+    if any((settings.get(name) or "").strip().rstrip("/") != ENDPOINT
+           for name in ("chat_endpoint", "embedding_endpoint")):
+        raise ValueError(_("Set both Yandex AI Studio endpoints to {0}.").format(ENDPOINT))
+
+    chat_model = (settings.get("rag_model") or "").strip()
+    document_model = (settings.get("embedding_model") or "").strip()
+    chat = CHAT_URI.fullmatch(chat_model)
+    document = DOCUMENT_URI.fullmatch(document_model)
+    if not chat or not document or chat[1] != document[1]:
+        raise ValueError(_("Enter Yandex chat and document embedding model URIs from the same cloud folder."))
+    folder, family, version = document.groups()
+    query_model = f"emb://{folder}/{family}-query{version or ''}"
+
+    api_key = (
+        (_password(settings, API_KEY_FIELD) or "").strip()
+        or os.environ.get("YANDEX_API_KEY")
+        or os.environ.get("YANDEX_IAM_TOKEN")
+    )
+    key_file = None if api_key else _authorized_key_file(settings)
+    chunk_size = max(100, cint(settings.get("rag_chunk_size"), default=Config.chunk_size))
+    score = settings.get("rag_min_semantic_score")
+    return Config(
+        folder, chat_model, document_model, query_model,
+        chunk_size=chunk_size,
+        chunk_overlap=min(chunk_size - 1, max(0, cint(settings.get("rag_chunk_overlap"), default=Config.chunk_overlap))),
+        context_size=max(1024, cint(settings.get("rag_context_size"), default=Config.context_size)),
+        top_k=min(20, max(1, cint(settings.get("rag_top_k"), default=Config.top_k))),
+        min_semantic_score=Config.min_semantic_score if score in (None, "") else flt(score),
+        rate_limit=max(1, cint(settings.get("chat_rate_limit_per_minute"), default=Config.rate_limit)),
+        timeout=max(10, cint(settings.get("rag_timeout"), default=Config.timeout)),
+        api_key=api_key, key_file=key_file, proxy=_proxy_url(settings),
+    )
+
+
+def validate_settings(settings, method=None):
+    if any(settings.has_value_changed(name) for name in CONNECTION_FIELDS):
         try:
-            if not key_file or not key_file.is_file():
-                return None
-        except OSError:
-            return None
-    return Config(folder, key_file=key_file, proxy=frappe.conf.get("dinext_dms_yandex_https_proxy") or None)
+            _read_settings(settings)
+        except ValueError as error:
+            frappe.throw(str(error))
+
+
+def _settings_config():
+    try:
+        return _read_settings(frappe.get_cached_doc(SETTINGS))
+    except ValueError:
+        return None
 
 
 def configured():
-    return _site_config() is not None
+    return _settings_config() is not None
 
 
 def get_config():
-    config = _site_config()
+    config = _settings_config()
     if not config:
         frappe.throw(_("Configure Yandex Cloud AI Studio for document search and chat."))
     return config
@@ -121,7 +197,7 @@ def _service_account_token(config, transport):
 def _client(config):
     from openai import APIError, OpenAI
 
-    credential = _credential()
+    credential = config.api_key
     if not credential and not config.key_file:
         frappe.throw(_("Configure Yandex Cloud AI Studio for document search and chat."))
     try:

@@ -30,11 +30,13 @@ Use **Document Management Settings** to set a general link rule or a rule for an
 
 ## Semantic search and document chat
 
-Enable Yandex Cloud AI Studio for the site with `dinext_dms_yandex_ai_enabled` set to `1` and set `dinext_dms_yandex_folder_id` to the AI Studio folder ID. Give the service account the `ai.languageModels.user` role in that folder for text generation and embeddings.
+Open **Document Management Settings** and enable **Enable Semantic Search (AI/FAISS)** for search and chat. Select **OpenAI Compatible** for **Chat Provider** and **Embedding Provider**. Enter `https://ai.api.cloud.yandex.net/v1` in **Chat Endpoint** and **Embedding Endpoint**.
 
-Provide `YANDEX_API_KEY` or `YANDEX_IAM_TOKEN` to the web and worker processes. For automatic IAM token renewal, set `dinext_dms_yandex_service_account_key_file` to the absolute path of the authorized JSON key file. Keep the file outside the repository and restrict access to the service user. A configured environment credential takes precedence over the file.
+Set **RAG Chat Model** to the full AI Studio URI, for example `gpt://<folder-id>/yandexgpt-5.1`. Set **Embedding Model** to `emb://<folder-id>/text-search-doc/latest` in the same folder. Dinext derives the corresponding query model. The service account needs the `ai.languageModels.user` role in that folder. Save its AI Studio API key in **OpenAI Compatible API Key**. [Yandex AI Studio authentication](https://aistudio.yandex.ru/en/docs/ai-studio/api-ref/authentication)
 
-If the services need an HTTP proxy to reach Yandex, set `dinext_dms_yandex_https_proxy` to its URL. Restart the web and worker processes after configuring the site. Newly published revisions enter the semantic index automatically. To add already published revisions, run `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. This sends text from the site's effective DMS revisions to AI Studio.
+With the API key field empty, Dinext checks `YANDEX_API_KEY`, then `YANDEX_IAM_TOKEN` in the web and worker environments. For automatic IAM token renewal, leave those credentials empty and set **Yandex Authorized Key File** to the absolute path of the authorized JSON key. Keep the file outside the repository and restrict it to the service user. If the services need a proxy, enter its URL in **Yandex HTTPS Proxy**.
+
+Use the standard context, chunking, retrieval, timeout and rate limit fields to tune search and chat. Newly published revisions enter the index automatically. For existing revisions or after changing the embedding model, chunk size or overlap, run `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. This sends text from effective DMS revisions to AI Studio.
 
 ## Backup and restore
 

@@ -30,11 +30,13 @@ bash scripts/install.sh "$HOME/dms-bench" dms.example.com
 
 ## Семантический поиск и чат по документам
 
-Установите для сайта `dinext_dms_yandex_ai_enabled` в `1`. В `dinext_dms_yandex_folder_id` укажите ID каталога Yandex Cloud AI Studio. Для генерации текста и эмбеддингов сервисному аккаунту нужна роль `ai.languageModels.user` в этом каталоге.
+Откройте **Document Management Settings** и включите **Enable Semantic Search (AI/FAISS)** для поиска и чата. В **Chat Provider** и **Embedding Provider** выберите **OpenAI Compatible**. В поля **Chat Endpoint** и **Embedding Endpoint** введите `https://ai.api.cloud.yandex.net/v1`.
 
-Передайте `YANDEX_API_KEY` или `YANDEX_IAM_TOKEN` в окружение веб-процесса и воркеров. Для автоматического обновления IAM-токена укажите абсолютный путь к авторизованному JSON-ключу в `dinext_dms_yandex_service_account_key_file`. Храните файл вне репозитория и ограничьте доступ пользователем службы. Если в окружении есть ключ или токен, DMS использует его в первую очередь.
+Укажите полный URI модели AI Studio в **RAG Chat Model**, например `gpt://<folder-id>/yandexgpt-5.1`. В **Embedding Model** укажите `emb://<folder-id>/text-search-doc/latest` из того же каталога. Dinext подберёт парную модель для поискового запроса. Сервисному аккаунту нужна роль `ai.languageModels.user` в этом каталоге. Сохраните его API-ключ в поле **OpenAI Compatible API Key**. [Аутентификация в AI Studio](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication)
 
-Если службы выходят в Yandex Cloud через HTTP-прокси, укажите его URL в `dinext_dms_yandex_https_proxy`. После настройки перезапустите веб-процесс и воркеры. Новые опубликованные редакции попадают в индекс автоматически. Для уже опубликованных редакций запустите `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. Команда отправит в AI Studio текст действующих редакций DMS на сайте.
+Если поле API-ключа пустое, Dinext ищет в окружении веб-процесса и воркеров `YANDEX_API_KEY`, затем `YANDEX_IAM_TOKEN`. Для автоматического обновления IAM-токена оставьте эти источники пустыми и укажите абсолютный путь к авторизованному JSON-ключу в поле **Файл авторизованного ключа Яндекса**. Храните файл вне репозитория с доступом для пользователя службы. Если для подключения нужен прокси, введите его URL в поле **HTTPS-прокси Яндекса**.
+
+Объём контекста, разбиение на фрагменты, параметры выдачи, тайм-аут и лимит запросов задаются штатными полями. Новые опубликованные редакции попадают в индекс автоматически. Для действующих редакций или после смены модели эмбеддингов, размера фрагмента либо перекрытия запустите `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. Команда отправит в AI Studio текст действующих редакций DMS на сайте.
 
 ## Резервное копирование и восстановление
 

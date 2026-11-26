@@ -21,8 +21,9 @@ class TestDocumentChat(FrappeTestCase):
         seed(with_workflow=False)
         self.enterContext(patch("frappe.enqueue"))
         self.enterContext(patch.object(semantic, "configured", return_value=True))
+        config = Config("synthetic", "synthetic-chat", "synthetic-document", "synthetic-query")
         for module in [semantic, chat]:
-            self.enterContext(patch.object(module, "get_config", return_value=Config("synthetic")))
+            self.enterContext(patch.object(module, "get_config", return_value=config))
         self.enterContext(patch.object(chat, "_fresh", side_effect=frappe.set_user))
         self.embed = self.enterContext(patch.object(semantic, "embed", side_effect=self.vectors))
         self.complete = self.enterContext(patch.object(chat, "complete", return_value="Synthetic answer [SOURCE 1]"))
