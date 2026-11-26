@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+src=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$1"
 site=ci.test
 restored=restore.ci.test
 results="$RUNNER_TEMP/dms-install-results"
 backup="$RUNNER_TEMP/dms-backup"
+umask 077
 mkdir -p "$results" "$backup"
 bench version | tee "$results/versions.txt"
 for app in frappe erpnext dinext_common document_management dinext_dms; do
@@ -17,6 +19,7 @@ bench --site "$site" set-config allow_tests True --parse
 bench --site "$site" set-config mute_emails True --parse
 
 bench --site "$site" execute dinext_dms.tests.fixtures.seed --kwargs '{"with_workflow": False}'
+bench --site "$site" execute frappe.client.set_value --args '["Document Management Settings", "Document Management Settings", "enable_file_encryption", 1]' >/dev/null
 revision=$(bench --site "$site" execute dinext_dms.ingestion.ingest --kwargs "{
     'filename': 'recovery.txt',
     'content': b'Dinext DMS recovery fixture',
@@ -29,7 +32,8 @@ revision=$(bench --site "$site" execute dinext_dms.ingestion.ingest --kwargs "{
 }" | jq -er .name)
 bench --site "$site" execute dinext_dms.revisions.register_archive --args "['$revision', 'ci-recovery-register']" >/dev/null
 
-umask 077
+env/bin/python "$src/encrypted-recovery.py" verify "$site" "$revision" | tee "$results/source-original.json"
+
 bench --site "$site" backup --with-files --ignore-backup-conf \
     --backup-path-db "$backup/database.sql.gz" \
     --backup-path-files "$backup/public-files.tar" \
@@ -43,6 +47,9 @@ bench new-site "$restored" --db-host "${DINEXT_DMS_DB_HOST:-127.0.0.1}" --db-por
 bench --site "$restored" restore "$backup/database.sql.gz" --db-root-username "${DINEXT_DMS_DB_ROOT_USERNAME:-root}" --db-root-password "$DINEXT_DMS_DB_ROOT_PASSWORD" \
     --with-public-files "$backup/public-files.tar" --with-private-files "$backup/private-files.tar"
 tar -xzf "$backup/dinext-dms.tar.gz" -C "sites/$restored/private" --no-same-owner
+env/bin/python "$src/encrypted-recovery.py" restore-key "$restored" "$backup/site-config.json"
+env/bin/python "$src/encrypted-recovery.py" verify "$restored" "$revision" | tee "$results/restored-original.json"
+cmp "$results/source-original.json" "$results/restored-original.json"
 bench --site "$restored" execute dinext_dms.integrity.verify_recovery | tee "$results/recovery.json"
 jq -e '.sealed_revisions == 1 and .issues == []' "$results/recovery.json" >/dev/null
 

@@ -8,7 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 from dinext_dms import api, approvals, catalog, console, link_permissions
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
-from dinext_dms.revisions import register_archive
+from dinext_dms.revisions import read_original, register_archive
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY,
     AUTHOR,
@@ -265,7 +265,7 @@ class TestDocumentUseCases(FrappeTestCase):
 
         paths = [_blob_path(row.source_version_id, "original", row.original_sha256) for row in (first, second)]
         self.assertNotEqual(*paths)
-        self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
+        self.assertEqual(read_original(first), read_original(second))
 
     def test_publication_failure_keeps_the_previous_effective_revision(self):
         first = self.make_revision(controlled=True)
