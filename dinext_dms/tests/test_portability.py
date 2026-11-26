@@ -225,7 +225,7 @@ class TestArchiveTransfer(FrappeTestCase):
         exported = p.export_package([{"document": source.document}])
         content = p.download_package(exported["package_id"]).data
         request = Request.from_values(method="POST", data={"file": (BytesIO(content), "dated.zip")})
-        with patch.object(frappe.local, "request", request, create=True):
+        with patch.object(frappe, "request", request):
             reviewed = p.preview_import()
 
         def dates(name):
@@ -271,7 +271,7 @@ class TestArchiveTransfer(FrappeTestCase):
         frappe.set_user(AUTHOR)
         body.seek(0)
         upload = Request.from_values(method="POST", data={"file": (body, "archive.zip")})
-        with patch.object(frappe.local, "request", upload, create=True):
+        with patch.object(frappe, "request", upload):
             reviewed = p.preview_import()
         self.assertEqual([entry["document"] for entry in reviewed["documents"]], sources)
         mappings = [{"document": source, "version": "1", "company": COMPANY, "category": ARCHIVE_CATEGORY}

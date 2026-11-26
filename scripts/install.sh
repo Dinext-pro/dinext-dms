@@ -65,7 +65,10 @@ python3 - "$redis_url" "$db_host" "$db_port" <<'CONFIG'
 import subprocess, sys
 
 redis, host, port = sys.argv[1:]
-settings = {"redis_cache": redis, "redis_queue": redis, "redis_socketio": redis, "db_host": host, "db_port": int(port)}
+settings = {
+    "redis_cache": redis, "redis_queue": redis, "redis_socketio": redis,
+    "db_host": host, "db_port": int(port), "server_script_enabled": True,
+}
 args = ["bench", "config", "set-common-config"]
 for key, value in settings.items():
     args.extend(["-c", key, repr(value)])

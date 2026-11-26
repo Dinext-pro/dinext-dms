@@ -31,7 +31,7 @@ class TestGuestViewRequests(TestCase):
             signed = native._sign_unlock_cookie(token, digest)
             # Frappe's CookieManager percent-encodes values before writing Set-Cookie.
             request = Request.from_values(headers={"Cookie": f"{native.SHARE_UNLOCK_COOKIE}={quote(signed)}"})
-            with patch.object(frappe.local, "request", request, create=True):
+            with patch.object(frappe, "local", SimpleNamespace(request=request)):
                 self.assertTrue(native._is_authorized_for_passcode({"passcode_hash": digest}, token))
 
     def test_anonymous_browsers_on_the_same_ip_have_independent_view_limits(self):
@@ -47,7 +47,7 @@ class TestGuestViewRequests(TestCase):
         with patch.object(frappe, "cache", return_value=Cache()):
             for index in (1, 2):
                 request = Request.from_values()
-                with patch.object(frappe.local, "request", request, create=True):
+                with patch.object(frappe, "local", SimpleNamespace(request=request)):
                     self.assertFalse(native._is_recent_view(token), f"new browser {index}")
                     native._mark_recent_view(token)
                     self.assertTrue(native._is_recent_view(token))
@@ -64,8 +64,8 @@ class TestGuestViewRequests(TestCase):
         )
         with (
             patch.object(frappe, "db", database),
-            patch.object(frappe.local, "flags", flags, create=True),
-            patch.object(frappe.local, "request", Request.from_values(method="GET"), create=True),
+            patch.object(frappe, "flags", flags),
+            patch.object(frappe, "local", SimpleNamespace(request=Request.from_values(method="GET"))),
             patch.object(native, "now_datetime", return_value=datetime(2026, 1, 1)),
             patch.object(native, "_is_recent_view", return_value=False),
             patch.object(native, "_mark_recent_view") as remember,
@@ -83,7 +83,7 @@ class TestGuestViewRequests(TestCase):
 
         with (
             patch.object(frappe, "db", SimpleNamespace(get_value=lambda *args, **kwargs: frappe._dict(enabled=0))),
-            patch.object(frappe.local, "request", Request.from_values(method="GET"), create=True),
+            patch.object(frappe, "local", SimpleNamespace(request=Request.from_values(method="GET"))),
             patch.object(frappe, "throw", side_effect=deny),
             patch.object(frappe, "_", side_effect=str),
             patch.object(native, "_is_recent_view", return_value=True),
@@ -201,7 +201,7 @@ class TestLifecyclePermissions(TestCase):
 
         data = frappe._dict(name="DOC-1", expiry_date="2027-03-01", review_date="2027-01-10")
         with (
-            patch.object(frappe.local, "flags", frappe._dict(in_test=True), create=True),
+            patch.object(frappe, "local", SimpleNamespace(flags=frappe._dict(in_test=True))),
             patch.object(frappe, "get_doc", return_value=data),
             patch.object(lifecycle, "require_document") as allow,
             patch.object(frappe, "db", SimpleNamespace(set_value=lambda dt, name, values: data.update(values))),
