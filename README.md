@@ -28,6 +28,14 @@ Open **Documents** in Desk at `/app/document-management-console`. Project, task,
 
 Use **Document Management Settings** to set a general link rule or a rule for an individual DocType. The default requires read access and allows submitted targets.
 
+## Semantic search and document chat
+
+Enable Yandex Cloud AI Studio for the site with `dinext_dms_yandex_ai_enabled` set to `1` and set `dinext_dms_yandex_folder_id` to the AI Studio folder ID. Give the service account the `ai.languageModels.user` role in that folder for text generation and embeddings.
+
+Provide `YANDEX_API_KEY` or `YANDEX_IAM_TOKEN` to the web and worker processes. For automatic IAM token renewal, set `dinext_dms_yandex_service_account_key_file` to the absolute path of the authorized JSON key file. Keep the file outside the repository and restrict access to the service user. A configured environment credential takes precedence over the file.
+
+If the services need an HTTP proxy to reach Yandex, set `dinext_dms_yandex_https_proxy` to its URL. Restart the web and worker processes after configuring the site. Newly published revisions enter the semantic index automatically. To add already published revisions, run `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. This sends text from the site's effective DMS revisions to AI Studio.
+
 ## Backup and restore
 
 Pause document writes, the scheduler and workers while capturing the backup. From the bench directory, create a full Frappe backup with `bench --site "$site" backup --with-files --ignore-backup-conf`. Save the database, public and private file archives, configuration and encryption keys. Record the installed app SHAs with the backup.
