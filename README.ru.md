@@ -34,7 +34,7 @@ bash scripts/install.sh "$HOME/dms-bench" dms.example.com
 
 Укажите полный URI модели AI Studio в **RAG Chat Model**, например `gpt://<folder-id>/yandexgpt-5.1`. В **Embedding Model** укажите `emb://<folder-id>/text-search-doc/latest` из того же каталога. Dinext подберёт парную модель для поискового запроса. Сервисному аккаунту нужна роль `ai.languageModels.user` в этом каталоге. Сохраните его API-ключ в поле **OpenAI Compatible API Key**. [Аутентификация в AI Studio](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication)
 
-Если поле API-ключа пустое, Dinext ищет в окружении веб-процесса и воркеров `YANDEX_API_KEY`, затем `YANDEX_IAM_TOKEN`. Для автоматического обновления IAM-токена оставьте эти источники пустыми и укажите абсолютный путь к авторизованному JSON-ключу в поле **Файл авторизованного ключа Яндекса**. Храните файл вне репозитория с доступом для пользователя службы. Если для подключения нужен прокси, введите его URL в поле **HTTPS-прокси Яндекса**.
+Выпустите API-ключ с областью действия `yc.ai.foundationModels.execute`. Если поле **OpenAI Compatible API Key** пустое, Dinext ищет в окружении веб-процесса и воркеров `YANDEX_API_KEY`, затем `YANDEX_IAM_TOKEN`.
 
 Объём контекста, разбиение на фрагменты, параметры выдачи, тайм-аут и лимит запросов задаются штатными полями. Новые опубликованные редакции попадают в индекс автоматически. Для действующих редакций или после смены модели эмбеддингов, размера фрагмента либо перекрытия запустите `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. Команда отправит в AI Studio текст действующих редакций DMS на сайте.
 

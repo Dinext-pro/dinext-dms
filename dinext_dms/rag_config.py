@@ -1,28 +1,21 @@
 """Use Document Management Settings with the OpenAI-compatible API of Yandex AI Studio."""
 
-import json
 import os
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import frappe
 import httpx
-import jwt
-from frappe import _
-from frappe.utils import cint, flt, get_datetime
 from document_management.frappe_document_management.rag import providers
+from frappe import _
+from frappe.utils import cint, flt
 
 from dinext_dms.constants import SETTINGS
 
 ENDPOINT = "https://ai.api.cloud.yandex.net/v1"
-IAM_ENDPOINT = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
 COMPATIBLE_PROVIDER = "OpenAI Compatible"
 API_KEY_FIELD = "openai_compatible_api_key"
-KEY_FILE_FIELD = "custom_dinext_yandex_key_file"
-PROXY_FIELD = "custom_dinext_yandex_https_proxy"
 CONNECTION_FIELDS = (
     "enable_semantic_search",
     "chat_provider",
@@ -32,8 +25,6 @@ CONNECTION_FIELDS = (
     "rag_model",
     "embedding_model",
     API_KEY_FIELD,
-    KEY_FILE_FIELD,
-    PROXY_FIELD,
 )
 
 CHAT_URI = re.compile(r"gpt://([a-z0-9-]{1,63})/[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]*)?")
@@ -56,35 +47,6 @@ class Config:
     rate_limit: int = 10
     timeout: int = 60
     api_key: str | None = field(default=None, repr=False)
-    proxy: str | None = field(default=None, repr=False)
-    key_file: Path | None = field(default=None, repr=False)
-
-
-def _password(settings, fieldname):
-    return settings.get_password(fieldname, raise_exception=False) if settings.get(fieldname) else None
-
-
-def _proxy_url(settings):
-    value = (_password(settings, PROXY_FIELD) or "").strip()
-    if not value:
-        return None
-    try:
-        url = httpx.URL(value)
-    except httpx.InvalidURL:
-        url = None
-    if not url or url.scheme not in ("http", "https") or not url.host or url.raw_path != b"/" or url.fragment:
-        raise ValueError(_("Enter an HTTP or HTTPS proxy URL for Yandex AI Studio."))
-    return value
-
-
-def _authorized_key_file(settings):
-    path = Path((settings.get(KEY_FILE_FIELD) or "").strip())
-    try:
-        if path.is_absolute() and path.is_file() and os.access(path, os.R_OK):
-            return path
-    except OSError:
-        pass
-    raise ValueError(_("Enter a Yandex API key or an accessible authorized key file."))
 
 
 def _read_settings(settings):
@@ -105,12 +67,14 @@ def _read_settings(settings):
     folder, family, version = document.groups()
     query_model = f"emb://{folder}/{family}-query{version or ''}"
 
+    stored_key = settings.get_password(API_KEY_FIELD, raise_exception=False) if settings.get(API_KEY_FIELD) else None
     api_key = (
-        (_password(settings, API_KEY_FIELD) or "").strip()
+        (stored_key or "").strip()
         or os.environ.get("YANDEX_API_KEY")
         or os.environ.get("YANDEX_IAM_TOKEN")
     )
-    key_file = None if api_key else _authorized_key_file(settings)
+    if not api_key:
+        raise ValueError(_("Enter a Yandex API key in Document Management Settings."))
     chunk_size = max(100, cint(settings.get("rag_chunk_size"), default=Config.chunk_size))
     score = settings.get("rag_min_semantic_score")
     return Config(
@@ -122,7 +86,7 @@ def _read_settings(settings):
         min_semantic_score=Config.min_semantic_score if score in (None, "") else flt(score),
         rate_limit=max(1, cint(settings.get("chat_rate_limit_per_minute"), default=Config.rate_limit)),
         timeout=max(10, cint(settings.get("rag_timeout"), default=Config.timeout)),
-        api_key=api_key, key_file=key_file, proxy=_proxy_url(settings),
+        api_key=api_key,
     )
 
 
@@ -152,65 +116,17 @@ def get_config():
     return config
 
 
-class YandexIamError(RuntimeError):
-    pass
-
-
-@dataclass(frozen=True)
-class _IamToken:
-    value: str = field(repr=False)
-    expires_at: datetime
-    key_modified: int
-
-
-_iam_tokens: dict[tuple[Path, str | None], _IamToken] = {}
-
-
-def _service_account_token(config, transport):
-    try:
-        now = datetime.now(timezone.utc)
-        modified = config.key_file.stat().st_mtime_ns
-        cache_key = (config.key_file, config.proxy)
-        cached = _iam_tokens.get(cache_key)
-        if cached and cached.key_modified == modified and cached.expires_at > now + timedelta(minutes=5):
-            return cached.value
-
-        key = json.loads(config.key_file.read_bytes())
-        issued = int(now.timestamp())
-        assertion = jwt.encode(
-            {"iss": key["service_account_id"], "aud": IAM_ENDPOINT, "iat": issued, "exp": issued + 300},
-            key["private_key"], algorithm="PS256", headers={"kid": key["id"]},
-        )
-        response = transport.post(IAM_ENDPOINT, json={"jwt": assertion})
-        response.raise_for_status()
-        result = response.json()
-        token, expires_at = result["iamToken"], get_datetime(result["expiresAt"])
-        if not isinstance(token, str) or not token or expires_at <= now:
-            raise ValueError
-        _iam_tokens[cache_key] = _IamToken(token, expires_at, modified)
-        return token
-    except (OSError, KeyError, TypeError, ValueError, jwt.PyJWTError, httpx.HTTPError):
-        raise YandexIamError(_("Yandex Cloud AI Studio could not complete the request.")) from None
-
-
 @contextmanager
 def _client(config):
     from openai import APIError, OpenAI
 
-    credential = config.api_key
-    if not credential and not config.key_file:
+    if not config.api_key:
         frappe.throw(_("Configure Yandex Cloud AI Studio for document search and chat."))
-    try:
-        transport = httpx.Client(
-            proxy=config.proxy, trust_env=False, follow_redirects=False, timeout=config.timeout,
-        )
-    except ValueError:
-        frappe.throw(_("Configure Yandex Cloud AI Studio for document search and chat."))
-    with transport:
-        credential = credential or _service_account_token(config, transport)
+
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=config.timeout) as transport:
         try:
             with OpenAI(
-                api_key=credential, project=config.folder, base_url=ENDPOINT, max_retries=0,
+                api_key=config.api_key, project=config.folder, base_url=ENDPOINT, max_retries=0,
                 default_headers={"x-data-logging-enabled": "false"}, timeout=config.timeout,
                 http_client=transport,
             ) as client:

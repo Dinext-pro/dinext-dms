@@ -314,12 +314,7 @@ Download,Скачать
 Yandex Cloud AI Studio could not complete the request.,Yandex Cloud AI Studio не смог обработать запрос.
 Wait for the response before renaming the conversation.,Дождитесь ответа перед переименованием разговора.
 Configure Yandex Cloud AI Studio for document search and chat.,Настройте Yandex Cloud AI Studio для поиска и чата по документам.
-Yandex Authorized Key File,Файл авторизованного ключа Яндекса
-Absolute server path to the authorized JSON key for IAM token renewal.,Абсолютный путь на сервере к авторизованному ключу JSON для обновления IAM-токена.
-Yandex HTTPS Proxy,HTTPS-прокси Яндекса
-Optional HTTP or HTTPS proxy URL for Yandex AI Studio and IAM.,Необязательный URL HTTP- или HTTPS-прокси для Yandex AI Studio и IAM.
-Enter an HTTP or HTTPS proxy URL for Yandex AI Studio.,Укажите URL HTTP- или HTTPS-прокси для Yandex AI Studio.
-Enter a Yandex API key or an accessible authorized key file.,Укажите API-ключ Яндекса или путь к доступному файлу авторизованного ключа.
+Enter a Yandex API key in Document Management Settings.,Укажите API-ключ Яндекса в настройках управления документами.
 Select OpenAI Compatible for both Yandex AI Studio providers.,Выберите OpenAI Compatible для провайдеров чата и эмбеддингов.
 Set both Yandex AI Studio endpoints to {0}.,Укажите {0} как адрес API чата и эмбеддингов.
 Enter Yandex chat and document embedding model URIs from the same cloud folder.,Укажите URI моделей чата и эмбеддингов документов из одного каталога Яндекс.Облака.
