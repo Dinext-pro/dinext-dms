@@ -14,10 +14,12 @@
 
         bind() {
             super.bind();
+            this.setBusy(true);
             this.wrapper.find('#chat-messages').off('click', '.source-card');
         }
 
         async openSession(name) {
+            this.setBusy(true);
             if (frappe.get_route()[2] !== name) {
                 await frappe.set_route('document-chat', 'dinext', name);
                 return;

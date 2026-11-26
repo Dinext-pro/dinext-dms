@@ -92,6 +92,7 @@ describe("Native document tools in Dinext DMS", () => {
 	it("opens the native chat for the selected revision and renders an exact citation", () => {
 		const sample = fixtures.archive;
 		cy.intercept("POST", "**/api/method/dinext_dms.chat.open_session").as("openChat");
+		cy.intercept("POST", "**/api/method/dinext_dms.chat.get_session").as("loadChat");
 		cy.intercept("POST", "**/api/method/dinext_dms.chat.ask_question", {
 			message: { user_message: "cypress-user-message", message: "cypress-answer" },
 		}).as("question");
@@ -106,7 +107,8 @@ describe("Native document tools in Dinext DMS", () => {
 		cy.get("button[data-action='chat']").click();
 		cy.wait("@openChat").its("response.statusCode").should("eq", 200);
 		cy.location("pathname").should("match", /\/app\/document-chat\/dinext\/.+/);
-		cy.get("#chat-input").type("What is in this synthetic document?");
+		cy.wait("@loadChat").its("response.statusCode").should("eq", 200);
+		cy.get("#chat-input").should("be.enabled").type("What is in this synthetic document?");
 		cy.get("#btn-send-chat").click();
 		cy.wait("@question");
 		cy.wait("@answer");
