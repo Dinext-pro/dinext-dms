@@ -4,7 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import catalog, console
+from dinext_dms import access, catalog, console
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
@@ -44,6 +44,27 @@ class TestConsole(FrappeTestCase):
         )
         register_archive(revision.name, frappe.generate_hash(length=20))
         return revision
+
+    def test_business_record_is_reused_only_during_one_catalog_call(self):
+        project = seed_attachment_project("DMS Console scoped target " + frappe.generate_hash(length=10))
+        revisions = [self.make_document(project=project) for _ in range(2)]
+        documents = {row.document for row in revisions}
+        previous = None
+        for actor in (AUTHOR, AUTHOR, "Administrator"):
+            frappe.set_user(actor)
+            with patch.object(access, "target_permission", wraps=access.target_permission) as check:
+                result = catalog.list_documents(target_doctype="Project", target_name=project)
+            self.assertEqual({row["document"] for row in result["items"]}, documents)
+            checked = [call.args for call in check.call_args_list if call.args[0].name == project]
+            self.assertGreaterEqual(len(checked), 3)
+            first = checked[0][0]
+            for target, user, permission in checked:
+                self.assertIs(target, first)
+                self.assertEqual((user, permission), (actor, "read"))
+            self.assertIsNot(first, previous)
+            previous = first
+        self.assertIsNot(access.check_target("Project", project, user="Administrator"), previous)
+        self.assertIsNone(access.check_target("Project", project, user="Administrator", creation="2000-01-01"))
 
     def test_sorted_pages_use_visible_revision_metadata_and_stable_ties(self):
         tag = self.make_tag()

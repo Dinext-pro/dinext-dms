@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 
 import frappe
 from frappe import _
@@ -12,6 +13,7 @@ from dinext_dms.attachment_sources import origin_allowed
 from dinext_dms.target_records import target_creation, target_meta
 
 _CHECKING_TARGETS = ContextVar("dinext_dms_checking_targets", default=())
+_CATALOG_TARGET_LOADER = ContextVar("dinext_dms_catalog_target_loader", default=None)
 
 CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
 PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, *CHAT_DOCTYPES)
@@ -56,6 +58,20 @@ def company_allowed(company, user):
         return bool(frappe.has_permission("Company", "read", doc=company, user=user))
 
 
+@contextmanager
+def catalog_target_reads():
+    """Reuse record loads during one catalog listing. Check permissions on every use."""
+    @lru_cache(maxsize=64)
+    def load(user, doctype, name):
+        return frappe.get_doc(doctype, name)
+
+    token = _CATALOG_TARGET_LOADER.set(load)
+    try:
+        yield
+    finally:
+        _CATALOG_TARGET_LOADER.reset(token)
+
+
 def check_target(doctype, name, *, user, permission="read", creation=None):
     meta = target_meta(doctype)
     if not meta or not isinstance(name, str) or not name or (meta.issingle and name != doctype):
@@ -67,7 +83,8 @@ def check_target(doctype, name, *, user, permission="read", creation=None):
     token = _CHECKING_TARGETS.set((*checking, identity))
     try:
         with permission_user(user):
-            target = frappe.get_doc(doctype, name)
+            load = _CATALOG_TARGET_LOADER.get()
+            target = load(user, doctype, name) if load else frappe.get_doc(doctype, name)
             if target.doctype != doctype or target.name != name or not target_creation(target):
                 return None
             if creation is not None and str(target_creation(target)) != str(creation):

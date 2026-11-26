@@ -6,6 +6,7 @@ from frappe import _
 from dinext_dms import constants as c
 from dinext_dms.access import (
     allowed_category_mode,
+    catalog_target_reads,
     check_target,
     company_allowed,
     document_allowed,
@@ -257,6 +258,7 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
     )
 
 
+@catalog_target_reads()
 def list_documents(
     *,
     scope="effective",
