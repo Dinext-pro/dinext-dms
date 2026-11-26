@@ -157,4 +157,8 @@ def embed(texts, config, *, query=False, before_send=None):
 
 def complete(messages, config):
     with _client(config) as client:
-        return "".join(providers.stream_with_client(client, config.chat_model, messages))
+        with client.chat.completions.create(model=config.chat_model, messages=messages, stream=True) as events:
+            answer = "".join(event.choices[0].delta.content or "" for event in events if event.choices)
+    if not answer.strip():
+        raise RuntimeError(_("Yandex Cloud AI Studio could not complete the request."))
+    return answer

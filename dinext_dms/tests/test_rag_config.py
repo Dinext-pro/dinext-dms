@@ -38,7 +38,9 @@ class TestYandexProvider(TestCase):
             if request.url.path.endswith("/embeddings"):
                 return httpx.Response(200, json={"data": [{"index": 0, "embedding": [3.0, 4.0]}]})
             body = {"choices": [{"index": 0, "delta": {"content": "Synthetic"}}]}
-            return httpx.Response(200, text="data: " + json.dumps(body) + "\n\ndata: [DONE]\n\n",
+            usage = {"choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}}
+            events = f"data: {json.dumps(body)}\n\ndata: {json.dumps(usage)}\n\ndata: [DONE]\n\n"
+            return httpx.Response(200, text=events,
                                   headers={"Content-Type": "text/event-stream"})
 
         testcase = self
