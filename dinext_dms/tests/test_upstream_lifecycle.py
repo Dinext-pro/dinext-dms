@@ -14,6 +14,16 @@ from document_management.frappe_document_management.utils import document_sharin
 
 
 class TestGuestViewRequests(TestCase):
+    def test_negative_view_limit_is_rejected_instead_of_creating_an_unlimited_link(self):
+        with (
+            patch.object(frappe, "_", side_effect=str),
+            patch.object(frappe, "throw", side_effect=frappe.ValidationError),
+        ):
+            for limit in (-1, "-1", -0.5):
+                with self.subTest(limit=limit), self.assertRaises(frappe.ValidationError):
+                    native.share_controls(limit)
+            self.assertEqual(native.share_controls(0)["max_views"], 0)
+
     def test_unlock_cookie_round_trips_through_frappe_cookie_encoding(self):
         token = native._token_hash("synthetic-share")
         digest = native._passcode_hash("sample-passcode")
@@ -96,6 +106,10 @@ class TestFolderDestination(TestCase):
 
         with (
             TemporaryDirectory() as directory,
+            patch("document_management.frappe_document_management.utils.folder_ingestion._settings", return_value={
+                "source_path": Path(directory), "done_path": Path(directory) / "done",
+                "error_path": Path(directory) / "error", "map_subfolders_to_category": False,
+            }),
             patch.object(frappe, "session", frappe._dict(user="owner@example.test")),
             patch.object(lifecycle, "roles", return_value={"Dinext DMS Editor"}),
             patch.object(lifecycle, "allowed_category_mode", return_value="Archive"),
@@ -175,7 +189,9 @@ class TestLifecyclePermissions(TestCase):
             patch.object(lifecycle, "document_allowed", return_value=True) as allowed,
             patch.object(lifecycle, "revision_allowed", return_value=True),
         ):
-            self.assertEqual(lifecycle.can_receive_reminder(parent.name, parent.owner), "approved title")
+            self.assertEqual(lifecycle.can_receive_reminder(parent.name, parent.owner), {
+                "title": "approved title", "link": "/app/document-management-console?document=DOC-1&revision=R-1",
+            })
             self.assertFalse(lifecycle.can_receive_reminder(parent.name, "other@example.test"))
             allowed.return_value = False
             self.assertFalse(lifecycle.can_receive_reminder(parent.name, parent.owner))
@@ -232,11 +248,14 @@ class TestLifecyclePermissions(TestCase):
             patch.object(frappe, "get_doc", side_effect=log),
             patch.object(frappe, "get_meta", return_value=SimpleNamespace(has_field=lambda name: True)),
             patch.object(frappe, "get_hooks", return_value={c.PROVIDER: ["reminder"]}),
-            patch.object(frappe, "get_attr", return_value=lambda name, owner: "approved title" if name == "visible" else None),
+            patch.object(frappe, "get_attr", return_value=lambda name, owner: {"title": "approved title", "link": "/app/document-management-console?document=visible&revision=R-1"} if name == "visible" else None),
+            patch.object(frappe.utils, "get_url", side_effect=lambda path: "https://site.example.test" + path),
             patch.object(frappe, "sendmail", side_effect=lambda **message: sent.append(message)),
         ):
             self.assertEqual(reminders.notify_expiring_documents(), ["visible"])
             self.assertEqual(reminders.notify_expiring_documents(), [])
         self.assertEqual([row["for_user"] for row in logs], ["visible@example.test"])
+        self.assertEqual(logs[0]["link"], "/app/document-management-console?document=visible&revision=R-1")
+        self.assertIn("https://site.example.test/app/document-management-console?document=visible&amp;revision=R-1", sent[0]["message"])
         self.assertEqual([mail["recipients"] for mail in sent], [["visible@example.test"]])
         self.assertEqual(sent[0]["subject"], "Document approved title is expired on 2026-01-08")

@@ -3,6 +3,7 @@
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import urlencode
 
 import frappe
 from erpnext import get_default_company
@@ -45,7 +46,7 @@ def set_document_dates(document, expiry_date, review_date):
 
 
 def can_receive_reminder(document, owner):
-    """Return a readable revision title for the native reminder, or suppress it."""
+    """Return the title and console URL of a revision the owner can read."""
     if not owner or owner == "Guest" or not frappe.db.get_value("User", owner, "enabled"):
         return None
     parent = frappe.get_doc(c.DOCUMENT, document)
@@ -56,11 +57,12 @@ def can_receive_reminder(document, owner):
             if name := parent.get(field):
                 revision = frappe.get_doc(c.REVISION, name)
                 if revision_allowed(revision, owner, parent=parent):
-                    return revision.title or parent.name
+                    query = urlencode({"document": parent.name, "revision": revision.name})
+                    return {"title": revision.title or parent.name, "link": f"/app/document-management-console?{query}"}
     return None
 
 
-def ingest_folder_file(path, category):
+def ingest_folder_file(path, category, source=None):
     """Called by the native folder worker after switching to the configured owner."""
     owner = frappe.session.user
     mode = allowed_category_mode(category, owner, roles(owner))
@@ -69,9 +71,11 @@ def ingest_folder_file(path, category):
     company = get_default_company(owner)
     if not company_allowed(company, owner):
         frappe.throw(_("Set an allowed default company for the folder ingestion owner."))
-    path = Path(path).resolve()
-    with path.open("rb") as source:
-        content = source.read(c.MAX_FILE_SIZE + 1)
+    from document_management.frappe_document_management.utils.folder_ingestion import input_stream
+
+    path = Path(path).absolute()
+    with input_stream(path, source) as stream:
+        content = stream.read(c.MAX_FILE_SIZE + 1)
     revision = ingest(
         filename=path.name,
         content=content,

@@ -223,24 +223,37 @@ def _personal_approval_revisions(reference_names=None):
     return {task.reference_name for task in tasks}
 
 
-def _ordered_document_names(filters, sort_by, revision_field, start):
+def _ordered_candidates(filters, sort_by, revision_field, start, references, pending):
     if sort_by in DOCUMENT_ORDERS:
-        return frappe.get_all(
+        names = frappe.get_all(
             c.DOCUMENT, filters=filters, pluck="name", limit=100, start=start, order_by=DOCUMENT_ORDERS[sort_by]
         )
-    # The visible title and number belong to the revision selected by the view.
-    # These are candidate names only. The caller checks each document and revision before paging.
-    field, direction = REVISION_ORDERS[sort_by]
+        return [(name, None) for name in names]
+
     document = frappe.qb.DocType(c.DOCUMENT)
     revision = frappe.qb.DocType(c.REVISION)
-    candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters)
+    # The join enumerates only revisions that could be displayed. The caller still
+    # checks the actual link, personal queue selection and permission before paging.
+    chosen = revision.name == document[revision_field]
+    if pending is not None:
+        chosen = revision.name.isin(sorted(pending))
+    elif references is not None:
+        pinned = {name for links in references.values() for name in links if name}
+        if pinned:
+            unpinned = [name for name, links in references.items() if None in links]
+            chosen = revision.name.isin(sorted(pinned))
+            if unpinned:
+                chosen |= (revision.name == document[revision_field]) & document.name.isin(unpinned)
+    field, direction = REVISION_ORDERS[sort_by]
+    candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters).select(revision.name)
     return (
         candidates.join(revision)
-        .on((revision.name == document[revision_field]) & (revision.document == document.name))
+        .on(revision.document == document.name)
+        .where(chosen)
         .orderby(revision[field], order=frappe.qb.asc if direction == "asc" else frappe.qb.desc)
-        .orderby(document.name, order=frappe.qb.asc)
+        .orderby(document.name, revision.name, order=frappe.qb.asc)
         .limit(100).offset(start)
-        .run(pluck=True)
+        .run()
     )
 
 
@@ -285,11 +298,22 @@ def list_documents(
             return {"items": [], "next": None}
         filters["name"] = ("in", list(references))
     pending = None
+    assigned_by_document = {}
     if my_approvals:
         pending = _personal_approval_revisions()
         if not pending or scope == "archive":
             return {"items": [], "next": None}
-        filters[c.WORKING] = ("in", sorted(pending))
+        for row in frappe.get_all(
+            c.REVISION, filters={"name": ("in", sorted(pending))}, fields=["name", "document"],
+            order_by="revision_number desc, name asc",
+        ):
+            assigned_by_document.setdefault(row.document, []).append(row.name)
+        names = assigned_by_document.keys()
+        if references is not None:
+            names = names & references.keys()
+        if not names:
+            return {"items": [], "next": None}
+        filters["name"] = ("in", sorted(names))
     cursor = 0
     visible = 0
     results = []
@@ -318,17 +342,24 @@ def list_documents(
         if scope != "working" and not my_approvals:
             hits = {row["document"]: row for row in candidate_revisions(needle, with_snapshot=True)}
     revision_field = c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE
-    while rows := _ordered_document_names(filters, sort_by, revision_field, cursor):
-        for name in rows:
+    while rows := _ordered_candidates(filters, sort_by, revision_field, cursor, references, pending):
+        for name, ordered_revision in rows:
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user):
                 continue
             if required_tags and not required_tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
                 continue
             selected = parent.get(revision_field)
+            if my_approvals:
+                selected = next((
+                    item for item in assigned_by_document[name]
+                    if revision_allowed(frappe.get_doc(c.REVISION, item), user, parent=parent)
+                ), None)
             options_ = references[name] if references is not None else [None]
             for revision_id in dict.fromkeys(pinned or selected for pinned in options_):
-                if not revision_id or (my_approvals and revision_id not in pending):
+                if not revision_id or (ordered_revision and ordered_revision != revision_id):
+                    continue
+                if my_approvals and revision_id not in pending:
                     continue
                 record = frappe.get_doc(c.REVISION, revision_id)
                 if record.document != parent.name or not revision_allowed(record, user, parent=parent):
@@ -354,8 +385,9 @@ def list_documents(
                     continue
                 if len(results) == PAGE_SIZE:
                     return document_page(start + len(results))
-                if include_action_revision and parent.get(c.WORKING) and document_allowed(parent, user, "approve"):
-                    action_candidates[parent.name] = parent.get(c.WORKING)
+                action_revision = revision_id if my_approvals else parent.get(c.WORKING)
+                if include_action_revision and action_revision and document_allowed(parent, user, "approve"):
+                    action_candidates[parent.name] = action_revision
                 results.append(
                     {
                         **revision_view(record),
