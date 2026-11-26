@@ -3,12 +3,13 @@
 import json
 
 import frappe
+from document_management.frappe_document_management.rag import service
 from frappe import _
 from frappe.utils import add_to_date, get_datetime, now_datetime
 from frappe.utils.password import decrypt, encrypt
-from document_management.frappe_document_management.rag import service
 
-from dinext_dms import constants as c, semantic
+from dinext_dms import constants as c
+from dinext_dms import semantic
 from dinext_dms.access import check_target, roles
 from dinext_dms.rag_config import complete, get_config
 
@@ -159,7 +160,7 @@ def ask_question(session: str, query: str):
         frappe.db.set_value(MESSAGE, active.name, "status", "Failed")
     scope = _read(doc.scope_data)
     _visible_session(doc)
-    _, previous_sources = _history(session, None)
+    previous_sources = _history(session, None)[1]
     if scope.get("pinned"):
         previous_sources.append(scope["pinned"])
     question = _insert(session, "user", "Completed", {"text": query, "sources": _sources(previous_sources)})

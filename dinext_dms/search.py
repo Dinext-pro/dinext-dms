@@ -1,14 +1,15 @@
 """Private full-text index of the site's effective document revisions."""
 
+from hashlib import sha256
 from pathlib import Path
 
 import frappe
-from document_management.search.query import build_natural_query, fold_text
+from document_management.search.query import TextQuery, build_natural_query, fold_text, make_excerpt
 from filelock import FileLock
 
 from dinext_dms import constants as c
 
-INDEX_GENERATION = "1"
+INDEX_GENERATION = "2"
 INDEX_FIELDS = {"title": 4.0, "title_normalized": 4.0, "content": 1.0, "content_normalized": 1.0}
 IDENTITY_FIELDS = ("document", "revision", "original_sha256", "site", "generation")
 REVISION_FIELDS = (
@@ -30,11 +31,15 @@ def _schema():
     import tantivy
 
     schema = tantivy.SchemaBuilder()
-    for field in IDENTITY_FIELDS:
+    for field in (*IDENTITY_FIELDS, "source_snapshot"):
         schema.add_text_field(field, stored=True, tokenizer_name="raw")
     for field in INDEX_FIELDS:
         schema.add_text_field(field)
     return schema.build()
+
+
+def _snapshot(title, text):
+    return sha256((title + "\0" + text).encode()).hexdigest()
 
 
 def _record(revision, revision_name, text):
@@ -47,6 +52,7 @@ def _record(revision, revision_name, text):
     record.add_text("site", frappe.local.site)
     record.add_text("generation", INDEX_GENERATION)
     title = " ".join(filter(None, (revision.title, revision.document_number)))
+    record.add_text("source_snapshot", _snapshot(title, text))
     record.add_text("title", title)
     record.add_text("title_normalized", fold_text(title))
     record.add_text("content", text)
@@ -116,7 +122,7 @@ def index_processed_version(document, version_id):
     return indexed
 
 
-def candidate_revisions(query):
+def candidate_revisions(query, *, with_snapshot=False):
     """Return internal candidate identities for live revision and permission checks."""
     import tantivy
 
@@ -131,6 +137,9 @@ def candidate_revisions(query):
         searcher = index.searcher()
         search_query = build_natural_query(index, query, INDEX_FIELDS, require_all=True)
         hits = searcher.search(search_query, limit=500, count=False).hits
+        if not hits:
+            fallback = build_natural_query(index, query, INDEX_FIELDS, require_all=True, allow_prefix=False, fuzzy=True)
+            hits = searcher.search(fallback, limit=500, count=False).hits
     except (OSError, ValueError):
         return []
 
@@ -142,7 +151,35 @@ def candidate_revisions(query):
             or record.get_first("generation") != INDEX_GENERATION
         ):
             continue
-        result.append(
-            {field: record.get_first(field) for field in ("document", "revision", "original_sha256")}
-        )
+        row = {field: record.get_first(field) for field in ("document", "revision", "original_sha256")}
+        if with_snapshot:
+            row["source_snapshot"] = record.get_first("source_snapshot")
+        result.append(row)
     return result
+
+def matches_revision_text(query, title, document_number, text=""):
+    matcher = query if isinstance(query, TextQuery) else TextQuery(query)
+    return matcher.matches(document_number, title, text, fuzzy=True)
+
+
+def revision_search_excerpt(matcher, record, *, include_content, candidate=None):
+    """Return a live snippet after the caller has authorized this exact revision."""
+    title = " ".join(filter(None, (record.title, record.document_number)))
+    title_matches = matches_revision_text(matcher, record.title, record.document_number)
+    if not include_content or (title_matches and not matcher.excluded):
+        return title if title_matches else None
+    source = frappe.db.get_value(
+        c.VERSION,
+        {"name": record.source_version_id, "document": record.document, "original_id": record.original_file},
+        ["file_checksum", "ocr_content"], as_dict=True,
+    )
+    if not source or not record.original_sha256 or source.file_checksum != record.original_sha256:
+        return None
+    text = source.ocr_content or ""
+    indexed_match = (
+        candidate and candidate["revision"] == record.name and candidate["original_sha256"] == record.original_sha256
+        and candidate["source_snapshot"] == _snapshot(title, text)
+    )
+    if not indexed_match and not matches_revision_text(matcher, record.title, record.document_number, text):
+        return None
+    return make_excerpt(text or title, matcher.query, maximum=280)

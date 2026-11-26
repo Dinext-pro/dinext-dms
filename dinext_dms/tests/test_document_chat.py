@@ -7,7 +7,8 @@ import frappe
 import numpy as np
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import chat, constants as c, semantic
+from dinext_dms import chat, semantic
+from dinext_dms import constants as c
 from dinext_dms.rag_config import Config
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, COMPANY, READER, RESTRICTED, seed
 from dinext_dms.tests.test_native_features import make_revision, register
@@ -88,6 +89,47 @@ class TestDocumentChat(FrappeTestCase):
         self.assertEqual(semantic.search("Synthetic", filters=self.filters)["results"], [])
         with self.assertRaises(frappe.PermissionError):
             chat.get_message(other)
+
+    def test_reader_chat_and_excerpt_use_v1_while_v2_is_under_review(self):
+        from dinext_common.workflow_approval.api import vote
+
+        from dinext_dms import approvals, catalog
+        from dinext_dms.tests.fixtures import AUTHOR, CONTROLLED_CATEGORY, REVIEWER_1, REVIEWER_2
+
+        seed(with_workflow=True)
+        frappe.set_user(AUTHOR)
+        first = make_revision(c.CONTROLLED, content=b"Synthetic public edition")
+        frappe.db.set_value(c.VERSION, first.source_version_id, "ocr_content", "Synthetic public edition")
+        approvals.request_review(first.name, frappe.generate_hash(length=22))
+        for approver in (REVIEWER_1, REVIEWER_2):
+            frappe.set_user(approver)
+            task = frappe.db.get_value("Workflow Task", {
+                "reference_doctype": c.REVISION, "reference_name": first.name, "approver": approver, "status": "Working",
+            })
+            self.assertTrue(task)
+            vote(task, action=c.APPROVE_ACTION, request_id=frappe.generate_hash(length=22), comment="Chat test")
+        frappe.set_user("Administrator")
+        self.assertTrue(semantic.index_revision(first.name))
+        frappe.set_user(AUTHOR)
+        pending = make_revision(c.CONTROLLED, document=first.document, content=b"Synthetic withheld revision")
+        frappe.db.set_value(c.VERSION, pending.source_version_id, "ocr_content", "Synthetic withheld revision")
+        self.assertEqual(approvals.request_review(pending.name, frappe.generate_hash(length=22)).workflow_state, c.PENDING)
+        self.assertFalse(semantic.index_revision(pending.name))
+
+        frappe.set_user(READER)
+        filters = {"company": COMPANY, "category": CONTROLLED_CATEGORY}
+        hits = catalog.list_documents(**filters, query='"public edition" -withheld')["items"]
+        self.assertTrue(any(row["name"] == first.name and "public edition" in row["snippet"] for row in hits))
+        self.assertFalse(any(row["document"] == first.document for row in catalog.list_documents(
+            **filters, query="withheld"
+        )["items"]))
+        session = chat.open_session(filters=filters)["session"]
+        answer = chat.get_message(self.turn(session, "Which edition is available?"))
+        self.assertEqual([ref["revision"] for ref in answer["references"]], [first.name])
+        payload = json.dumps([answer, self.complete.call_args.args[0]])
+        self.assertNotIn(pending.name, payload)
+        self.assertNotIn("withheld revision", payload)
+        self.assertIn("public edition", payload)
 
     def test_pinned_working_revision_never_enters_general_index(self):
         row = make_revision()

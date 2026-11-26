@@ -15,6 +15,7 @@ from werkzeug.wrappers import Request
 from dinext_dms import constants as c
 from dinext_dms import portability as p
 from dinext_dms.ingestion import ingest
+from dinext_dms.lifecycle import set_document_dates
 from dinext_dms.storage import _blob_path
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
 from dinext_dms.tests.test_native_features import make_revision, register
@@ -57,6 +58,43 @@ class TestArchiveInspection(unittest.TestCase):
         self.assertEqual([v["version"] for v in rows[0]["versions"]], ["1", "2"])
         self.assertNotIn("shares", rows[0])
         self.assertEqual(rows[0]["versions"][0]["sha256"], hashlib.sha256(b"1").hexdigest())
+
+    def test_review_reads_native_dates_and_accepts_older_archives(self):
+        def dated(manifest):
+            manifest["documents"][0]["metadata"].update(expiry_date="2028-02-29", review_date="2027-05-30")
+
+        for update, wanted in ((dated, ("2028-02-29", "2027-05-30")), (None, (None, None))):
+            with self.subTest(wanted=wanted), package(mutate=update) as zf:
+                reviewed, = p._inspect(zf)
+                self.assertEqual((reviewed.get("expiry_date"), reviewed.get("review_date")), wanted)
+
+    def test_invalid_native_date_is_rejected_during_preview(self):
+        def bad_date(manifest):
+            manifest["documents"][0]["metadata"]["expiry_date"] = "2027-02-29"
+
+        with package(mutate=bad_date) as zf, self.assertRaises(frappe.ValidationError):
+            p._inspect(zf)
+
+    def test_export_takes_dates_from_the_authorized_parent_and_title_from_the_sealed_revision(self):
+        from datetime import date
+
+        parent = frappe._dict(name="DOC-A", title="Working title", expiry_date=date(2028, 2, 29),
+                              review_date=date(2027, 5, 30))
+        rev = frappe._dict(name="REV-1", document=parent.name, title="Sealed title", creation="2026-01-01",
+                           sealed_at="2026-01-02", revision_number=1,
+                           original_sha256=hashlib.sha256(b"data").hexdigest())
+        stream = BytesIO()
+        with (
+            patch.object(frappe, "get_doc", side_effect=lambda dt, name: parent if dt == c.DOCUMENT else rev),
+            patch.object(p, "require_document"), patch.object(p, "require_revision"),
+            patch.object(p, "read_original", return_value=("notice.txt", b"data")),
+            ZipFile(stream, "w") as zf,
+        ):
+            p._export_versions(zf, [{"document": parent.name, "revision": rev.name}], previews=False)
+        with ZipFile(stream) as zf:
+            entry, = archive.read_archive_manifest(zf)["documents"]
+        self.assertEqual(entry["metadata"], {"title": "Sealed title", "expiry_date": "2028-02-29",
+                                             "review_date": "2027-05-30"})
 
     def test_duplicate_and_unlisted_entries_fail(self):
         for extra in [("manifest.json", b"{}"), ("extra.txt", b"extra")]:
@@ -179,6 +217,44 @@ class TestArchiveTransfer(FrappeTestCase):
         self.assertEqual(str(document.current_version), "2")
         self.assertEqual([read_file_bytes(row.attachment) for row in document.versions],
                          [b"V2 interoperability first", b"V2 interoperability second"])
+
+    def test_dates_restore_once_for_new_documents_and_stay_local_for_existing_targets(self):
+        source = make_revision(content=b"Synthetic dated archive")
+        register(source)
+        set_document_dates(source.document, "2028-02-29", "2027-05-30")
+        exported = p.export_package([{"document": source.document}])
+        content = p.download_package(exported["package_id"]).data
+        request = Request.from_values(method="POST", data={"file": (BytesIO(content), "dated.zip")})
+        with patch.object(frappe.local, "request", request, create=True):
+            reviewed = p.preview_import()
+
+        def dates(name):
+            parent = frappe.get_doc(c.DOCUMENT, name)
+            return tuple(str(parent.get(field)) if parent.get(field) else None
+                         for field in ("expiry_date", "review_date"))
+
+        identifier = reviewed["package_id"]
+        selection = {"document": source.document, "version": "1"}
+        mapping = [{**selection, "company": COMPANY, "category": ARCHIVE_CATEGORY}]
+        operation = frappe.generate_hash(length=22)
+        created = p.confirm_import(identifier, mapping, operation)
+        new_parent = created["documents"][0]["document"]
+        self.assertEqual(dates(new_parent), ("2028-02-29", "2027-05-30"))
+        set_document_dates(new_parent, "2030-01-02", "")
+        self.assertEqual(p.confirm_import(identifier, mapping, operation), created)
+        self.assertEqual(dates(new_parent), ("2030-01-02", None))
+
+        target = make_revision(content=b"Synthetic local target")
+        register(target)
+        set_document_dates(target.document, "", "2031-02-03")
+        mapping = [{**selection, "target": target.document}]
+        operation = frappe.generate_hash(length=22)
+        appended = p.confirm_import(identifier, mapping, operation)
+        self.assertEqual(appended["documents"][0]["document"], target.document)
+        self.assertEqual(dates(target.document), (None, "2031-02-03"))
+        set_document_dates(target.document, "", "2032-03-04")
+        self.assertEqual(p.confirm_import(identifier, mapping, operation), appended)
+        self.assertEqual(dates(target.document), (None, "2032-03-04"))
 
     def test_import_rechecks_destinations_rolls_back_files_and_replays_success(self):
         body = BytesIO()

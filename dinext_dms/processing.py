@@ -170,3 +170,22 @@ def process_version(document, version_name):
     frappe.db.commit()
     if result["ocr_status"] == "Completed":
         index_processed_version(document, version_name)
+
+
+def recover_stale_versions():
+    """Requeue interrupted managed OCR after its lease expires."""
+    recovered = []
+    for version in frappe.get_all(
+        c.VERSION,
+        filters={"ocr_status": "Processing"},
+        or_filters=[
+            [c.VERSION, "processing_started_at", "<", now_datetime() - _PROCESSING_LEASE],
+            [c.VERSION, "processing_started_at", "is", "not set"],
+        ],
+        fields=["name", "document"],
+    ):
+        state = _job_fields(version.document, version.name)
+        if state.ocr_status == "Processing" and not _active(state):
+            enqueue_processing(version.document, version.name, retry=True)
+            recovered.append(version.name)
+    return recovered

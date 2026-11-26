@@ -20,6 +20,7 @@ from dinext_dms import constants as c
 from dinext_dms.access import allowed_category_mode, require_document, require_revision, roles
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ingest, resolve_destination, validate_upload, validated_operation
+from dinext_dms.lifecycle import document_dates, set_document_dates
 from dinext_dms.revisions import read_original
 from dinext_dms.storage import read_blob, version_for
 
@@ -158,7 +159,9 @@ def _inspect(zf):
         if _unique(source) in source_names:
             _invalid()
         source_names.add(_unique(source))
-        title = _text(entry["metadata"].get("title") or source)
+        metadata = entry["metadata"]
+        title = _text(metadata.get("title") or source)
+        dates = document_dates(metadata.get("expiry_date"), metadata.get("review_date"))
         versions = []
         numbers = set()
         for item in _list(entry.get("versions")):
@@ -192,7 +195,7 @@ def _inspect(zf):
             original = item["original"]
             versions.append({"version": number, "filename": original["filename"], "sha256": original["checksum"],
                              "size": original["size"], "title": _text(item.get("title") or title)})
-        result.append({"document": source, "title": title, "versions": versions})
+        result.append({"document": source, "title": title, "versions": versions, **dates})
     if paths != set(zf.namelist()):
         _invalid()
     return result
@@ -230,7 +233,7 @@ def preview_import():
     return {"package_id": key, "expires_at": _expires(meta), "documents": documents}
 
 
-def _export_revision(document, revision=None):
+def _export_source(document, revision=None):
     parent = frappe.get_doc(c.DOCUMENT, _text(document))
     require_document(parent)
     name = revision or parent.get(c.EFFECTIVE)
@@ -242,7 +245,7 @@ def _export_revision(document, revision=None):
     require_revision(record, parent=parent)
     if not record.sealed_at:
         frappe.throw(_("Select a sealed revision to export."))
-    return record
+    return parent, record
 
 
 def _export_versions(zf, rows, previews):
@@ -253,7 +256,7 @@ def _export_versions(zf, rows, previews):
     for row in rows:
         if not isinstance(row, dict):
             _invalid()
-        revision = _export_revision(row.get("document"), row.get("revision"))
+        parent, revision = _export_source(row.get("document"), row.get("revision"))
         if revision.name in seen:
             _invalid()
         seen.add(revision.name)
@@ -261,7 +264,8 @@ def _export_versions(zf, rows, previews):
         source = _component(revision.document)
         entry = documents.setdefault(source, {
             "source_name": source, "creation": str(revision.creation), "modified": str(revision.sealed_at),
-            "metadata": {"title": revision.title}, "versions": [],
+            "metadata": {"title": revision.title, **document_dates(parent.expiry_date, parent.review_date)},
+            "versions": [],
         })
         filename, content = read_original(revision)
         filename = _component(filename, 180)
@@ -320,7 +324,7 @@ def export_package(selection, include_previews=0):
 def download_package(package_id):
     path, meta = _get_package(package_id, "export")
     for document, revision, checksum in meta["revisions"]:
-        record = _export_revision(document, revision)
+        _, record = _export_source(document, revision)
         if record.original_sha256 != checksum:
             _denied()
     response = Response(path.read_bytes(), content_type="application/zip")
@@ -379,8 +383,14 @@ def confirm_import(package_id, mappings, operation_key):
     actor = _actor()
     result = []
     with _open_archive(path) as zf:
-        selections = _map_versions(_inspect(zf), mappings)
+        documents = _inspect(zf)
+        selections = _map_versions(documents, mappings)
+        # Parent dates initialize a new card. Existing revision-operation fingerprints stay valid.
         batch = fingerprint(selections)
+        dates_by_source = {
+            doc["document"]: (doc["expiry_date"], doc["review_date"])
+            for doc in documents if doc["expiry_date"] or doc["review_date"]
+        }
         # Ingest uses this same lock. Identical concurrent confirmations see the committed revisions.
         frappe.db.get_value("User", actor, "name", for_update=True)
         entries = []
@@ -397,10 +407,13 @@ def confirm_import(package_id, mappings, operation_key):
             if not duplicate:
                 resolve_destination(**dest)
             _selected_content(zf, source, version)
-            entries.append((source, version, dest, operation_id))
+            dates = dates_by_source.get(source) if not duplicate and not dest["document"] else None
+            entries.append((source, version, dest, operation_id, dates))
         # Any unhandled failure rolls back the request and runs append_version's private blob cleanup.
-        for source, version, dest, operation_id in entries:
+        for source, version, dest, operation_id, dates in entries:
             revision = ingest(filename=version["filename"], content=_selected_content(zf, source, version),
                               operation_id=operation_id, import_fingerprint=batch, **dest)
+            if dates:
+                set_document_dates(revision.document, *dates)
             result.append({"source": source, "document": revision.document, "revision": revision.name})
     return {"documents": result}

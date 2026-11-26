@@ -10,7 +10,7 @@ from frappe.utils import cint
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, require_document, roles, revision_allowed
+from dinext_dms.access import document_allowed, require_document, require_revision, roles, revision_allowed
 from dinext_dms.identity import fingerprint
 
 TAG = "Document Tag"
@@ -57,8 +57,11 @@ def _filters(value):
     scope = filters.get("scope") or "effective"
     my_approvals = filters.get("my_approvals", False)
     view_mode = filters.get("view_mode") or "grid"
+    sort_by = filters.get("sort_by") or "modified_desc"
     if (
-        not isinstance(query, str)
+        not isinstance(sort_by, str)
+        or sort_by not in catalog.SORT_OPTIONS
+        or not isinstance(query, str)
         or (company is not None and (not isinstance(company, str) or len(company) > 140))
         or not isinstance(scope, str)
         or scope not in catalog.SCOPES
@@ -73,6 +76,7 @@ def _filters(value):
         "scope": scope,
         "my_approvals": my_approvals,
         "view_mode": view_mode,
+        "sort_by": sort_by,
         "categories": _names(filters.get("categories")),
         "tags": _names(filters.get("tags")),
     }
@@ -160,6 +164,7 @@ def list_documents(filters=None, start=0):
         scope=selected["scope"],
         my_approvals=selected["my_approvals"],
         include_action_revision=True,
+        sort_by=selected["sort_by"],
         query=selected["query"],
         company=selected["company"],
         categories=selected["categories"],
@@ -270,10 +275,47 @@ def get_document(document: str):
     from dinext_dms.sharing import can_share
 
     result["can_share"] = bool(result["effective"] and can_share(parent, result["effective"]["name"]))
+    result["expiry_date"] = parent.get("expiry_date")
+    result["review_date"] = parent.get("review_date")
     result["can_edit_tags"] = document_allowed(parent, frappe.session.user, "edit")
     result["tags"] = _with_tags((parent.name,), _tag_options())[parent.name]
     _add_file_metadata(result["history"])
     return result
+
+
+@frappe.whitelist(methods=["POST"])
+def quick_edit(document: str, revision: str, title=None, document_number=None,
+               expiry_date=None, review_date=None, operation_id=None):
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.lifecycle import set_document_dates
+    from dinext_dms.revisions import read_original
+
+    # Ingestion serializes retries by user first, then locks the logical document.
+    if title is not None or document_number is not None:
+        frappe.db.get_value("User", frappe.session.user, "name", for_update=True)
+    parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+    require_document(parent, "edit")
+    source = frappe.get_doc(c.REVISION, revision)
+    if source.document != parent.name:
+        frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
+    require_revision(source, parent=parent)
+    new_title = source.title if title is None else title
+    new_number = (source.document_number or "") if document_number is None else document_number
+    if (new_title, new_number) != (source.title, source.document_number or ""):
+        if parent.get(c.EFFECTIVE) != source.name:
+            frappe.throw(_("Select the effective revision to change its title or number."))
+        filename, content = read_original(source)
+        revision = ingest(
+            document=parent.name, title=new_title, document_number=new_number,
+            filename=filename, content=content, operation_id=operation_id,
+        ).name
+    if expiry_date is not None or review_date is not None:
+        set_document_dates(
+            parent.name,
+            parent.get("expiry_date") if expiry_date is None else expiry_date,
+            parent.get("review_date") if review_date is None else review_date,
+        )
+    return {"document": parent.name, "revision": revision}
 
 
 @frappe.whitelist(methods=["POST"])

@@ -21,6 +21,19 @@ from dinext_dms.target_records import target_creation
 
 SCOPES = {"effective", "working", "archive", "processing_errors"}
 
+PAGE_SIZE = 25
+DOCUMENT_ORDERS = {
+    "modified_desc": "modified desc, name desc",
+    "modified_asc": "modified asc, name asc",
+    "creation_desc": "creation desc, name desc",
+}
+REVISION_ORDERS = {
+    "title_asc": ("title", "asc"),
+    "title_desc": ("title", "desc"),
+    "document_code_asc": ("document_number", "asc"),
+}
+SORT_OPTIONS = DOCUMENT_ORDERS.keys() | REVISION_ORDERS.keys()
+
 
 def revision_view(revision):
     return {
@@ -210,6 +223,27 @@ def _personal_approval_revisions(reference_names=None):
     return {task.reference_name for task in tasks}
 
 
+def _ordered_document_names(filters, sort_by, revision_field, start):
+    if sort_by in DOCUMENT_ORDERS:
+        return frappe.get_all(
+            c.DOCUMENT, filters=filters, pluck="name", limit=100, start=start, order_by=DOCUMENT_ORDERS[sort_by]
+        )
+    # The visible title and number belong to the revision selected by the view.
+    # These are candidate names only. The caller checks each document and revision before paging.
+    field, direction = REVISION_ORDERS[sort_by]
+    document = frappe.qb.DocType(c.DOCUMENT)
+    revision = frappe.qb.DocType(c.REVISION)
+    candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters)
+    return (
+        candidates.join(revision)
+        .on((revision.name == document[revision_field]) & (revision.document == document.name))
+        .orderby(revision[field], order=frappe.qb.asc if direction == "asc" else frappe.qb.desc)
+        .orderby(document.name, order=frappe.qb.asc)
+        .limit(100).offset(start)
+        .run(pluck=True)
+    )
+
+
 def list_documents(
     *,
     scope="effective",
@@ -221,12 +255,13 @@ def list_documents(
     target_doctype=None,
     target_name=None,
     start=0,
+    sort_by="modified_desc",
     categories=(),
     tags=(),
 ):
     from dinext_dms.storage import version_content
 
-    if scope not in SCOPES:
+    if scope not in SCOPES or sort_by not in SORT_OPTIONS:
         frappe.throw(_("Unknown document filter."))
     if bool(target_doctype) != bool(target_name):
         frappe.throw(_("Select a complete business context."))
@@ -274,29 +309,23 @@ def list_documents(
         return {"items": results, "next": next_start}
 
     required_tags = set(tags)
-    needle = str(query or "").strip().casefold()[:180]
+    needle = str(query or "").strip()[:180]
     hits = {}
-    if needle and scope != "working" and not my_approvals:
-        from dinext_dms.search import candidate_revisions
+    if needle:
+        from dinext_dms.search import TextQuery, candidate_revisions, revision_search_excerpt
 
-        hits = {
-            row["document"]: (row["revision"], row["original_sha256"]) for row in candidate_revisions(needle)
-        }
-    while rows := frappe.get_all(
-        c.DOCUMENT,
-        filters=filters,
-        pluck="name",
-        limit=100,
-        start=cursor,
-        order_by="modified desc, name desc",
-    ):
+        matcher = TextQuery(needle)
+        if scope != "working" and not my_approvals:
+            hits = {row["document"]: row for row in candidate_revisions(needle, with_snapshot=True)}
+    revision_field = c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE
+    while rows := _ordered_document_names(filters, sort_by, revision_field, cursor):
         for name in rows:
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user):
                 continue
             if required_tags and not required_tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
                 continue
-            selected = parent.get(c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE)
+            selected = parent.get(revision_field)
             options_ = references[name] if references is not None else [None]
             for revision_id in dict.fromkeys(pinned or selected for pinned in options_):
                 if not revision_id or (my_approvals and revision_id not in pending):
@@ -311,27 +340,26 @@ def list_documents(
                 )
                 if version and "Failed" not in (version["ocr_status"], version["preview_status"]):
                     continue
-                searchable = record.title + " " + (record.document_number or "")
-                if needle and needle not in searchable.casefold():
-                    if not my_approvals and (scope == "working" or revision_id != parent.get(c.EFFECTIVE)):
+                snippet = None
+                if needle:
+                    snippet = revision_search_excerpt(
+                        matcher, record,
+                        include_content=bool(my_approvals or (scope != "working" and revision_id == parent.get(c.EFFECTIVE))),
+                        candidate=hits.get(name),
+                    )
+                    if snippet is None:
                         continue
-                    if my_approvals or hits.get(name) != (record.name, record.original_sha256):
-                        exact = version or version_content(parent.name, record.source_version_id)
-                        if (
-                            exact["checksum"] != record.original_sha256
-                            or needle not in (exact["text"] or "").casefold()
-                        ):
-                            continue
                 visible += 1
                 if visible <= start:
                     continue
-                if len(results) == 25:
+                if len(results) == PAGE_SIZE:
                     return document_page(start + len(results))
                 if include_action_revision and parent.get(c.WORKING) and document_allowed(parent, user, "approve"):
                     action_candidates[parent.name] = parent.get(c.WORKING)
                 results.append(
                     {
                         **revision_view(record),
+                        **({"snippet": snippet} if snippet is not None else {}),
                         "company": parent.get(c.COMPANY),
                         "category": parent.category,
                         "mode": parent.get(c.MANAGEMENT_MODE),

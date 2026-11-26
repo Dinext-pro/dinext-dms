@@ -288,13 +288,6 @@
     margin: 8px 0 0;
 }
 
-.managed-pagination {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    padding-top: 12px;
-}
-
 .managed-sidebar .sidebar-footer {
     flex-direction: row;
     flex-wrap: wrap;

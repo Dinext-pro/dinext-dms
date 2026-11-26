@@ -1,0 +1,145 @@
+import { login, selectDeskLink, visitDesk } from "../support/desk";
+
+const page = "/app/document-management-console";
+const sample = Cypress.env("documentConsole") || {};
+const archive = sample.archive || "DMS Acceptance Archive";
+const company = sample.company || "DMS Acceptance Company";
+const project = sample.project || Cypress.env("dmsNativeTools")?.archive?.project;
+const sidebar = ".managed-sidebar";
+const selection = "#dms-console-revision";
+const modal = ".modal.show:visible";
+
+function newOriginal(win, title, file, document) {
+	const body = new win.FormData();
+	const metadata = document ? { document } : {
+		company, category: archive, management_mode: "Archive", primary_doctype: "Project", primary_name: project,
+	};
+	for (const [name, value] of Object.entries({ ...metadata, title, operation_id: win.crypto.randomUUID() })) {
+		body.set(name, value);
+	}
+	body.set("file", file);
+	return win.fetch("/api/method/dinext_dms.api.ingest", {
+		method: "POST", headers: { "X-Frappe-CSRF-Token": win.frappe.csrf_token }, body,
+	}).then(async (response) => {
+		expect(response.status).to.equal(200);
+		return (await response.json()).message;
+	});
+}
+
+function pdfFile(win, pages) {
+	const objects = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Count " + pages + " /Kids [" +
+			Array.from({ length: pages }, (_, i) => (i + 3) + " 0 R").join(" ") + "] >>",
+		...Array(pages).fill("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 210 300] /Resources << >> >>"),
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets = ["0000000000 65535 f \n"];
+	for (const [i, object] of objects.entries()) {
+		offsets.push(String(pdf.length).padStart(10, "0") + " 00000 n \n");
+		pdf += (i + 1) + " 0 obj\n" + object + "\nendobj\n";
+	}
+	const start = pdf.length;
+	pdf += "xref\n0 " + offsets.length + "\n" + offsets.join("") +
+		"trailer\n<< /Size " + offsets.length + " /Root 1 0 R >>\nstartxref\n" + start + "\n%%EOF\n";
+	return new win.File([pdf], "pages-" + pages + ".pdf", { type: "application/pdf" });
+}
+
+function registered(win, title, file) {
+	return newOriginal(win, title, file).then(async (source) => {
+		await win.frappe.call({
+			method: "dinext_dms.api.register_archive_revision", type: "POST",
+			args: { revision: source.name, operation_id: win.crypto.randomUUID() },
+		});
+		return source;
+	});
+}
+
+describe("Upstream console with managed revisions", () => {
+	beforeEach(() => {
+		expect(project, "synthetic DMS project").to.be.a("string").and.not.be.empty;
+		login("Administrator");
+		visitDesk(page);
+	});
+
+	it("uploads separate drafts and sorts their visible titles across two pages", () => {
+		const prefix = "Dmsbatch" + Date.now();
+		const names = Array.from({ length: 26 }, (_, i) => prefix + String(i).padStart(2, "0"));
+		cy.intercept("POST", "**/api/method/dinext_dms.api.ingest").as("saveFile");
+		cy.contains(".paperless-toolbar button", "New Document").click();
+		cy.get(modal).within(() => {
+			cy.get('[data-fieldname="category"] select').select(archive);
+			cy.get('[data-fieldname="company"] select').select(company);
+			selectDeskLink('[data-fieldname="primary_doctype"]', "Project");
+			selectDeskLink('[data-fieldname="primary_name"]', project);
+			cy.get('input[type="file"][multiple]').selectFile(names.slice().reverse().map((name) => ({
+				contents: Cypress.Buffer.from(name), fileName: name + ".txt", mimeType: "text/plain",
+			})));
+			cy.contains("button", "Save Draft").click();
+		});
+		cy.get("@saveFile.all", { timeout: 180000 }).should((requests) => {
+			expect(requests).to.have.length(26);
+			expect(requests.every(({ response }) => response?.statusCode === 200)).to.equal(true);
+			expect(new Set(requests.map(({ response }) => response.body.message.document)).size).to.equal(26);
+		});
+		cy.get(sidebar + " .btn-close-sidebar").click();
+		cy.get(".paperless-toolbar .search-box input").focus().type(prefix);
+		cy.get('.paperless-toolbar select[data-fieldname="scope"]').select("working");
+		cy.get('.paperless-toolbar select[aria-label="Sort"]').select("title_asc");
+		const titles = ".paperless-card .doc-title";
+		cy.get(titles).should("have.length", 25).should(($cards) => {
+			Array.from($cards).forEach((card, i) => expect(card.innerText).to.include(names[i]));
+		});
+		cy.contains("nav button", "Next").click();
+		cy.get(titles).should("have.length", 1).and("contain.text", names[25]);
+		cy.contains("nav button", "Previous").click();
+		cy.get(titles).first().should("contain.text", names[0]);
+	});
+
+	it("creates a working revision for a quick edit of a registered document", () => {
+		const title = "Dmsquick" + Date.now();
+		cy.window().then((win) => registered(win, title, new win.File([title], "quick.txt"))).then((source) => {
+			visitDesk(page + "?document=" + encodeURIComponent(source.document));
+			cy.get('[data-action="quick-edit"]').click();
+			cy.get(modal).within(() => {
+				cy.get('[data-fieldname="title"] input').clear().type(title + " updated");
+				cy.get('[data-fieldname="document_number"] input').type("CONSOLE-02");
+				cy.contains("button", "Save").click();
+			});
+			cy.get(selection + " option:checked").should("contain.text", "Working Revision");
+			cy.get(sidebar + " h4").should("have.text", title + " updated");
+			cy.get('[data-action="quick-edit"]').click();
+			cy.contains(modal, "Finish the working revision").should("be.visible");
+			cy.contains(modal + " button", "Open working revision").click();
+			cy.get(selection).select(source.name);
+			cy.get(sidebar + " h4").should("have.text", title);
+			cy.get(sidebar + ' a[aria-label="Download Original File"]').should("have.attr", "href")
+				.then((url) => cy.request(url).its("body").should("equal", title));
+		});
+	});
+
+	it("jumps to a page and rotates the selected PDF when another revision is pending", () => {
+		const title = "Dmspdf" + Date.now();
+		cy.window().then(async (win) => {
+			const effective = await registered(win, title, pdfFile(win, 2));
+			const working = await newOriginal(win, title + " draft", pdfFile(win, 1), effective.document);
+			return { effective, working };
+		}).then(({ effective, working }) => {
+			visitDesk(page + "?document=" + encodeURIComponent(effective.document));
+			cy.get(selection).should("have.value", effective.name);
+			const input = sidebar + " .loan-pdf-page-input";
+			cy.get(input).should("have.attr", "max", "2");
+			cy.get(input).clear().type("2{enter}").should("have.value", "2");
+			const sheet = sidebar + ' .pdfViewer .page[data-page-number="2"]';
+			cy.get(sheet).should(($sheet) => expect($sheet.width()).to.be.lessThan($sheet.height()));
+			cy.get(sidebar + ' button[title="Rotate clockwise"]').click();
+			cy.get(sheet).should(($sheet) => expect($sheet.width()).to.be.greaterThan($sheet.height()));
+			cy.get(selection).select(working.name);
+			cy.get(input).should("have.attr", "max", "1");
+			cy.get(selection).select(effective.name);
+			cy.get(input).should("have.attr", "max", "2");
+			cy.reload();
+			cy.get(selection).should("have.value", effective.name);
+		});
+	});
+});

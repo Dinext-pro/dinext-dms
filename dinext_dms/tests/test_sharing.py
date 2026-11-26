@@ -85,6 +85,23 @@ class TestDinextGuestShare(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             native.download_shared_document(token, download=1)
 
+    def test_native_passcode_and_view_fields_apply_to_the_pinned_revision(self):
+        name, token = self._issue(passcode="test-protection", max_views=1)
+        rows = sharing.get_share_links(self.revision.document)
+        row = next(entry for entry in rows if entry.name == name)
+        self.assertTrue(row.has_passcode)
+        self.assertNotIn("passcode_hash", row)
+        self.assertEqual((row.max_views, row.access_count), (1, 0))
+        frappe.set_user("Guest")
+        self.assertTrue(native.get_shared_document_context(token)["requires_passcode"])
+        with self.assertRaises(frappe.PermissionError):
+            native.download_shared_document(token, download=0, passcode="wrong-password")
+        self.assertEqual(frappe.db.get_value(sharing.DOCTYPE, name, "access_count"), 0)
+        self.assertEqual(native.download_shared_document(token, download=0, passcode="test-protection").get_data(), PDF)
+        self.assertEqual(frappe.db.get_value(sharing.DOCTYPE, name, "access_count"), 1)
+        with patch.object(native, "_is_recent_view", return_value=False), self.assertRaises(frappe.PermissionError):
+            native.download_shared_document(token, download=0, passcode="test-protection")
+
     def test_original_requires_an_explicit_mode_and_is_an_attachment(self):
         name, token = self._issue(file_version="Original")
         frappe.set_user("Guest")

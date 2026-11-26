@@ -81,3 +81,27 @@ class TestEffectiveSearch(TestCase):
     def test_ocr_completion_for_a_working_version_does_not_index_it(self):
         self.assertFalse(self.search.index_processed_version("DOC-1", "original-two"))
         self.assertEqual(self.search.candidate_revisions("next OCR"), [])
+
+    def test_quoted_phrase_exclusions_and_typos_use_the_exact_version(self):
+        self.originals["original-one"].ocr_content = "Synthetic port inspection, first edition"
+        self.assertTrue(self.search.index_revision("REV-1"))
+        self.assertEqual(len(self.search.candidate_revisions('"port inspection" -cancelled')), 1)
+        self.assertEqual(self.search.candidate_revisions('"inspection port"'), [])
+        self.assertEqual(self.search.candidate_revisions('"port inspection" -edition'), [])
+        self.assertEqual(len(self.search.candidate_revisions("inspectoin")), 1)
+
+        record = self.revisions["REV-1"]
+        record.update(name="REV-1", original_file="original-one")
+        candidate = self.search.candidate_revisions("inspection", with_snapshot=True)[0]
+        matcher = self.search.TextQuery("inspection")
+        self.assertIn("port inspection", self.search.revision_search_excerpt(
+            matcher, record, include_content=True, candidate=candidate
+        ))
+        self.originals["original-one"].ocr_content = "Regenerated page"
+        self.assertIsNone(self.search.revision_search_excerpt(matcher, record, include_content=True, candidate=candidate))
+        self.assertIsNone(self.search.revision_search_excerpt(
+            self.search.TextQuery("approved -regenerated"), record, include_content=True
+        ))
+        self.assertIsNone(self.search.revision_search_excerpt(
+            self.search.TextQuery("page"), record, include_content=False
+        ))

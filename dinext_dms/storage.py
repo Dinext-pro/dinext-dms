@@ -2,12 +2,14 @@
 
 import hashlib
 import os
+from io import BytesIO
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import frappe
 from frappe import _
+from document_management.frappe_document_management.utils import file_crypto
 from document_management.frappe_document_management.utils.document_provider import provider_write
 
 from dinext_dms import constants as c
@@ -29,16 +31,43 @@ def _blob_path(version_name, kind, checksum):
     return Path(frappe.get_site_path("private", "dinext_dms", identifier, f"{kind}-{checksum}"))
 
 
+def _raw_checksum(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def read_blob(version_name, kind, checksum):
+    content, _encrypted = read_verified_blob(version_name, kind, checksum)
+    return content
+
+
+def read_verified_blob(version_name, kind, checksum):
+    """Return verified plaintext and whether its pinned file descriptor held ciphertext."""
     path = _blob_path(version_name, kind, checksum)
+    limit = _MAX_SIZES[kind]
     try:
         with path.open("rb") as stream:
-            content = stream.read(_MAX_SIZES[kind] + 1)
+            magic = stream.read(len(file_crypto.MAGIC))
+            stream.seek(0)
+            encoded = magic in (file_crypto.MAGIC, file_crypto.LEGACY_MAGIC)
+            if encoded and os.fstat(stream.fileno()).st_size <= limit:
+                # Earlier cleartext uploads could begin with either native encryption marker.
+                encoded = hashlib.file_digest(stream, "sha256").hexdigest() != checksum
+                stream.seek(0)
+            if encoded:
+                with BytesIO() as clear:
+                    for block in file_crypto.iter_decrypted_stream(stream):
+                        if clear.tell() + len(block) > limit:
+                            raise frappe.ValidationError(_("Document content failed its integrity check."))
+                        clear.write(block)
+                    content = clear.getvalue()
+            else:
+                content = stream.read(limit + 1)
     except FileNotFoundError as exc:
         raise frappe.DoesNotExistError(_("Document content is unavailable.")) from exc
-    if len(content) > _MAX_SIZES[kind] or hashlib.sha256(content).hexdigest() != checksum:
+    if len(content) > limit or hashlib.sha256(content).hexdigest() != checksum:
         raise frappe.ValidationError(_("Document content failed its integrity check."))
-    return content
+    return content, encoded
 
 
 def write_blob(version_name, kind, content):
@@ -55,6 +84,7 @@ def write_blob(version_name, kind, content):
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        file_crypto.encrypt_path_at_rest(temporary_path, known_plaintext=True)
         try:
             os.link(temporary_path, path)
         except FileExistsError:

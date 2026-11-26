@@ -60,11 +60,17 @@ bench init "$bench_dir" --python "$python" --frappe-path "file://$stage/frappe" 
     --frappe-branch pinned --skip-assets --skip-redis-config-generation --no-procfile --no-backups
 
 cd "$bench_dir"
-bench set-config --global redis_cache "$redis_url"
-bench set-config --global redis_queue "$redis_url"
-bench set-config --global redis_socketio "$redis_url"
-bench set-config --global db_host "$db_host"
-bench set-config --global db_port "$db_port" --parse
+# Configure the bench before Frappe imports hooks and connects to Redis.
+python3 - "$redis_url" "$db_host" "$db_port" <<'CONFIG'
+import subprocess, sys
+
+redis, host, port = sys.argv[1:]
+settings = {"redis_cache": redis, "redis_queue": redis, "redis_socketio": redis, "db_host": host, "db_port": int(port)}
+args = ["bench", "config", "set-common-config"]
+for key, value in settings.items():
+    args.extend(["-c", key, repr(value)])
+subprocess.run(args, check=True)
+CONFIG
 
 apps=(erpnext dinext_common document_management dinext_dms)
 for app in "${apps[@]}"; do

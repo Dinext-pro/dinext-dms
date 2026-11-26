@@ -325,3 +325,255 @@ Select a DocType with independent records.,Выберите тип самост�
 Select Read or Write for each document link rule.,Укажите право чтения или записи для каждого правила привязки.
 Add at most one general rule and one rule for each DocType.,Добавьте одно общее правило и не более одного правила для каждого типа документа.
 Choose an installed source document type.,Выберите установленный тип документа-источника.
+(Optional),Необязательно
+0 means unlimited views.,0 — без ограничения просмотров.
+0 results,Ничего не найдено
+A valid passcode is required to access this share link.,Для доступа по этой ссылке нужен верный пароль.
+AI Endpoints,Адреса сервисов ИИ
+Access Count,Количество просмотров
+Advanced Search Syntax,Синтаксис расширенного поиска
+Advanced search syntax,Синтаксис поиска
+All,Все
+All terms,Все слова
+Answers use only permitted document evidence.,"Ответы опираются только на документы, которые вы можете читать."
+Apply,Применить
+Archive Sanity Check,Проверка целостности архива
+Ask a question. Only documents you can read will be searched.,Задайте вопрос. Чат ищет ответ в доступных вам документах.
+Ask about your documents...,Задайте вопрос по документам…
+Assistant,Ассистент
+Automatic typo-tolerant fallback when no exact matches exist,"Если точных совпадений нет, поиск учитывает опечатки"
+Background encryption job queued,Задание на шифрование добавлено в очередь
+Cancelled,Отменено
+Cancelling...,Отмена…
+Category,Категория
+Changing the title or number creates a working revision from this original.,При изменении названия или номера будет создана рабочая редакция с этим оригиналом.
+Check System Health,Проверить состояние системы
+Checking document archive integrity...,Проверка целостности архива документов…
+Child Table Row: {0} (#{1}),Строка №{1} таблицы «{0}»
+Clear Filters,Очистить фильтры
+Clear history,Очистить историю
+Clear search (Esc),Очистить запрос (Esc)
+Configure a single folder ingestion provider.,Выберите один обработчик импорта из папки.
+Conversations,Беседы
+Copied to clipboard,Скопировано в буфер обмена
+Copy,Скопировать
+Could not load preview.,Не удалось загрузить предпросмотр.
+Could not load the PDF viewer.,Не удалось загрузить средство просмотра PDF.
+Could not save {0}. Check the files and try again.,Не удалось сохранить {0}. Проверьте файлы и повторите загрузку.
+Default Ingestion Category,Категория импорта по умолчанию
+Default Ingestion Owner,Владелец импорта
+Delete conversation,Удалить беседу
+Delete this conversation?,Удалить эту беседу?
+Department,Подразделение
+Disabled,Отключено
+DocType,Тип записи
+Document Chat,Чат по документам
+Document IDs,Идентификаторы документов
+Document Management System Health,Состояние системы управления документами
+Document Type,Тип документа
+Document filters,Фильтры документов
+Document pages,Страницы каталога
+Document permissions changed while generating the answer. Please ask the question again.,"Пока формировался ответ, изменились права на документ. Задайте вопрос ещё раз."
+Document {0} is due for review on {1},Пересмотр документа «{0}» запланирован на {1}
+Document {0} is expired on {1},Срок действия документа «{0}» истёк {1}
+Document {0} is expiring on {1},Срок действия документа «{0}» истекает {1}
+Document {0} is overdue for review on {1},Пропущена дата пересмотра документа «{0}» — {1}
+Documents checked,Проверено документов
+Done Folder Path,Путь к папке обработанных документов
+Download is disabled for this share link.,Скачивание по этой ссылке отключено.
+Each file will become a separate draft named after the file.,Для каждого файла будет создан отдельный черновик с названием файла.
+Enable Folder Ingestion,Включить импорт из папки
+Enable file encryption at rest in Document Management Settings first.,Сначала включите шифрование файлов в настройках управления документами.
+Enabled: {0},Включено: {0}
+Enabled: {0} ({1} documents indexed),Включено: {0}. Записей в индексе: {1}
+Encrypt Existing Files,Зашифровать существующие файлы
+Encrypt all unencrypted private Document files in the background using the site encryption key?,Зашифровать в фоне все незашифрованные закрытые файлы документов с помощью ключа сайта?
+Enter a query to search the configured indexes.,Введите запрос для поиска по индексам.
+Enter a valid expiry date and review date.,Укажите даты в формате ГГГГ-ММ-ДД.
+Enter the passcode to view this shared document.,"Для просмотра документа введите пароль, полученный от отправителя."
+Error Folder Path,Путь к папке ошибок
+Errors,Ошибки
+Evaluate generated answers and citations,Проверять ответы модели и ссылки на источники
+Exact match,Точное совпадение
+Exclude records containing a specific term,Исключить записи с указанным словом
+Excluded Fields,Исключённые поля
+Expiry & Review Reminder Window (Days),За сколько дней напоминать о сроке действия и пересмотре
+Expiry Date,Срок действия
+Export Markdown,Скачать в формате Markdown
+Failed,Ошибка
+Failed to load the document preview.,Не удалось загрузить предпросмотр документа.
+File (Drag & Drop),Файл (можно перетащить)
+File Encryption at Rest,Шифрование файлов при хранении
+File is stored without encryption.,Файл хранится без шифрования.
+Filters,Фильтры
+Finish the working revision or discard its draft before changing the title or number.,"Чтобы изменить название или номер, завершите работу над текущей редакцией или отмените её черновик."
+Folder Ingestion,Импорт из папки
+From,С
+From Date,Дата с
+Full Record,Запись целиком
+Full text,Полный текст
+Full-text (Tantivy),Полнотекстовый поиск (Tantivy)
+Generation,Поколение индекса
+Go to page,Перейти на страницу
+Index Comments,Индексировать комментарии
+Index PDF Attachments,"Индексировать вложения PDF, TXT и Markdown"
+Index Status,Состояние индекса
+Indexed DocTypes Search,Поиск по записям
+Indexed DocTypes Search Status,Состояние индекса записей
+Indexed DocTypes Search index rebuilt,Индекс записей перестроен
+Indexed DocTypes configuration changed. Rebuild Indexed DocTypes Search for the new settings to apply to existing records.,"Настройки индексируемых типов документов изменились. Перестройте индекс, чтобы применить их к существующим записям."
+Indexed Records,Записи в индексе
+Ingestion Folder Path,Путь к входящей папке
+Invalid passcode. Please try again.,Неверный пароль. Попробуйте ещё раз.
+Keyboard shortcuts,Сочетания клавиш
+Last Accessed At,Последний просмотр
+Last Rebuilt,Последнее перестроение
+Latest RAG Evaluation,Последняя оценка поиска и ответов
+Loading document preview...,Загрузка предпросмотра документа…
+Loading record preview...,Загрузка предпросмотра записи…
+Maintenance,Обслуживание
+Map Subfolders to Categories,Сопоставлять подпапки с категориями
+"Match an exact phrase across title, ID, content, or comments","Найти точную фразу в заголовке, идентификаторе, тексте или комментариях"
+Matched Child Row,Найденная строка таблицы
+Matched Child Rows ({0}),Найденные строки таблицы ({0})
+Matching Attachments,Совпадения во вложениях
+Matching Comments,Совпадения в комментариях
+Maximum Views,Лимит просмотров
+Maximum views (0 = unlimited),Максимум просмотров (0 — без ограничения)
+Maximum views must be a number.,Укажите лимит просмотров числом.
+Message,Сообщение
+Minimum File Age (Seconds),Минимальный возраст файла в секундах
+Missing / Error,Отсутствует или обнаружена ошибка
+Modified,Изменено
+Most recent,Сначала новые
+Never,Ещё не выполнялось
+New conversation,Новая беседа
+No DocTypes configured for indexing.,Выберите типы записей для индексации.
+No OCR text extracted yet.,Текст ещё не распознан.
+No RAG evaluation report exists yet.,Отчётов об оценке поиска и ответов пока нет.
+No archive integrity issues found.,Архив прошёл проверку целостности.
+No exact matches found. Showing similar results.,Точных совпадений нет. Показаны похожие результаты.
+No permitted results found.,Среди доступных вам записей совпадений нет.
+No search indexes are enabled.,Поисковые индексы отключены.
+No visible fields to display.,Нет доступных полей для просмотра.
+Not enough evidence was found in the available documents.,В доступных документах недостаточно данных для ответа.
+Oldest,Сначала старые
+Open Record,Открыть запись
+Open Row in Record,Открыть строку в записи
+Open effective revision,Открыть действующую редакцию
+Open in New Tab,Открыть в новой вкладке
+Open working revision,Открыть рабочую редакцию
+Optional comma-separated list of fieldnames to exclude from indexing.,"Введите через запятую имена полей, которые следует исключить из индекса."
+Original files,Оригиналы файлов
+POST request is required to unlock this share link.,"Чтобы открыть документ, отправьте пароль методом POST."
+Page,Страница
+Page {0},Страница {0}
+Partial {0}%,Совпадение на {0}%
+Party Name,Название контрагента
+Party Type,Тип контрагента
+Passcode,Пароль
+"Passcode (optional, min 4 chars)","Пароль (необязательно, минимум 4 символа)"
+Passcode Required,Введите пароль
+Passcode must be at least 4 characters long.,Пароль должен содержать не менее четырёх символов.
+Per page,На странице
+Prefix matching on record IDs and titles,Поиск по началу идентификатора или заголовка записи
+Preview unavailable,Предпросмотр недоступен
+Preview version,Предпросмотр версии
+Protected Document,Защищённый документ
+Queue Evaluation,Поставить проверку в очередь
+Quick Edit,Быстрая правка
+RAG Index,Индекс поиска для чата
+RAG Index Status,Состояние индекса чата
+RAG evaluation queued,Проверка поиска и ответов поставлена в очередь
+RAG rebuild queued,Перестроение индекса чата поставлено в очередь
+Ready,Готов
+Rebuild Index Now,Перестроить индекс
+Rebuild Indexed DocTypes Search Index,Перестроить индекс записей
+Rebuild RAG Index,Перестроить индекс чата
+Rebuild Required,Требуется перестроение
+Rebuild all configured search indexes?,Перестроить все настроенные поисковые индексы?
+Recent:,Недавние запросы
+Relevance,По релевантности
+Rename conversation,Переименовать беседу
+Reset filters,Сбросить фильтры
+Results {0}-{1},Результаты {0}–{1}
+Review Date,Дата пересмотра
+Rotate clockwise,Повернуть по часовой стрелке
+Run Archive Sanity Check,Проверить целостность архива
+Run RAG Evaluation,Проверить поиск и ответы
+Search,Поиск
+Search & RAG Indexes,Индексы поиска и чата
+Search Syntax & Shortcuts,Синтаксис поиска и сочетания клавиш
+"Search customers, invoices, loans, or ""exact phrase"" -exclude...","Поиск клиентов, счетов, займов или «точной фразы» с -исключением…"
+"Search customers, invoices, loans, or exact phrases...","Введите название, номер или точную фразу…"
+Search index rebuild queued,Перестроение поискового индекса поставлено в очередь
+"Search indexed operational records. Supports ""exact phrases"", -exclusions, prefixes, and typo tolerance.","Поиск по проиндексированным записям. Поддерживаются точные фразы в кавычках, исключения с минусом, префиксы и поиск с опечатками."
+"Search indexed operational records. Supports exact phrases, exclusions, prefixes, and typo tolerance.","Ищите по записям. Доступны точные фразы, исключения и поиск по началу слова. Поиск учитывает опечатки."
+Search is temporarily unavailable.,Поиск временно недоступен.
+Search result is unavailable.,Результат поиска недоступен.
+Searching...,Поиск…
+Select an accessible folder ingestion category with a document mode.,Для импорта выберите доступную владельцу категорию с режимом ведения документов.
+Select an enabled Dinext DMS editor with access to the ingestion category and a default company.,"Выберите активного редактора Dinext DMS, которому доступны категория импорта и компания по умолчанию."
+Select an enabled folder ingestion owner.,Для импорта из папки выберите активного пользователя.
+Select the effective revision to change its title or number.,"Чтобы изменить название или номер, выберите действующую редакцию."
+Send,Отправить
+Send Expiry Email Reminders,Отправлять напоминания по электронной почте
+Set an allowed default company for the folder ingestion owner.,Укажите доступную владельцу импорта компанию по умолчанию.
+Severity,Важность
+Share link has expired.,Срок действия ссылки истёк.
+Share link has reached its maximum view limit.,Лимит просмотров исчерпан.
+Share link is invalid or revoked.,Ссылка недействительна или отозвана.
+Share link is unavailable.,Ссылка недоступна.
+Share token is required.,Для открытия документа нужен токен ссылки.
+Shared document is no longer available.,Документ больше недоступен.
+Shared file is unavailable.,Файл недоступен.
+Showing first 100 issues.,Показаны первые 100 замечаний.
+Similar match,Похожее совпадение
+Sort,Сортировка
+Sort: Code,По номеру документа
+Sort: Created,Сначала недавно созданные
+Sort: Most recent,Сначала недавно изменённые
+Sort: Oldest,Сначала давно изменённые
+Sort: Title A-Z,По названию от А до Я
+Sort: Title Z-A,По названию от Я до А
+Sorted by search relevance,По релевантности
+Sorting is fixed in this view,В этом представлении порядок задан
+Sources,Источники
+Status,Статус
+Storage & Ingestion,Хранение и загрузка
+System Binaries,Системные программы
+Tags,Теги
+Target,Цель
+The document preview is not a PDF file. Opening in a new window instead.,У предпросмотра другой формат. Он откроется в новом окне.
+The operational record index must be rebuilt before first use.,Перед первым поиском по записям перестройте индекс.
+This document does not have an attached preview or file.,У документа нет файла для просмотра или оригинала.
+This replaces the current RAG index. Continue?,Перестроить индекс чата? Текущий индекс будет заменён.
+"Tip: Press / to focus, Up/Down to navigate results, Enter to open, Esc to clear.","Клавиша / переводит фокус в поле поиска, стрелки ↑ и ↓ выбирают результат, Enter открывает его, Esc очищает запрос."
+Title,Заголовок
+Title A-Z,"По заголовку, от А до Я"
+To,По
+To Date,Дата по
+Too many requests for this share link. Please try again shortly.,Слишком много запросов по этой ссылке. Попробуйте позже.
+Total Indexed,Всего в индексе
+Unable to copy to clipboard.,Не удалось скопировать в буфер обмена.
+Unable to generate a response. Check the AI provider configuration.,Не удалось сформировать ответ. Проверьте настройки сервиса ИИ.
+Unable to load record preview.,Не удалось загрузить предпросмотр записи.
+Unlock Document,Открыть документ
+Uploaded {0} documents,Загружено документов: {0}
+"Use quotes for an exact phrase and a minus sign to exclude a word, for example ""work plan"" -archive.","Заключите точную фразу в кавычки. Чтобы исключить слово, добавьте перед ним минус. Пример: «""план работ"" -архив»."
+Use the Download button to open this file.,"Чтобы открыть файл, нажмите «Скачать»."
+User,Пользователь
+"Uses the configured embedding, reranking and chat providers and may incur cost.","Проверка обращается к настроенным сервисам эмбеддингов, ранжирования и чата. Провайдер может списать плату."
+Version,Версия
+Version History,История версий
+Versions checked,Проверено версий
+View OCR Text,Показать распознанный текст
+Warnings,Предупреждения
+clear search,очистить запрос
+documents on this page,док. на странице
+focus search,перейти к полю поиска
+navigate results,выбрать результат
+open in new tab,открыть в новой вкладке
+open record,открыть запись
+preview record,просмотреть запись
+views,просмотров

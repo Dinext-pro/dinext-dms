@@ -13,7 +13,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.utils import add_days, cint, now_datetime
 from pypika.terms import ExistsCriterion
 
-from document_management.frappe_document_management.utils.document_sharing import _share_url, _token_hash
+from document_management.frappe_document_management.utils.document_sharing import _share_url, _token_hash, share_controls
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, is_managed_name, permission_user, revision_allowed, roles
 from dinext_dms.storage import read_blob, remove_blob, version_for, write_blob
@@ -180,7 +180,10 @@ def _audit(parent, name, *, revoked=False):
 
 
 @frappe.whitelist(methods=["POST"])
-def create_share_link(document, expiration_days=7, file_version=PREVIEW, hide_download_button=None, revision=None):
+def create_share_link(
+    document, expiration_days=7, file_version=PREVIEW, hide_download_button=None, revision=None,
+    max_views=0, passcode=None,
+):
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
     creator = frappe.session.user
     sealed = _eligible_revision(parent, creator, revision)
@@ -195,6 +198,7 @@ def create_share_link(document, expiration_days=7, file_version=PREVIEW, hide_do
     if file_version not in (PREVIEW, ORIGINAL):
         frappe.throw(_("Invalid shared file version."))
 
+    controls = share_controls(max_views, passcode)
     version = _checked_version(sealed, for_update=True)
     original = _original_bytes(version)
     original_allowed = file_version == ORIGINAL and not cint(hide_download_button)
@@ -210,6 +214,7 @@ def create_share_link(document, expiration_days=7, file_version=PREVIEW, hide_do
 
     token = secrets.token_urlsafe(36)
     link = frappe.get_doc({
+        **controls,
         "doctype": DOCTYPE,
         "document": parent.name,
         "owner": creator,
@@ -228,7 +233,10 @@ def create_share_link(document, expiration_days=7, file_version=PREVIEW, hide_do
     finally:
         _LINK_INSERT.reset(write)
     _audit(parent, link.name)
-    return frappe._dict(name=link.name, url=_share_url(token), expires_at=link.expires_at)
+    return frappe._dict(
+        name=link.name, url=_share_url(token), expires_at=link.expires_at,
+        max_views=controls["max_views"], has_passcode=bool(controls.get("passcode_hash")),
+    )
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -236,13 +244,16 @@ def get_share_links(document):
     parent = frappe.get_doc(c.DOCUMENT, document)
     if not _can_manage(parent, frappe.session.user):
         _denied()
-    return frappe.get_all(
+    rows = frappe.get_all(
         DOCTYPE,
         filters={"document": parent.name, REVISION_FIELD: ["is", "set"]},
         fields=["name", "expires_at", "file_version", "hide_download_button", "enabled", "creation", "owner",
-                REVISION_FIELD],
+                REVISION_FIELD, "access_count", "max_views", "last_accessed_at", "passcode_hash"],
         order_by="creation desc",
     )
+    for row in rows:
+        row["has_passcode"] = bool(row.pop("passcode_hash", None))
+    return rows
 
 
 @frappe.whitelist(methods=["POST"])

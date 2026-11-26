@@ -28,6 +28,12 @@ Open **Documents** in Desk at `/app/document-management-console`. Project, task,
 
 Use **Document Management Settings** to set a general link rule or a rule for an individual DocType. The default requires read access and allows submitted targets.
 
+## Folder ingestion
+
+In **Document Management Settings**, enable **Folder Ingestion** and set the input folder. Select an enabled Dinext DMS editor in **Default Ingestion Owner**. Give that user access to the destination category and set a default company they can use. Choose a default category or map subfolders to categories. The category determines the document mode.
+
+The worker creates a working revision under the selected owner and moves the file to the done folder. If the owner, category or company is unavailable, the worker moves the file and an error note to the error folder. With the same owner and destination settings, retrying an unchanged file from its original path reuses the revision.
+
 ## Semantic search and document chat
 
 Open **Document Management Settings** and enable **Enable Semantic Search (AI/FAISS)** for search and chat. Select **OpenAI Compatible** for **Chat Provider** and **Embedding Provider**. Enter `https://ai.api.cloud.yandex.net/v1` in **Chat Endpoint** and **Embedding Endpoint**.

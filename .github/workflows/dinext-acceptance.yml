@@ -71,6 +71,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/dms-install-results"
           bash scripts/install.sh "$RUNNER_TEMP/dinext-dms-bench" ci.test |& tee "$RUNNER_TEMP/dms-install-results/install.log"
+      - name: Upgrade a standalone document and its original from 2221535
+        run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench"
       - name: Verify DMS tests and recovery
         run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -25,6 +25,13 @@ for _chat_type in ("Dinext Chat Session", "Dinext Chat Message"):
     permission_query_conditions[_chat_type] = "dinext_dms.access.hide_internal"
 
 document_management_disable_standalone_ai = True
+document_management_excluded_index_doctypes = [
+    "Dinext Document", "Dinext Document Revision", "Dinext Document Version", "Dinext Document Tag",
+    "Dinext Document Reference", "Dinext Chat Session", "Dinext Chat Message", "Dinext DMS Link Rule",
+]
+document_management_archive_checks = ["dinext_dms.integrity.check_managed_archive"]
+document_management_folder_ingestion = "dinext_dms.lifecycle.ingest_folder_file"
+document_management_reminder_permission = {"dinext_dms": "dinext_dms.lifecycle.can_receive_reminder"}
 
 workflow_approval_lock_dependencies = ["dinext_dms.approvals.lock_dependencies"]
 workflow_approval_domain_handlers = {
@@ -50,6 +57,8 @@ doc_events["Document Management Settings"] = {
 doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
 
 
+doctype_js = {"Document Management Settings": "public/js/document_management_settings.js"}
+
 page_js = {
     "document-management-console": "public/js/document_console.js",
     "document-chat": "public/js/document_chat.js",
@@ -58,6 +67,8 @@ page_js = {
 dinext_settings_workspace_children = ["Document Management"]
 app_include_js = ["/assets/dinext_dms/js/document_navigation.js"]
 override_whitelisted_methods = {
+    "document_management.frappe_document_management.utils.file_crypto.enqueue_encrypt_existing_documents":
+        "dinext_dms.integrity.enqueue_encrypt_existing_documents",
     "frappe.client.validate_link": "dinext_dms.link_permissions.validate_link",
     "frappe.desk.search.get_link_title": "dinext_dms.link_permissions.get_link_title",
     "frappe.desk.search.search_link": "dinext_dms.link_permissions.search_link",
@@ -78,4 +89,6 @@ document_management_guest_share_resolver = {"dinext_dms": "dinext_dms.sharing.re
 after_request = [
     "document_management.frappe_document_management.utils.document_sharing.set_guest_share_page_headers",
 ]
-scheduler_events = {"hourly": ["dinext_dms.portability.cleanup_expired_packages"]}
+scheduler_events = {
+    "hourly": ["dinext_dms.portability.cleanup_expired_packages", "dinext_dms.processing.recover_stale_versions"],
+}

@@ -40,6 +40,32 @@
             });
         }
 
+        async exportSession() {
+            const name = this.session?.name;
+            if (!name) return;
+            await this.openSession(name);
+            if (this.session?.name === name) super.exportSession();
+        }
+
+        async copyMessage(message) {
+            const current = await this.call('get_message', {message: message.name});
+            if (current.status === 'Completed') super.copyMessage(current);
+        }
+
+        async retryMessage(messageName) {
+            const name = this.session?.name;
+            if (!name) return;
+            await this.openSession(name);
+            if (this.session?.name === name && this.messages.has(messageName)) super.retryMessage(messageName);
+        }
+
+        onPageHide() {
+            super.onPageHide();
+            this.messages.clear();
+            this.session = null;
+            this.wrapper.find('#chat-messages, #active-filters, #chat-title, #session-list').empty();
+        }
+
         async createSession() {
             const result = await this.call('open_session');
             await frappe.set_route(...result.route);

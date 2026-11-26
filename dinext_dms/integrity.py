@@ -44,3 +44,77 @@ def verify_recovery():
             if row.revision and frappe.db.get_value(c.REVISION, row.revision, "document") != name:
                 issues.append({"reference": row.name, "check": "pinned revision"})
     return {"sealed_revisions": count, "issues": issues}
+
+
+def _managed_files():
+    for version in frappe.get_all(c.VERSION, fields=["name", "document", "file_checksum", "preview_checksum"]):
+        for kind, digest in (("original", version.file_checksum), ("preview", version.preview_checksum)):
+            if digest:
+                yield version, kind, digest
+
+
+def check_managed_archive():
+    from document_management.frappe_document_management.utils import file_crypto
+    from dinext_dms.storage import read_verified_blob
+
+    recovery = verify_recovery()
+    issues = []
+    for issue in recovery["issues"]:
+        issues.append({**issue, "severity": "error", "code": "managed_revision", "message": issue["check"]})
+    encrypt = file_crypto.file_encryption_enabled()
+    for record, kind, digest in _managed_files():
+        details = {"document": record.document, "version": record.name, "field": kind}
+        try:
+            _content, encoded = read_verified_blob(record.name, kind, digest)
+            if encrypt and not encoded:
+                issues.append({**details, "severity": "warning", "code": "unencrypted_file",
+                                         "message": frappe._("File is stored without encryption.")})
+        except (OSError, frappe.DoesNotExistError, frappe.ValidationError):
+            issues.append({**details, "severity": "error", "code": "managed_file_integrity",
+                                     "message": frappe._("Document content failed its integrity check.")})
+    return {
+        "documents_checked": frappe.db.count(c.DOCUMENT, {c.OWNER_FIELD: c.PROVIDER}),
+        "versions_checked": frappe.db.count(c.VERSION),
+        "issues": issues,
+    }
+
+
+def encrypt_existing_documents():
+    from frappe.utils.synchronization import filelock
+
+    with filelock("dinext-dms-existing-file-encryption"):
+        return _encrypt_existing_documents()
+
+
+def _encrypt_existing_documents():
+    from document_management.frappe_document_management.utils import file_crypto
+    from dinext_dms.storage import _blob_path, _raw_checksum, read_blob
+
+    result = file_crypto.encrypt_existing_documents()
+    if result.get("disabled"):
+        return result
+    for record, kind, digest in _managed_files():
+        try:
+            path = _blob_path(record.name, kind, digest)
+            if _raw_checksum(path) == digest:
+                changed = file_crypto.encrypt_path_at_rest(path, known_plaintext=True)
+            else:
+                read_blob(record.name, kind, digest)
+                changed = False
+            result["encrypted" if changed else "skipped"] += 1
+        except (OSError, frappe.DoesNotExistError, frappe.ValidationError):
+            result["failed"] += 1
+            frappe.log_error(title="DMS revision encryption", message=frappe.get_traceback())
+    return result
+
+
+@frappe.whitelist(methods=["POST"])
+def enqueue_encrypt_existing_documents():
+    from document_management.frappe_document_management.utils.file_crypto import file_encryption_enabled
+
+    frappe.only_for("System Manager")
+    if not file_encryption_enabled():
+        frappe.throw(frappe._("Enable file encryption at rest in Document Management Settings first."))
+    job = frappe.enqueue(encrypt_existing_documents, queue="long", timeout=7200, enqueue_after_commit=True,
+                         job_id="dinext-dms-encrypt-existing", deduplicate=True)
+    return {"job_id": getattr(job, "id", None)}

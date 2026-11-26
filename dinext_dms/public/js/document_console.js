@@ -4,9 +4,12 @@
 	const api = (name, args, type) => request("api", name, args, type);
 	const consoleRequest = (name, args, type) => request("console", name, args, type);
 
-	function documentUrl(name) {
-		const url = "/app/document-management-console";
-		return name ? url + "?" + new URLSearchParams({ document: name }) : url;
+	function documentUrl(name, revision, page) {
+		const params = {};
+		if (name) params.document = name;
+		if (revision) params.revision = revision;
+		if (page) params.page = page;
+		return frappe.document_management.helpers.desk_page_url("document-management-console", params);
 	}
 
 	function revisionUrl(revision, representation) {
@@ -24,7 +27,10 @@
 			document_name: revision.title,
 			document_code: revision.document_number,
 			document_date: revision.document_date,
+			search_excerpt: revision.snippet,
 			category: document.category,
+			expiry_date: document.expiry_date,
+			review_date: document.review_date,
 			company: document.company,
 			status: revision.state,
 			version: revision.number,
@@ -85,48 +91,139 @@
 			fields.push({ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") });
 		}
 		fields.push({ fieldtype: "HTML", fieldname: "original" });
-		let requestId = crypto.randomUUID();
+		const requests = new Map();
 		const dialog = showDialog(existing ? __("New Revision") : __("New Document"), fields, __("Save Draft"),
 			async (values) => {
-				const payload = new FormData();
-				for (const name of ["title", "document_number", "category", "company", "primary_doctype", "primary_name"]) {
-					if (values[name]) payload.set(name, values[name]);
-				}
-				if (existing) {
-					payload.set("document", existing.name);
-				} else {
-					payload.set("management_mode", settings.categories.find((item) => item.name === values.category).mode);
-				}
-				if (values.reuse_original && reference) {
-					payload.set("reuse_revision", reference.name);
-				} else if (file.files.length) {
-					payload.set("file", file.files[0]);
-				} else {
+				const files = values.reuse_original && reference ? [null] : Array.from(file.files);
+				if (!files.length) {
 					frappe.msgprint(__("Select an original file."));
 					return false;
 				}
-				payload.set("operation_id", requestId);
-				const response = await fetch("/api/method/dinext_dms.api.ingest", {
-					method: "POST", headers: { "X-Frappe-CSRF-Token": frappe.csrf_token }, body: payload,
-				});
-				const result = await response.json();
-				if (!response.ok || !result.message?.document) {
-					frappe.msgprint(__("The original could not be saved. Check the file and your access."));
+				let lastSaved;
+				const failed = [];
+				for (const original of files) {
+					let item = requests.get(original);
+					if (item?.saved) {
+						lastSaved = item.saved;
+						continue;
+					}
+					const metadata = {
+						title: files.length === 1 ? values.title : original.name.replace(/\.[^.]+$/, ""),
+						document_number: files.length === 1 ? values.document_number || "" : "",
+					};
+					if (existing) {
+						metadata.document = existing.name;
+					} else {
+						Object.assign(metadata, {
+							category: values.category, company: values.company,
+							primary_doctype: values.primary_doctype || "", primary_name: values.primary_name || "",
+							management_mode: settings.categories.find(({ name }) => name === values.category).mode,
+						});
+					}
+					if (!original) metadata.reuse_revision = reference.name;
+					const signature = JSON.stringify(metadata);
+					if (!item || item.signature !== signature) {
+						item = { signature, id: crypto.randomUUID() };
+						requests.set(original, item);
+					}
+					const payload = new FormData();
+					for (const [fieldname, value] of Object.entries(metadata)) payload.set(fieldname, value);
+					if (original) payload.set("file", original);
+					payload.set("operation_id", item.id);
+					try {
+						const response = await fetch("/api/method/dinext_dms.api.ingest", {
+							method: "POST", headers: { "X-Frappe-CSRF-Token": frappe.csrf_token }, body: payload,
+						});
+						const result = await response.json();
+						if (!response.ok || !result.message?.document) throw new Error();
+						lastSaved = item.saved = result.message;
+					} catch {
+						failed.push(original?.name || reference.title);
+					}
+				}
+				if (failed.length) {
+					status.textContent = __("Could not save {0}. Check the files and try again.", [failed.join(", ")]);
 					return false;
 				}
-				await afterSave(result.message.document, result.message.name);
+				if (files.length > 1) {
+					frappe.show_alert({ message: __("Uploaded {0} documents", [files.length]), indicator: "green" });
+				}
+				await afterSave(lastSaved.document, lastSaved.name);
 			},
 		);
 		const label = document.createElement("label");
 		label.className = "control-label";
-		label.textContent = __("Original File");
+		label.textContent = existing ? __("Original File") : __("Original files");
 		const file = document.createElement("input");
 		file.type = "file";
+		file.multiple = !existing;
 		file.className = "form-control input-with-feedback";
 		file.accept = ".pdf,.docx,.xlsx,.pptx,.jpg,.jpeg,.png,.tif,.tiff,.txt";
+		const status = document.createElement("p");
+		status.setAttribute("role", "status");
+		file.addEventListener("change", () => {
+			const batch = file.files.length > 1;
+			dialog.set_df_property("title", "reqd", !batch);
+			for (const name of ["title", "document_number"]) dialog.set_df_property(name, "hidden", batch);
+			if (!batch && file.files[0] && !dialog.get_value("title")) {
+				dialog.set_value("title", file.files[0].name.replace(/\.[^.]+$/, ""));
+			}
+			status.textContent = batch ? __("Each file will become a separate draft named after the file.") : "";
+		});
 		label.append(file);
-		dialog.fields_dict.original.$wrapper.get(0).append(label);
-		dialog.$wrapper.on("change", () => { requestId = crypto.randomUUID(); });
+		dialog.fields_dict.original.$wrapper.get(0).append(label, status);
+		dialog.show();
+	}
+
+	function quickEdit(detail, revision, afterSave) {
+		const editable = detail.can_revise && detail.effective?.name === revision.name;
+		const dateFields = [
+			{ fieldname: "expiry_date", label: __("Expiry Date") },
+			{ fieldname: "review_date", label: __("Review Date") },
+		];
+		const fields = [
+			{ fieldtype: "Data", fieldname: "title", label: __("Title"), default: revision.title,
+				reqd: editable, read_only: !editable },
+			{ fieldtype: "Data", fieldname: "document_number", label: __("Document Number"),
+				default: revision.document_number, read_only: !editable },
+			...dateFields.map((field) => ({ ...field, fieldtype: "Date", default: detail[field.fieldname] })),
+		];
+		let help = __("Changing the title or number creates a working revision from this original.");
+		if (!editable) {
+			help = detail.working ? __("Finish the working revision or discard its draft before changing the title or number.")
+				: __("Select the effective revision to change its title or number.");
+		}
+		fields.push({ fieldtype: "HTML", fieldname: "revision_help" });
+		let operationId, previousValues;
+		const dialog = showDialog(__("Quick Edit"), fields, __("Save"), async (values) => {
+			const changes = {};
+			for (const { fieldname } of dateFields) {
+				const value = values[fieldname] || "";
+				if (value !== (detail[fieldname] || "")) changes[fieldname] = value;
+			}
+			for (const field of ["title", "document_number"]) {
+				const value = values[field] || "";
+				if (editable && value !== (revision[field] || "")) changes[field] = value;
+			}
+			if (!Object.keys(changes).length) return;
+			const signature = JSON.stringify(changes);
+			if (signature !== previousValues) {
+				previousValues = signature;
+				operationId = crypto.randomUUID();
+			}
+			const result = await consoleRequest("quick_edit", {
+				document: detail.name, revision: revision.name, operation_id: operationId, ...changes,
+			}, "POST");
+			await afterSave(result.document, result.revision);
+		});
+		dialog.fields_dict.revision_help.$wrapper.text(help);
+		if (!editable) {
+			const target = detail.working || detail.effective;
+			if (target) {
+				dialog.set_secondary_action_label(detail.working ? __("Open working revision") : __("Open effective revision"));
+				dialog.set_secondary_action(() => { dialog.hide(); return afterSave(detail.name, target.name); });
+			}
+		}
 		dialog.show();
 	}
 
@@ -211,6 +308,7 @@
 		if (revision.can_register) add("register", __("Register"), "fa-archive", mutate("register_archive_revision"));
 		if (revision.can_submit) add("review", __("Request Review"), "fa-paper-plane-o", mutate("request_review"));
 		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-files-o", () => upload(settings, detail, afterSave));
+		if (detail.can_edit_tags) add("quick-edit", __("Quick Edit"), "fa-pencil", () => quickEdit(detail, revision, afterSave));
 		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail, afterSave));
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
 			add("retry-processing", __("Retry Processing"), "fa-refresh", mutate("retry_processing"));
@@ -237,11 +335,8 @@
 	}
 
 	async function prepare() {
-		await loadScript("/assets/dinext_dms/js/native_features.js");
 		await Promise.all([
-			window.Vue?.compile || loadScript("/assets/frappe/node_modules/vue/dist/vue.global.prod.js"),
-			window.LoanManagerPdfSearchViewer?.version === "5.7.284-9" ||
-				loadScript("/assets/document_management/js/pdf_search_viewer.v5_7_284_9.js"),
+			loadScript("/assets/dinext_dms/js/native_features.js"),
 			frappe.require(["/assets/dinext_dms/css/document_console.css", "/assets/dinext_dms/js/target_picker.js"]),
 		]);
 	}
@@ -467,7 +562,8 @@
 		return { anchor, target, button, controlsId, expanded, smallScreen, label, toggleSearch };
 	}
 
-	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen, manage_share_links }) {
+	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
+		sort_by, current_page, total_documents, has_more, page_size, manage_share_links }) {
 		const { computed, ref } = Vue;
 		const defaultFilters = {
 			scope: "effective", company: "", my_approvals: false,
@@ -477,7 +573,6 @@
 		const detail = ref(null);
 		const revision = ref("");
 		const start = ref(0);
-		const next = ref(null);
 		const blocked = ref(false);
 		const listError = ref("");
 		const detailError = ref("");
@@ -504,6 +599,7 @@
 				scope: filters.scope,
 				my_approvals: filters.my_approvals,
 				view_mode: view_mode.value,
+				sort_by: sort_by.value,
 			};
 		}
 
@@ -518,7 +614,9 @@
 			loading.value = false;
 			documents.value = [];
 			start.value = 0;
-			next.value = null;
+			current_page.value = 1;
+			has_more.value = false;
+			total_documents.value = 0;
 			listError.value = __("One or more saved filters are unavailable.");
 		}
 
@@ -544,12 +642,16 @@
 					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
 				});
 				start.value = offset;
-				next.value = result.next;
+				current_page.value = Math.floor(offset / page_size) + 1;
+				has_more.value = result.next != null;
+				total_documents.value = !offset && !has_more.value ? documents.value.length : null;
 			} catch {
 				if (requestId !== listRequest) return;
 				documents.value = [];
 				start.value = 0;
-				next.value = null;
+				current_page.value = 1;
+				has_more.value = false;
+				total_documents.value = 0;
 				listError.value = __("Failed to load documents. Please try again.");
 			} finally {
 				if (requestId === listRequest) loading.value = false;
@@ -561,9 +663,10 @@
 			return fetchDocuments();
 		}
 
-		function loadFromConsole() {
+		function loadFromConsole(resetPage) {
 			if (blocked.value && blockedFilterState === sharedFilterState()) return;
-			return changeFilters();
+			blocked.value = false;
+			return fetchDocuments(resetPage ? 0 : (current_page.value - 1) * page_size);
 		}
 
 		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
@@ -574,14 +677,8 @@
 			const page = Number(new URLSearchParams(window.location.search).get("page"));
 			if (Number.isInteger(page) && page > 0) chosen.search_page = page;
 
-			const previous = selected_doc.value;
-			if (previous?.document_download && chosen.document_download !== previous.document_download) {
-				// The PDF viewer reads its source when mounted.
-				previous.document_file = null;
-				await Vue.nextTick();
-				if (selected_doc.value !== previous || currentRevision.value?.name !== chosen.revision) return;
-			}
 			selected_doc.value = chosen;
+			setDocumentUrl(chosen.name, chosen.revision, chosen.search_page);
 		}
 
 		async function loadDocument(name, revisionName) {
@@ -598,8 +695,8 @@
 				if (!response.ok) throw new Error("Document unavailable");
 				const { message: result } = await response.json();
 				if (requestId !== detailRequest) return;
-				const chosen = result.history.find(({ name }) => name === revisionName) ||
-					result.effective || result.working || result.history[0];
+				const chosen = revisionName ? result.history.find(({ name }) => name === revisionName)
+					: result.effective || result.working || result.history[0];
 				if (!chosen) throw new Error("Revision unavailable");
 				detail.value = result;
 				revision.value = chosen.name;
@@ -609,8 +706,8 @@
 			}
 		}
 
-		function setDocumentUrl(name) {
-			const url = documentUrl(name);
+		function setDocumentUrl(name, revisionName, page) {
+			const url = documentUrl(name, revisionName, page);
 			if (window.location.pathname + window.location.search !== url) {
 				window.history.replaceState(window.history.state, "", url);
 			}
@@ -618,13 +715,13 @@
 
 		function selectDocument(document, revisionName = document?.revision) {
 			if (trashMode.value && document) return tools.trashActions(document);
-			setDocumentUrl(document?.name);
+			setDocumentUrl(document?.name, revisionName);
 			return loadDocument(document?.name, revisionName);
 		}
 
 		async function afterSave(name, revisionName) {
 			if (window.location.pathname !== documentUrl()) return;
-			setDocumentUrl(name);
+			setDocumentUrl(name, revisionName);
 			await Promise.all([loadDocument(name, revisionName), fetchDocuments(start.value)]);
 		}
 
@@ -691,6 +788,7 @@
 
 		function resetFilters() {
 			viewName.value = "";
+			sort_by.value = "modified_desc";
 			Object.assign(filters, defaultFilters, { search: "", categories: [], tags: [] });
 			changeFilters();
 		}
@@ -712,6 +810,7 @@
 				scope: values.scope, company: values.company || "", my_approvals: values.my_approvals === true,
 			});
 			view_mode.value = values.view_mode;
+			sort_by.value = values.sort_by || "modified_desc";
 			changeFilters();
 		}
 
@@ -767,7 +866,7 @@
 			trashMode.value = false;
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
-			const revisionName = name === selected_doc.value?.name ? revision.value : null;
+			const revisionName = params.get("revision") || (name === selected_doc.value?.name ? revision.value : null);
 			void loadSettings();
 			void fetchViews();
 			void fetchDocuments(start.value);
@@ -775,7 +874,7 @@
 		}
 
 		function copyLink() {
-			const link = window.location.origin + documentUrl(selected_doc.value.name);
+			const link = window.location.origin + documentUrl(selected_doc.value.name, revision.value, selected_doc.value.search_page);
 			navigator.clipboard.writeText(link).then(() => {
 				frappe.show_alert({ message: __("Link copied to clipboard!"), indicator: "green" });
 			}).catch(() => frappe.msgprint(__("Could not copy link.")));
@@ -829,6 +928,11 @@
 				revoke: "dinext_dms.sharing.revoke_share_link",
 			},
 			load_documents: loadFromConsole,
+			sort_disabled: computed(() => trashMode.value || Boolean(semanticMode.value && semanticAvailable.value && filters.search.trim())),
+			show_search_help: () => frappe.msgprint({
+				title: __("Search documents"),
+				message: __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
+			}),
 			select_document: selectDocument,
 			on_show: onShow,
 			hide_empty_state: computed(() => !!listError.value),
@@ -930,12 +1034,7 @@
 					</div>
 					<div v-if="detailError" class="alert alert-warning" role="status">{{ detailError }}</div>
 				`, { listError, detailError, blocked, resetFilters }),
-				list_footer: component(`
-					<div v-if="!loading && (start || next !== null)" class="managed-pagination">
-						<button class="btn btn-default btn-sm" :disabled="!start" @click="fetchDocuments(Math.max(0, start - 25))">{{ text.previous }}</button>
-						<button class="btn btn-default btn-sm" :disabled="next === null" @click="fetchDocuments(next)">{{ text.next }}</button>
-					</div>
-				`, { loading, start, next, fetchDocuments }),
+
 				row_indicator: {
 					...component(`
 						<img v-if="view_mode === 'grid' && document.thumbnail_url && document.thumbnail_url !== failedThumbnail"
@@ -1048,5 +1147,5 @@
 	}
 
 	frappe.provide("frappe.document_management");
-	frappe.document_management.console_adapter = { prepare, setup };
+	frappe.document_management.console_adapter = { prepare, setup, page_size: 25 };
 })();

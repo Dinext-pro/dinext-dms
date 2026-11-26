@@ -1,7 +1,10 @@
+from unittest import TestCase
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import console
+from dinext_dms import catalog, console
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
@@ -41,6 +44,48 @@ class TestConsole(FrappeTestCase):
         )
         register_archive(revision.name, frappe.generate_hash(length=20))
         return revision
+
+    def test_sorted_pages_use_visible_revision_metadata_and_stable_ties(self):
+        tag = self.make_tag()
+        revisions = [self.make_document() for _ in range(3)]
+        for revision, title in zip(revisions, ["Alpha", "Alpha", "Zulu"], strict=True):
+            console.update_tags(revision.document, add=[tag])
+            ingest(
+                title=title, filename="revision.txt", content=title.encode(),
+                operation_id=frappe.generate_hash(length=20), document=revision.document,
+            )
+        ids = sorted(item.document for item in revisions[:2]) + [revisions[2].document]
+        selected = {"scope": "working", "sort_by": "title_asc", "tags": [tag]}
+        with patch.object(catalog, "PAGE_SIZE", 2):
+            first = console.list_documents(selected)
+            self.assertEqual(first["next"], 2)
+            second = console.list_documents(selected, start=first["next"])
+            self.assertIsNone(second["next"])
+            self.assertEqual([row["document"] for row in first["items"] + second["items"]], ids)
+            frappe.set_user(READER)
+            self.assertEqual(console.list_documents(selected)["items"], [])
+
+    def test_quick_edit_creates_one_working_revision_and_preserves_the_sealed_original(self):
+        effective = self.make_document()
+        original_title, original_hash = effective.title, effective.content_fingerprint
+        args = dict(document=effective.document, revision=effective.name, title="Revised title",
+                    document_number="UP-42", expiry_date="2032-04-15", operation_id=frappe.generate_hash(length=20))
+        first = console.quick_edit(**args)
+        self.assertEqual(console.quick_edit(**args), first)
+        self.assertNotEqual(first["revision"], effective.name)
+        effective.reload()
+        self.assertEqual((effective.title, effective.content_fingerprint), (original_title, original_hash))
+        detail = console.get_document(effective.document)
+        self.assertEqual(detail["effective"]["name"], effective.name)
+        self.assertEqual(detail["working"]["document_number"], "UP-42")
+        self.assertEqual(str(detail["expiry_date"]), "2032-04-15")
+        with self.assertRaises(frappe.ValidationError):
+            console.quick_edit(**{**args, "title": "Other title", "operation_id": frappe.generate_hash(length=20)})
+        console.quick_edit(effective.document, first["revision"], review_date="2032-03-15")
+        self.assertEqual(str(console.get_document(effective.document)["expiry_date"]), "2032-04-15")
+        frappe.set_user(READER)
+        with self.assertRaises(frappe.PermissionError):
+            console.quick_edit(effective.document, effective.name, expiry_date="")
 
     def test_tags_match_all_and_mutation_requires_edit_access(self):
         first_tag, second_tag = self.make_tag(), self.make_tag()
@@ -114,3 +159,8 @@ class TestConsole(FrappeTestCase):
         with self.assertRaises(frappe.DoesNotExistError):
             console.get_document(revision.document)
         self.assertNotIn(missing_project, str(frappe.local.message_log))
+
+class TestConsoleFilterDefaults(TestCase):
+    def test_older_saved_views_keep_default_sort_and_new_views_keep_their_sort(self):
+        self.assertEqual(console._filters({"view_mode": "list"}).get("sort_by"), "modified_desc")
+        self.assertEqual(console._filters({"sort_by": "title_asc"}).get("sort_by"), "title_asc")

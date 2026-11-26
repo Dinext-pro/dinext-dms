@@ -37,9 +37,10 @@ bench --site "$site" backup --with-files --ignore-backup-conf \
     --backup-path-conf "$backup/site-config.json"
 tar -czf "$backup/dinext-dms.tar.gz" -C "sites/$site/private" dinext_dms
 
-bench new-site "$restored" --db-host 127.0.0.1 --mariadb-user-host-login-scope '%' \
+bench new-site "$restored" --db-host "${DINEXT_DMS_DB_HOST:-127.0.0.1}" --db-port "${DINEXT_DMS_DB_PORT:-3306}" \
+    --db-root-username "${DINEXT_DMS_DB_ROOT_USERNAME:-root}" --mariadb-user-host-login-scope '%' \
     --db-root-password "$DINEXT_DMS_DB_ROOT_PASSWORD" --admin-password "$DINEXT_DMS_ADMIN_PASSWORD"
-bench --site "$restored" restore "$backup/database.sql.gz" --db-root-password "$DINEXT_DMS_DB_ROOT_PASSWORD" \
+bench --site "$restored" restore "$backup/database.sql.gz" --db-root-username "${DINEXT_DMS_DB_ROOT_USERNAME:-root}" --db-root-password "$DINEXT_DMS_DB_ROOT_PASSWORD" \
     --with-public-files "$backup/public-files.tar" --with-private-files "$backup/private-files.tar"
 tar -xzf "$backup/dinext-dms.tar.gz" -C "sites/$restored/private" --no-same-owner
 bench --site "$restored" execute dinext_dms.integrity.verify_recovery | tee "$results/recovery.json"
