@@ -62,7 +62,8 @@ describe("Dinext document actions in the native console", () => {
 		cy.wait("@dinextList").its("response.statusCode").should("eq", 200);
 
 		cy.get('.paperless-toolbar select[data-fieldname="scope"]').should("be.visible");
-		cy.get('.paperless-toolbar button[aria-label="My Approvals"]').should("be.visible");
+		const queueLabel = Cypress.env("dmsPersonalQueueLabel") || "My Approvals";
+		cy.get('.paperless-toolbar button[aria-label="' + queueLabel + '"]').should("be.visible");
 		cy.get(".statuses-dropdown-btn").should("not.exist");
 		cy.get(".paperless-toolbar .btn-upload").should("contain", "New Document");
 		cy.get("@standaloneList.all").should("have.length", 0);
@@ -84,7 +85,7 @@ describe("Dinext document actions in the native console", () => {
 
 	it("registers a document in the archive and finds it from the console", () => {
 		const title = "Archive console " + Date.now();
-		newDraft(title, archive);
+		newDraft(title, archive, fixture.project);
 		cy.get(sidebar).find('button[aria-label="Register"]').click();
 		cy.get(revision).should("contain", "Effective Revision").and("contain", "Revision 1 · Registered");
 		cy.get(sidebar).find('a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {

@@ -82,17 +82,28 @@ describe("Upstream console with managed revisions", () => {
 			expect(requests.every(({ response }) => response?.statusCode === 200)).to.equal(true);
 			expect(new Set(requests.map(({ response }) => response.body.message.document)).size).to.equal(26);
 		});
+		cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*", (request) => {
+			const { query, sort_by, scope } = JSON.parse(request.query.filters);
+			if (query === prefix && sort_by === "title_asc" && scope === "working") {
+				request.alias = Number(request.query.start) === 25 ? "secondPage" : "firstPage";
+			}
+		});
+		const waitForPage = (alias) => cy.wait(alias, { responseTimeout: 120000 })
+			.its("response.statusCode").should("equal", 200);
 		cy.get(sidebar + " .btn-close-sidebar").click();
 		cy.get(".paperless-toolbar .search-box input").focus().type(prefix);
 		cy.get('.paperless-toolbar select[data-fieldname="scope"]').select("working");
 		cy.get('.paperless-toolbar select[aria-label="Sort"]').select("title_asc");
+		waitForPage("@firstPage");
 		const titles = ".paperless-card .doc-title";
 		cy.get(titles).should("have.length", 25).should(($cards) => {
 			Array.from($cards).forEach((card, i) => expect(card.innerText).to.include(names[i]));
 		});
 		cy.contains("nav button", "Next").click();
+		waitForPage("@secondPage");
 		cy.get(titles).should("have.length", 1).and("contain.text", names[25]);
 		cy.contains("nav button", "Previous").click();
+		waitForPage("@firstPage");
 		cy.get(titles).first().should("contain.text", names[0]);
 	});
 

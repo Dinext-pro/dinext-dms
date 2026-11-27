@@ -14,7 +14,7 @@ function openRevision(document) {
 }
 
 describe("Document sidebar workflow actions", () => {
-	it("shows two styled text actions with the three document tools on the right in both themes", () => {
+	it("shows styled workflow buttons and the reviewer’s document tools on the right in both themes", () => {
 		openRevision(Cypress.env("dmsSidebarApprove"));
 		cy.get(footer).find(voteButtons).should("have.length", 2);
 		for (const theme of ["light", "dark"]) {
@@ -33,7 +33,7 @@ describe("Document sidebar workflow actions", () => {
 			cy.get(footer).find(".dms-sidebar-utilities").should(($tools) => {
 				const buttons = [...$tools.find("button, a")];
 				expect(buttons.map((item) => item.getAttribute("aria-label"))).to.deep.equal([
-					"Add Reference", "Copy Link", "Download Original File",
+					"Chat with Documents", "Export ZIP", "Copy Link", "Download Original File",
 				]);
 				expect(buttons.every((item) => !item.textContent.trim())).to.equal(true);
 				const bounds = buttons.at(-1).getBoundingClientRect();
@@ -51,7 +51,8 @@ describe("Document sidebar workflow actions", () => {
 			const actions = $footer.find("button, a");
 			const utilities = [...$footer.find(".dms-sidebar-utilities button, .dms-sidebar-utilities a")];
 			expect(utilities.map((item) => item.getAttribute("aria-label"))).to.include.members([
-				"New Revision", "Edit Tags", "Add Reference", "Copy Link", "Download Original File",
+				"New Revision", "Quick Edit", "Edit Tags", "Chat with Documents", "Export ZIP",
+				"Add Reference", "Copy Link", "Download Original File",
 			]);
 			expect(utilities).to.have.length(actions.length);
 			const right = $footer[0].getBoundingClientRect().right;

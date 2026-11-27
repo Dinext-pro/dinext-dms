@@ -31,6 +31,11 @@ export function visitDesk(path) {
 	});
 }
 
+export function expandDesktopSearch() {
+	cy.get(".paperless-toolbar .search-box input").focus();
+	return cy.get(".paperless-toolbar").should("have.attr", "data-dms-search-open", "true");
+}
+
 export function selectDeskLink(selector, value) {
 	cy.get(selector).find("input").clear().type(value, { parseSpecialCharSequences: false });
 	return cy.get(selector).find(".awesomplete [role='option']")

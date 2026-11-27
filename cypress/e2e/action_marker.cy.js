@@ -1,4 +1,4 @@
-import { login, visitDesk } from "../support/desk";
+import { expandDesktopSearch, login, visitDesk } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
 const reviewer = Cypress.env("dmsApprovalReviewer") || "localhost-dms-reviewer1@example.test";
@@ -23,6 +23,7 @@ describe("Personal workflow marker in the document list", () => {
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
 			cy.get("html").should("have.attr", "data-theme", theme);
 			for (const [view, selector] of layouts) {
+				expandDesktopSearch();
 				cy.get(`.view-toggles button[title="${view}"]`).click();
 				cy.contains(selector, title).find(marker)
 					.should("be.visible").and("contain.text", "Your action required").click();

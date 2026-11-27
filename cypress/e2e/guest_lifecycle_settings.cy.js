@@ -128,7 +128,9 @@ describe("DMS guest access, document dates and maintenance", () => {
 		});
 	});
 
-	it("shows the maintenance commands configured for this site", () => {
+	it("runs the archive sanity check from Maintenance and displays the reported counts", () => {
+		const method = "**/api/method/document_management.frappe_document_management.utils.archive_sanity.run_document_archive_sanity_check";
+		cy.intercept("POST", method).as("archiveSanity");
 		visitDesk("/app/document-management-settings");
 		cy.window().should((win) => expect(win.cur_frm?.doctype).to.equal("Document Management Settings"))
 			.then((win) => {
@@ -137,9 +139,37 @@ describe("DMS guest access, document dates and maintenance", () => {
 				cy.get(group).find("button[data-toggle=dropdown]").should("be.visible").click();
 				cy.get(group).find(".dropdown-menu.show").within(() => {
 					cy.contains("a", t("Check System Health")).should("be.visible");
-					cy.contains("a", t("Run Archive Sanity Check")).should("be.visible");
 					cy.contains("a", t("Encrypt Existing Files"))
 						.should(Number(win.cur_frm.doc.enable_file_encryption) ? "be.visible" : "not.exist");
+					cy.contains("a", t("Run Archive Sanity Check")).should("be.visible").click();
+				});
+				cy.wait("@archiveSanity", { responseTimeout: 120000, log: false }).then(({ response }) => {
+					expect(response.statusCode).to.equal(200);
+					const { documents_checked, versions_checked, counts, issues, ok } = response.body.message;
+					const fields = {
+						"Documents checked": documents_checked, "Versions checked": versions_checked,
+						"Errors": counts.error, "Warnings": counts.warning,
+					};
+					for (const [label, count] of Object.entries(fields)) {
+						expect(Number.isInteger(count) && count >= 0, label).to.equal(true);
+					}
+					expect(issues).to.have.length(counts.error + counts.warning);
+					expect(ok).to.equal(issues.length === 0);
+					const summary = Object.entries(fields).map(([key, count]) => t(key) + ": " + count).join(" · ");
+					cy.contains(modal + " .modal-title", t("Archive Sanity Check")).closest(".modal").within(() => {
+						cy.get(".msgprint p").first().should(($p) => {
+							expect($p.text().replace(/\s+/g, " ").trim()).to.equal(summary);
+						});
+						if (issues.length) {
+							cy.get(".msgprint tbody tr").should("have.length", Math.min(issues.length, 100))
+								.first().find("td code").should("have.text", issues[0].code);
+						} else {
+							cy.contains(".msgprint .alert-success", t("No archive integrity issues found.")).should("be.visible");
+						}
+					});
+					if (Cypress.env("archiveSanityReport")) {
+						cy.writeFile(Cypress.env("archiveSanityReport"), fields, { log: false });
+					}
 				});
 			});
 	});

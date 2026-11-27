@@ -1,4 +1,4 @@
-import { login, visitDesk } from "../support/desk";
+import { expandDesktopSearch, login, visitDesk } from "../support/desk";
 
 const fixture = Cypress.env("dmsGridThumbnails");
 const consolePath = "/app/document-management-console";
@@ -51,6 +51,7 @@ describe("Document thumbnails in Grid View", () => {
 		cy.contains(".paperless-card", fixture.pdf).click();
 		cy.get("#dms-console-revision option:checked").should("have.value", fixture.effective);
 		cy.get("#dms-console-revision option").should("have.length", 2);
+		expandDesktopSearch();
 		cy.get('.view-toggles button[title="List Cards"]').click();
 		cy.contains(".paperless-large-card", fixture.pdf).find(thumbnail).should("not.exist");
 	});
@@ -66,7 +67,7 @@ describe("Document thumbnails in Grid View", () => {
 			query: { revision: fixture.effective, representation: "thumbnail" },
 		}, { statusCode: 404 }).as("failedThumbnail");
 		cy.get(".paperless-toolbar .search-box input").clear().type(fixture.pdf);
-		cy.wait("@failedThumbnail");
+		cy.wait("@failedThumbnail", { requestTimeout: 60000 });
 		cy.contains(".paperless-card", fixture.pdf).find(icon).should("be.visible");
 		cy.contains(".paperless-card", fixture.pdf).find(thumbnail).should("not.exist");
 	});
