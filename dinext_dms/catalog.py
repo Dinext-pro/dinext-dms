@@ -44,6 +44,7 @@ def revision_view(revision):
         "number": revision.revision_number,
         "document_number": revision.document_number,
         "state": revision.workflow_state,
+        "acknowledgment_state": revision.get(c.ACK_STATE),
         "sealed_at": revision.sealed_at,
     }
 
@@ -215,13 +216,68 @@ def _matching_references(doctype, name):
     return references
 
 
-def _personal_approval_revisions(reference_names=None):
-    from dinext_common.workflow_approval.api import get_my_source_transitions, get_personal_queue
+def personal_revision_transitions(reference_names):
+    from dinext_common.workflow_approval.api import MAX_BULK_DOCUMENTS, get_my_source_transitions
 
-    if reference_names is not None:
-        return set(get_my_source_transitions(c.REVISION, sorted(reference_names)))
-    tasks = get_personal_queue({"reference_doctype": c.REVISION}, fields=("reference_name",))
-    return {task.reference_name for task in tasks}
+    names = list(dict.fromkeys(reference_names))
+    transitions = {}
+    for start in range(0, len(names), MAX_BULK_DOCUMENTS):
+        batch = names[start:start + MAX_BULK_DOCUMENTS]
+        transitions.update(get_my_source_transitions(c.REVISION, batch))
+    return transitions
+
+
+def can_take_sidebar_action(transition, user_roles, *, include_start=False):
+    next_state = transition["next_state"]
+    if next_state == c.ACK_PENDING:
+        return include_start and c.EDITOR in user_roles
+    if next_state == c.ACK_COMPLETED:
+        return c.ACKNOWLEDGER in user_roles
+    return (
+        c.APPROVER in user_roles
+        and transition["action"] != c.REQUEST_REVIEW
+        and next_state not in {c.DRAFT, c.REGISTERED, c.WITHDRAWN}
+    )
+
+
+def _personal_approval_revisions(reference_names=None):
+    from dinext_common.workflow_approval.api import get_personal_queue
+
+    user_roles = roles(frappe.session.user)
+    if reference_names is None:
+        tasks = get_personal_queue({"reference_doctype": c.REVISION}, include_transitions=True)
+        assignments = ((task.reference_name, task.available_transitions) for task in tasks)
+    else:
+        assignments = personal_revision_transitions(sorted(reference_names)).items()
+    return {
+        name for name, actions in assignments
+        if any(can_take_sidebar_action(action, user_roles) for action in actions)
+    }
+
+
+def add_page_actions(items, parents):
+    """Read assignments for the visible documents, including older revisions still awaiting acknowledgment."""
+    if not items:
+        return
+    user = frappe.session.user
+    pending_states = {"review_requested": 1}
+    if c.ACKNOWLEDGER in roles(user):
+        pending_states[c.ACK_STATE] = c.ACK_PENDING
+    candidates = frappe.get_all(
+        c.REVISION, filters={"document": ("in", list(parents))}, or_filters=pending_states,
+        fields=["name", "document", "revision_number"], order_by="revision_number desc, name",
+    )
+    assigned = _personal_approval_revisions({row.name for row in candidates})
+    by_document = {}
+    for row in candidates:
+        if row.name not in assigned:
+            continue
+        revision = frappe.get_doc(c.REVISION, row.name)
+        if revision_allowed(revision, user, parent=parents[row.document]):
+            by_document.setdefault(row.document, []).append(row)
+    for item in items:
+        if matches := by_document.get(item["document"]):
+            item.update(action_revision=matches[0].name, action_revisions=matches)
 
 
 def _ordered_candidates(filters, sort_by, revision_field, start, references, pending):
@@ -303,35 +359,27 @@ def list_documents(
     assigned_by_document = {}
     if my_approvals:
         pending = _personal_approval_revisions()
-        if not pending or scope == "archive":
-            return {"items": [], "next": None}
-        for row in frappe.get_all(
-            c.REVISION, filters={"name": ("in", sorted(pending))}, fields=["name", "document"],
-            order_by="revision_number desc, name asc",
-        ):
-            assigned_by_document.setdefault(row.document, []).append(row.name)
-        names = assigned_by_document.keys()
+        if pending:
+            for row in frappe.get_all(
+                c.REVISION, filters={"name": ("in", sorted(pending))},
+                fields=["name", "document", "revision_number"], order_by="revision_number desc, name",
+            ):
+                assigned_by_document.setdefault(row.document, []).append(row)
+        names = set(assigned_by_document)
         if references is not None:
-            names = names & references.keys()
-        if not names:
+            names.intersection_update(references)
+        if not names or scope == "archive":
             return {"items": [], "next": None}
         filters["name"] = ("in", sorted(names))
     cursor = 0
     visible = 0
     results = []
-    action_candidates = {}
+
+    page_parents = {}
 
     def document_page(next_start):
-        if action_candidates:
-            assigned = pending
-            if assigned is None:
-                assigned = _personal_approval_revisions(set(action_candidates.values()))
-            for row in results:
-                revision_name = action_candidates.get(row["document"])
-                if revision_name in assigned:
-                    revision = frappe.get_doc(c.REVISION, revision_name)
-                    if revision.document == row["document"] and revision_allowed(revision, user):
-                        row["action_revision"] = revision_name
+        if include_action_revision and not my_approvals:
+            add_page_actions(results, page_parents)
         return {"items": results, "next": next_start}
 
     required_tags = set(tags)
@@ -351,17 +399,18 @@ def list_documents(
                 continue
             if required_tags and not required_tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
                 continue
+            assigned = [
+                row for row in assigned_by_document.get(name, ())
+                if revision_allowed(frappe.get_doc(c.REVISION, row.name), user, parent=parent)
+            ]
             selected = parent.get(revision_field)
             if my_approvals:
-                selected = next((
-                    item for item in assigned_by_document[name]
-                    if revision_allowed(frappe.get_doc(c.REVISION, item), user, parent=parent)
-                ), None)
+                selected = assigned[0].name if assigned else None
             options_ = references[name] if references is not None else [None]
             for revision_id in dict.fromkeys(pinned or selected for pinned in options_):
                 if not revision_id or (ordered_revision and ordered_revision != revision_id):
                     continue
-                if my_approvals and revision_id not in pending:
+                if my_approvals and revision_id not in {row.name for row in assigned}:
                     continue
                 record = frappe.get_doc(c.REVISION, revision_id)
                 if record.document != parent.name or not revision_allowed(record, user, parent=parent):
@@ -387,12 +436,14 @@ def list_documents(
                     continue
                 if len(results) == PAGE_SIZE:
                     return document_page(start + len(results))
-                action_revision = revision_id if my_approvals else parent.get(c.WORKING)
-                if include_action_revision and action_revision and document_allowed(parent, user, "approve"):
-                    action_candidates[parent.name] = action_revision
+                page_parents[name] = parent
                 results.append(
                     {
                         **revision_view(record),
+                        **(
+                            {"action_revision": assigned[0].name, "action_revisions": assigned}
+                            if include_action_revision and assigned else {}
+                        ),
                         **({"snippet": snippet} if snippet is not None else {}),
                         "company": parent.get(c.COMPANY),
                         "category": parent.category,

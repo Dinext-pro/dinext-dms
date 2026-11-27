@@ -80,7 +80,8 @@ def verify_snapshot(parent, revision):
 def validate_revision(revision):
     old = revision.get_doc_before_save()
     finalizing = bool(frappe.flags.in_dinext_workflow_finalization and old and old.review_requested)
-    if not (_WRITE.get() or finalizing):
+    submitting = bool(old and not old.docstatus and revision.docstatus == 1)
+    if not (_WRITE.get() or finalizing or submitting):
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     if not old:
         if revision.workflow_state != c.DRAFT or revision.sealed_at:
@@ -108,6 +109,7 @@ def validate_revision(revision):
         "primary_creation",
         "source_evidence",
         "source_attachment_key",
+        c.ACK_STATE,
     )
     if any(revision.get(field) != old.get(field) for field in protected):
         frappe.throw(_("Create a new revision to change the file or its approval details."))

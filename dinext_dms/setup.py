@@ -9,6 +9,7 @@ from dinext_dms.navigation import configure_navigation
 
 def configure():
     from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
+    from dinext_dms.workflow_setup import configure_acknowledgment_route, configure_approval_route
 
     require_no_protected_shares(PROTECTED_DOCTYPES)
     for role in c.ROLES:
@@ -54,6 +55,8 @@ def configure():
 
     configure_sharing()
     configure_navigation()
+    configure_approval_route()
+    configure_acknowledgment_route()
 
 
 def _field(fieldname, label, fieldtype, **options):

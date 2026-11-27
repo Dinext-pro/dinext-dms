@@ -1,0 +1,105 @@
+import { login, visitDesk } from "../support/desk";
+
+const path = "/app/document-management-console";
+const editor = "dms-editor@example.test";
+const reviewers = ["dms-reviewer-1@example.test", "dms-reviewer-2@example.test"];
+const picker = "#dms-console-revision";
+const fixture = () => Cypress.env("dmsRevisionWorkflow");
+const button = (label) => cy.get(`.paperless-sidebar button[data-action^="vote-"][aria-label="${label}"]`);
+
+function useSession(user) {
+	cy.session(["dms-revision-workflow", user], () => login(user), {
+		validate() {
+			cy.request({ url: "/api/method/frappe.auth.get_logged_user", log: false })
+				.its("body.message").should("eq", user);
+		},
+	});
+}
+
+function open(user, document, revision) {
+	useSession(user);
+	cy.intercept({ method: "GET", pathname: "/api/method/dinext_dms.console.get_document", times: 1 }).as("detail");
+	visitDesk(`${path}?${new URLSearchParams({ document, revision })}`);
+	cy.window().its("frappe.session.user").should("eq", user);
+	cy.wait("@detail").then(({ response }) => {
+		expect(response.statusCode, response.body?.exc_type || "revision detail response").to.equal(200);
+	});
+	cy.get(picker).should("have.value", revision);
+}
+
+function action(label) {
+	button(label).click();
+	cy.wait("@vote").then(({ response }) => {
+		expect(response.statusCode, response.body?.exc_type || label).to.equal(200);
+		expect(response.body.message?.round_status, `${label} round`).not.to.equal("Conflicted");
+	});
+}
+
+describe("Submitted revision workflows in the DMS sidebar", () => {
+	beforeEach(() => {
+		expect(fixture(), "seed_revision_workflow_scenarios output").to.be.an("object");
+		cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("vote");
+	});
+
+	it("publishes after both votes and requires a comment for rework", () => {
+		const { decision, decisionDocument, rework, reworkDocument } = fixture();
+		open(reviewers[0], decisionDocument, decision);
+		action("Approve");
+		cy.get(`${picker} option:checked`).should("contain.text", "Pending Approval");
+		open(reviewers[1], decisionDocument, decision);
+		action("Approve");
+		cy.get(`${picker} option:checked`).should("contain.text", "Approved").and("contain.text", "Effective Revision");
+		open(reviewers[0], reworkDocument, rework);
+		button("Reject").click();
+		cy.contains(".modal:visible button", /^Apply$/).should("be.disabled");
+		cy.get(".modal:visible [data-fieldname='comment'] textarea").type("Update the synthetic draft").blur();
+		cy.contains(".modal:visible button", /^Apply$/).click();
+		cy.wait("@vote").its("response.statusCode").should("eq", 200);
+		cy.get(`${picker} option:checked`).should("contain.text", "Rejected");
+		open(editor, reworkDocument, rework);
+		cy.get('.paperless-sidebar button[data-action="new-revision"]').click();
+		cy.get(".modal:visible input[type='file']").selectFile({
+			contents: Cypress.Buffer.from("Synthetic replacement after rework"),
+			fileName: "reworked.txt",
+		});
+		cy.contains(".modal:visible button", /^Save Draft$/).click();
+		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Draft");
+		cy.get('.paperless-sidebar button[data-action="review"]').click();
+		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Pending Approval");
+	});
+
+	it("starts acknowledgment manually and chooses an assigned historical revision", () => {
+		const { document, v1, v2, title } = fixture();
+		open(reviewers[0], document, v1);
+		button("Acknowledge Document Revision").should("not.exist");
+		open(editor, document, v1);
+		action("Request Document Acknowledgment");
+		open(editor, document, v2);
+		action("Request Document Acknowledgment");
+
+		useSession(reviewers[0]);
+		visitDesk(path);
+		cy.get('.paperless-toolbar button[aria-label="My Tasks"]').click();
+		cy.window().then((win) => win.frappe.call("dinext_dms.console.save_saved_view", {
+			view_name: `Legacy tasks ${v1}`,
+			filters: JSON.stringify({ my_approvals: true, query: title }),
+		})).its("message.name").then((name) => {
+			visitDesk(path);
+			cy.get('.paperless-toolbar select[aria-label="Saved views"]').select(name);
+			cy.get('.paperless-toolbar button[aria-label="My Tasks"]').should("have.attr", "aria-pressed", "true");
+		});
+		cy.contains(".paperless-card", title).find(".doc-action-marker").click();
+		cy.get(".modal:visible [data-fieldname='revision'] select").select(v1);
+		cy.contains(".modal:visible button", /^Open$/).click();
+		cy.get(picker).should("have.value", v1);
+		cy.location("search").should("include", `revision=${v1}`);
+		action("Acknowledge Document Revision");
+		open(reviewers[1], document, v1);
+		action("Acknowledge Document Revision");
+		cy.get(picker).should("have.value", v1);
+		cy.get(`${picker} option:checked`).should("contain.text", "Acknowledgment Completed");
+		cy.location("search").should("include", `revision=${v1}`);
+		cy.get(`${picker} option`).filter((_, entry) => entry.value === v2).should("contain.text", "Effective Revision");
+		button("Acknowledge Document Revision").should("not.exist");
+	});
+});

@@ -25,7 +25,16 @@ READER = "Dinext DMS Reader"
 EDITOR = "Dinext DMS Editor"
 REGISTRAR = "Dinext DMS Registrar"
 APPROVER = "Dinext DMS Approver"
-ROLES = (READER, EDITOR, REGISTRAR, APPROVER)
+ACKNOWLEDGER = "Dinext DMS Acknowledger"
+ROLES = (READER, EDITOR, REGISTRAR, APPROVER, ACKNOWLEDGER)
+
+ACK_STATE = "acknowledgment_state"
+ACK_READY = "Acknowledgment Not Started"
+ACK_PENDING = "Pending Acknowledgment"
+ACK_COMPLETED = "Acknowledgment Completed"
+ACK_START = "Request Document Acknowledgment"
+ACK_CONFIRM = "Acknowledge Document Revision"
+ACK_DIGEST = "Documents for Acknowledgment"
 
 SETTINGS = "Document Management Settings"
 LINK_RULES = "custom_dinext_link_rules"

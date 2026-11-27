@@ -39,10 +39,14 @@ workflow_approval_domain_handlers = {
 }
 workflow_approval_fingerprint_excluded_fields = [
     {
-        "Dinext Document Revision": ["review_requested", "sealed_at", "review_key", "register_key"],
+        "Dinext Document Revision": [
+            "review_requested", "sealed_at", "review_key", "register_key", "acknowledgment_state",
+        ],
     }
 ]
 workflow_approval_email_context = ["dinext_dms.approvals.email_context"]
+workflow_approval_email_permission = ["dinext_dms.approvals.acknowledgment_email_permission"]
+workflow_approval_scoped_digest_item = ["dinext_dms.approvals.acknowledgment_digest_item"]
 doc_events = {
     doctype: {"on_trash": "dinext_dms.approvals.retain_history"}
     for doctype in ("Workflow Task", "Workflow Process", "Workflow Document Context")

@@ -248,7 +248,22 @@ Revision,Редакция
 Collapse search,Свернуть поиск
 Keep search open,Оставить поиск раскрытым
 Expand search,Развернуть поиск
-
+My Tasks,Мои задания
+Choose Assigned Revision,Выберите назначенную редакцию
+Reject,Вернуть на доработку,DMS revision
+Acknowledgment State,Статус ознакомления
+Acknowledgment Not Started,Ознакомление не начато
+Pending Acknowledgment,На ознакомлении
+Acknowledgment Completed,Ознакомление завершено
+Request Document Acknowledgment,На ознакомление
+Acknowledge Document Revision,Ознакомлен
+Documents for Acknowledgment,Документы для ознакомления
+The approval route must start in Draft and submit the revision in Approved.,Маршрут должен начинаться с черновика и проводить редакцию при утверждении.
+This revision is not available for acknowledgment.,Редакция недоступна для ознакомления.
+Only a document editor can start acknowledgment.,Запустить ознакомление может только редактор документа.
+No assigned users can acknowledge this revision.,Нет назначенных пользователей с правом ознакомления с этой редакцией.
+This acknowledgment action is not available.,Действие ознакомления недоступно.
+Use a Workflow action to change acknowledgment state.,Изменяйте статус ознакомления действием Workflow.
 Semantic Search,Семантический поиск
 Semantic search is unavailable.,Семантический поиск недоступен.
 Semantic search is available for effective documents.,Семантический поиск доступен для действующих документов.

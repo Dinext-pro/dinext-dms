@@ -1,12 +1,14 @@
 """Domain checks for the existing Dinext parallel approval engine."""
 
+from urllib.parse import urlencode
+
 import frappe
 from frappe import _
 from frappe.model.workflow import has_approval_access, is_transition_condition_satisfied
-from frappe.utils import get_url_to_form, now_datetime
+from frappe.utils import get_url, get_url_to_form, now_datetime
 
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, permission_user, require_revision, roles
+from dinext_dms.access import document_allowed, permission_user, require_revision, revision_allowed, roles
 from dinext_dms.ingestion import validated_operation
 from dinext_dms.revisions import (
     allow_revision_write,
@@ -95,9 +97,9 @@ def _require_route(record, parent, route):
         not route.states
         or route.states[0].state != c.DRAFT
         or c.APPROVED not in states
-        or any(int(row.doc_status or 0) != 0 for row in route.states)
+        or any(int(row.doc_status or 0) != int(row.state == c.APPROVED) for row in route.states)
     ):
-        frappe.throw(_("The approval route must start in Draft and end in Approved without submission."))
+        frappe.throw(_("The approval route must start in Draft and submit the revision in Approved."))
     start = [
         row
         for row in route.transitions
@@ -159,6 +161,9 @@ def _check_cohort(probe, parent, route):
 
 def validate_vote(source, next_state):
     parent = frappe.get_doc(c.DOCUMENT, source.document, for_update=True)
+    if source.docstatus == 1:
+        validate_acknowledgment(source, parent, next_state)
+        return
     assert_working(parent, source)
     if source.management_mode != c.CONTROLLED or not source.review_requested or not source.sealed_at:
         frappe.throw(_("This revision is not awaiting an approval decision."))
@@ -182,12 +187,74 @@ def validate_vote(source, next_state):
     verify_snapshot(parent, source)
 
 
+def validate_acknowledgment(source, parent, next_state):
+    from dinext_common.workflow_approval.scenarios.service import get_context
+    from frappe.utils.user import get_users_with_role
+
+    user = frappe.session.user
+    context = get_context(source)
+    if (
+        source.workflow_state != c.APPROVED
+        or context["state_field"] != c.ACK_STATE
+        or not revision_allowed(source, user, parent=parent)
+    ):
+        frappe.throw(_("This revision is not available for acknowledgment."), frappe.PermissionError)
+    if source.get(c.ACK_STATE) == c.ACK_READY and next_state == c.ACK_PENDING:
+        if not document_allowed(parent, user, "edit"):
+            frappe.throw(_("Only a document editor can start acknowledgment."), frappe.PermissionError)
+        route = frappe.get_doc("Workflow", context["workflow"])
+        candidates = (
+            row for row in route.transitions
+            if row.state == c.ACK_PENDING and row.next_state == c.ACK_COMPLETED and row.allowed == c.ACKNOWLEDGER
+        )
+        probe = frappe.get_doc(source.as_dict())
+        probe.set(c.ACK_STATE, c.ACK_PENDING)
+        if not any(
+            revision_allowed(probe, recipient, parent=parent) and _matches_transition(row, probe, recipient)
+            for row in candidates for recipient in get_users_with_role(c.ACKNOWLEDGER)
+        ):
+            frappe.throw(_("No assigned users can acknowledge this revision."))
+        return
+    if (
+        source.get(c.ACK_STATE) == c.ACK_PENDING
+        and next_state == c.ACK_COMPLETED
+        and c.ACKNOWLEDGER in roles(user)
+    ):
+        return
+    frappe.throw(_("This acknowledgment action is not available."), frappe.PermissionError)
+
+
 def email_context(task, source):
     if source.doctype != c.REVISION:
         return {}
     return {
         "document_link": get_url_to_form(c.REVISION, source.name),
         "revision_number": source.revision_number,
+    }
+
+
+def acknowledgment_email_permission(task, source, recipient):
+    if source.doctype != c.REVISION or task.workflow_state != c.ACK_PENDING:
+        return None
+    return (
+        task.approver == recipient
+        and task.status == "Working"
+        and task.round_status == "Open"
+        and source.get(c.ACK_STATE) == c.ACK_PENDING
+        and c.ACKNOWLEDGER in roles(recipient)
+        and revision_allowed(source, recipient)
+    )
+
+
+def acknowledgment_digest_item(task, source, recipient):
+    if not acknowledgment_email_permission(task, source, recipient):
+        return {}
+    query = urlencode({"document": source.document, "revision": source.name})
+    return {
+        "title": source.title,
+        "document_number": source.document_number or "",
+        "revision_number": source.revision_number,
+        "link": get_url(f"/app/document-management-console?{query}"),
     }
 
 

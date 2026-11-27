@@ -232,15 +232,22 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
     if user == "Administrator":
         return None
     require_no_protected_shares((c.REVISION,))
-    if ptype in {"share", "delete", "submit", "cancel", "amend"}:
+    if ptype in {"share", "delete", "cancel", "amend"}:
         return False
-    if ptype == "write":
+    if ptype in {"submit", "write"}:
         # Frappe checks write access after the workflow action has set the destination state in memory.
         # Authorize against the persisted source state; revision validation still checks the transition.
         source = doc if doc.is_new() else frappe.get_doc(c.REVISION, doc.name)
         parent = _revision_parent(source.document)
         return _revision_policy(source, user, parent=parent) and (
-            document_allowed(parent, user, "edit") or document_allowed(parent, user, "approve")
+            document_allowed(parent, user, "edit")
+            or document_allowed(parent, user, "approve")
+            or (
+                # Frappe checks submit permission also for a 1 → 1 update.
+                source.docstatus == 1
+                and source.workflow_state == c.APPROVED
+                and c.ACKNOWLEDGER in roles(user)
+            )
         )
     return _revision_policy(doc, user)
 

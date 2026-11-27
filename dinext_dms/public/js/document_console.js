@@ -24,6 +24,7 @@
 			sealed: Boolean(revision.sealed_at),
 			revision: revision.name,
 			action_revision: revision.action_revision,
+			action_revisions: revision.action_revisions || [],
 			document_name: revision.title,
 			document_code: revision.document_number,
 			document_date: revision.document_date,
@@ -719,6 +720,25 @@
 			return loadDocument(document?.name, revisionName);
 		}
 
+		function selectAssignedRevision(document) {
+			const assigned = document.action_revisions;
+			const open = (name) => {
+				setDocumentUrl(document.name, name);
+				return loadDocument(document.name, name);
+			};
+			if (assigned.length <= 1) return open(document.action_revision);
+			frappe.prompt([{
+				label: __("Revision"),
+				fieldname: "revision",
+				fieldtype: "Select",
+				reqd: 1,
+				options: assigned.map(({ name, revision_number }) => ({
+					value: name,
+					label: __("Revision {0}", [revision_number]),
+				})),
+			}], ({ revision: name }) => open(name), __("Choose Assigned Revision"), __("Open"));
+		}
+
 		async function afterSave(name, revisionName) {
 			if (window.location.pathname !== documentUrl()) return;
 			setDocumentUrl(name, revisionName);
@@ -727,6 +747,7 @@
 
 		function revisionLabel(item) {
 			let label = __("Revision {0}", [item.number]) + " · " + __(item.state);
+			if (item.acknowledgment_state) label += " · " + __(item.acknowledgment_state);
 			if (item.name === detail.value.effective?.name) label += " · " + __("Effective Revision");
 			if (item.name === detail.value.working?.name) label += " · " + __("Working Revision");
 			return label;
@@ -899,7 +920,7 @@
 			processingErrors: __("Processing Errors"),
 			company: __("Company"),
 			allCompanies: __("All Companies"),
-			myApprovals: __("My Approvals"),
+			myApprovals: __("My Tasks"),
 			savedViews: __("Saved views"),
 			saveView: __("Save current view"),
 			deleteView: __("Delete saved view"),
@@ -1041,10 +1062,10 @@
 							:key="document.thumbnail_url" :src="document.thumbnail_url" class="dms-grid-thumbnail"
 							alt="" loading="lazy" decoding="async" @error="failedThumbnail = $event.target.getAttribute('src')" />
 						<button v-if="document.action_revision" type="button" class="doc-action-marker"
-							@click.stop="selectDocument(document, document.action_revision)">
+							@click.stop="selectAssignedRevision(document)">
 							<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
 						</button>
-					`, { selectDocument, view_mode }, ["document"]),
+					`, { selectAssignedRevision, view_mode }, ["document"]),
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {

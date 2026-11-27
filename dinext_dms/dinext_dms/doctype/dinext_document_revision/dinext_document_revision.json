@@ -3,12 +3,14 @@
  "module": "Dinext DMS",
  "name": "Dinext Document Revision",
  "engine": "InnoDB",
+ "is_submittable": 1,
  "autoname": "hash",
  "field_order": [
   "title",
   "document_number",
   "revision_number",
   "workflow_state",
+  "acknowledgment_state",
   "management_mode",
   "company",
   "category",
@@ -62,6 +64,13 @@
    "read_only": 1,
    "default": "Draft",
    "in_list_view": 1
+  },
+  {
+   "fieldname": "acknowledgment_state",
+   "label": "Acknowledgment State",
+   "fieldtype": "Data",
+   "read_only": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "management_mode",
@@ -256,7 +265,8 @@
   {
    "role": "Dinext DMS Editor",
    "read": 1,
-   "write": 1
+   "write": 1,
+   "submit": 1
   },
   {
    "role": "Dinext DMS Registrar",
@@ -266,7 +276,14 @@
   {
    "role": "Dinext DMS Approver",
    "read": 1,
-   "write": 1
+   "write": 1,
+   "submit": 1
+  },
+  {
+   "role": "Dinext DMS Acknowledger",
+   "read": 1,
+   "write": 1,
+   "submit": 1
   }
  ],
  "sort_field": "creation",

@@ -24,9 +24,11 @@ For local Dinext development and acceptance use the main WSL site at `http://loc
 
 ## Use in Desk
 
-Create a Document Category for each mode. Set **Dinext Document Mode** and add the authorized roles to **Roles With Access**. Assign users the application roles and Company access they need. For controlled documents, configure a standard Workflow for `Dinext Document Revision`. A System Manager can install the example with `bench --site <site> execute dinext_dms.workflow_setup.create_controlled_workflow`. Confirm the approver roles, selection order and notification settings before use.
+Create a Document Category for each mode. Set **Dinext Document Mode** and add the authorized roles to **Roles With Access**. Assign users the application roles and Company access they need. Installation and migration provide the standard approval and acknowledgment Workflows for `Dinext Document Revision`. Check the roles, selection order and notification settings before use.
 
-Open **Documents** in Desk at `/app/document-management-console`. Project, task, contract and deal forms list related revisions in **Documents**. Managers use **My Approvals** to follow decisions. Original downloads check access to the specific revision.
+The final approval submits and publishes the revision. A return for rework requires a comment and keeps the returned revision in history. Submit a new revision after making corrections. Editors can then request acknowledgment manually on a submitted revision. Assigned users with the **Dinext DMS Acknowledger** role and revision access must all acknowledge it. The default digest runs at 09:00 in each recipient’s time zone.
+
+Open **My Documents** in Desk at `/app/document-management-console`. **My Tasks** shows pending approvals and acknowledgments. If you have tasks on multiple revisions of a document, the task marker asks which revision to open. Links and original downloads remain tied to the specific revision.
 
 Use **Document Management Settings** to set a general link rule or a rule for an individual DocType. The default requires read access and allows submitted targets.
 
@@ -74,3 +76,5 @@ Compare the sealed revision count to the source and confirm that `issues` is emp
 ## Tests
 
 Run `bench --site <site> run-tests --app dinext_dms` with tests enabled for the acceptance environment. The Cypress scenarios use synthetic accounts created by `dinext_dms.tests.fixtures.seed` and read their password from the environment.
+
+For `submitted_revision_workflow.cy.js`, run `dinext_dms.tests.fixtures.seed_revision_workflow_scenarios` with `bench --site <site> execute`. Pass its JSON result as `CYPRESS_dmsRevisionWorkflow` and the fixture password as `CYPRESS_dmsPassword`. The scenarios use freshly seeded revisions because votes and acknowledgment transitions change their state.

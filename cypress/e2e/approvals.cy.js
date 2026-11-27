@@ -1,13 +1,13 @@
 import { expandDesktopSearch, login, visitDesk } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
-const queueLabel = Cypress.env("dmsPersonalQueueLabel") || "My Approvals";
+const queueLabel = Cypress.env("dmsPersonalQueueLabel") || "My Tasks";
 const button = '.paperless-toolbar button[aria-label="' + queueLabel + '"]';
 const savedView = ".saved-view-box select";
 const title = Cypress.env("dmsApprovalTitle") || "DMS Local Demo Controlled Document";
 const reviewer = Cypress.env("dmsApprovalReviewer") || "localhost-dms-reviewer1@example.test";
 
-describe("My Approvals in the document console", () => {
+describe("My Tasks in the document console", () => {
 	it("filters in place, opens the assigned revision and restores the filter from a named view", () => {
 		login(reviewer);
 		visitDesk(consolePath);

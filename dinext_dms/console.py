@@ -4,13 +4,13 @@ import json
 from pathlib import PurePath
 
 import frappe
-from frappe import _
 from document_management.frappe_document_management.utils.document_provider import provider_write
+from frappe import _
 from frappe.utils import cint
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, require_document, require_revision, roles, revision_allowed
+from dinext_dms.access import document_allowed, require_document, require_revision, revision_allowed, roles
 from dinext_dms.identity import fingerprint
 
 TAG = "Document Tag"
@@ -178,25 +178,14 @@ def list_documents(filters=None, start=0):
     return result
 
 
-def _approval_actions(revision, parent):
-    from dinext_common.workflow_approval.api import get_my_source_transitions
-
-    if (
-        not revision
-        or revision["state"] in c.TERMINAL | {c.DRAFT}
-        or not document_allowed(parent, frappe.session.user, "approve")
-    ):
-        return []
-
-    name = revision["name"]
-    transitions = get_my_source_transitions(c.REVISION, [name]).get(name, [])
+def _workflow_actions(transitions, user_roles):
     return [
         {
             "action": transition["action"],
             "next_state": transition["next_state"],
             "label": {
                 c.APPROVE_ACTION: _("Approve"),
-                c.REJECT_ACTION: _("Reject"),
+                c.REJECT_ACTION: _("Reject", context="DMS revision"),
             }.get(transition["action"]) or _(transition["action"]),
             "decision": {
                 c.APPROVED: "approve",
@@ -207,7 +196,7 @@ def _approval_actions(revision, parent):
             "comment_is_required": transition["comment_is_required"],
         }
         for transition in transitions
-        if transition["next_state"] not in {c.DRAFT, c.REGISTERED, c.WITHDRAWN}
+        if catalog.can_take_sidebar_action(transition, user_roles, include_start=True)
     ]
 
 
@@ -243,21 +232,10 @@ def semantic_documents(filters=None):
             "mode": parent.get(c.MANAGEMENT_MODE),
         })
 
-    assignments = catalog._personal_approval_revisions()
-    assigned = {}
-    if assignments and parents:
-        for candidate in frappe.get_all(
-            c.REVISION, filters={"name": ("in", list(assignments)), "document": ("in", list(parents))},
-            fields=["name", "document", "revision_number"], order_by="revision_number desc, name",
-        ):
-            record = frappe.get_doc(c.REVISION, candidate.name)
-            if revision_allowed(record, user, parent=parents[candidate.document]):
-                assigned.setdefault(candidate.document, []).append(candidate)
+    catalog.add_page_actions(items, parents)
     tags = _with_tags(parents, settings["tags"])
     for item in items:
         item["tags"] = tags[item["document"]]
-        if matches := assigned.get(item["document"]):
-            item.update(action_revision=matches[0].name, action_revisions=matches)
     _add_file_metadata(items)
     return {"items": items, "next": None}
 
@@ -270,8 +248,12 @@ def get_document(document: str):
         frappe.clear_last_message()
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
     parent = frappe.get_doc(c.DOCUMENT, result["name"])
-    if working := result["working"]:
-        working["approval_actions"] = _approval_actions(working, parent)
+    transitions = catalog.personal_revision_transitions(row["name"] for row in result["history"])
+    user_roles = roles(frappe.session.user)
+    for revision in result["history"]:
+        actions = _workflow_actions(transitions.get(revision["name"], []), user_roles)
+        if actions or revision is result["working"]:
+            revision["approval_actions"] = actions
     from dinext_dms.sharing import can_share
 
     result["can_share"] = bool(result["effective"] and can_share(parent, result["effective"]["name"]))
