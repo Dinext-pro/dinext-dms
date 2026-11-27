@@ -127,6 +127,7 @@ describe("Dinext attachment registration", () => {
 		const prefix = `D42-${Date.now().toString(36)}`;
 		const title = `Акт обследования насосной линии D-42 ${prefix}`;
 		const filename = `${title}.txt`;
+		const addendum = `Дополнение к акту D-42 ${prefix}.txt`;
 		const invalid = `Лист замеров линии D-42 ${prefix}.txt`;
 		const unselected = `Журнал обслуживания линии D-42 ${prefix}.txt`;
 		const content = [
@@ -137,12 +138,14 @@ describe("Dinext attachment registration", () => {
 			`Номер тестовой партии ${prefix}.`,
 		].join("\n");
 		upload(filename, content, sourceRecord).as("sourceFile", { type: "static" });
+		upload(addendum, `Supplementary inspection readings ${prefix}`, sourceRecord);
 		upload(invalid, Uint8Array.of(0xff, 0xfe, 0xff), sourceRecord);
 		upload(unselected, `Supplement for ${prefix}`, sourceRecord);
 
 		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
 		list(prefix);
 		cy.contains(fileRow, filename).find('input[type="checkbox"]').check();
+		cy.contains(fileRow, addendum).find('input[type="checkbox"]').check();
 		cy.contains(fileRow, invalid).find('input[type="checkbox"]').check();
 		cy.contains(fileRow, unselected).find('input[type="checkbox"]').should("not.be.checked");
 		cy.contains(".dinext-attachments button", "Review Selection").click();
@@ -155,7 +158,21 @@ describe("Dinext attachment registration", () => {
 		cy.get('.modal:visible [data-fieldname="company"] select').select(company);
 		cy.get('.modal:visible [data-fieldname="category"] select').should("not.contain", "DMS Acceptance Controlled");
 		cy.get('.modal:visible [data-fieldname="category"] select').select(category);
+		cy.intercept("POST", api + "register_selected").as("registerBatch");
 		cy.contains(".modal:visible button", "Register Selected Attachments").click();
+		cy.wait("@registerBatch").then(({ request, response }) => {
+			expect(response.statusCode).to.equal(200);
+			const added = response.body.message.items.filter((item) => item.status === "added");
+			expect(new Set(added.map((item) => item.document)).size).to.equal(2);
+			const identities = (items) => items.map(({ file, document, revision }) => ({ file, document, revision }));
+			cy.window().then((win) => cy.request({
+				method: "POST", url: api + "register_selected", body: request.body, log: false,
+				headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": win.frappe.csrf_token },
+			})).its("body.message.items").then((items) => {
+				expect(identities(items.filter((item) => item.status === "skipped"))).to.have.deep.members(identities(added));
+				expect(items.filter((item) => item.status === "error")).to.have.length(1);
+			});
+		});
 		cy.contains(`${results} tbody tr`, invalid).within(() => {
 			cy.contains("Registration Failed").should("be.visible");
 			cy.contains("Use UTF-8 for plain text documents.").should("be.visible");

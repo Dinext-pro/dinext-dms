@@ -350,8 +350,8 @@ def _commit_attachment(source_doctype, entry, company, category):
 @frappe.whitelist(methods=["POST"])
 def register_selected(source_doctype, entries, company, category):
     available = options()
-    if source_doctype not in [row["doctype"] for row in available["sources"]]:
-        raise frappe.ValidationError(_("Choose a supported source document type."))
+    if not target_meta(source_doctype):
+        raise frappe.ValidationError(_("Choose an installed source document type."))
     if company not in available["companies"] or category not in available["categories"]:
         raise frappe.PermissionError(_("Choose a company and archive category you can register in."))
     try:

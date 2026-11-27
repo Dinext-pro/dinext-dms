@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -65,6 +66,41 @@ class TestAttachmentRegistration(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             self.register(selection)
         self.assertFalse(frappe.db.exists(c.DOCUMENT, {c.TARGET_NAME: self.project}))
+
+    def test_register_selected_preserves_ids_when_the_same_files_are_retried(self):
+        second = save_file("inspection-addendum.txt", b"Accessible addendum", "Project", self.project, is_private=1)
+        frappe.set_user(AUTHOR)
+        self.assertIn(ARCHIVE_CATEGORY, attachments.options("Project")["categories"])
+        rows = self.candidates()
+        entries = [{key: row[key] for key in ("file", "selection")} for row in rows]
+        self.assertEqual({entry["file"] for entry in entries}, {self.file.name, second.name})
+        for source in ("", "Has Role", "Missing DMS Attachment Source"):
+            with self.subTest(source=source), self.assertRaises(frappe.ValidationError):
+                attachments.register_selected(source, entries, COMPANY, ARCHIVE_CATEGORY)
+
+        # Keep the isolated test transaction alive across the endpoint's per-file transaction boundaries.
+        database = type(frappe.db._get_current_object())
+        with patch.object(database, "commit"), patch.object(database, "rollback"):
+            added = attachments.register_selected("Project", entries, COMPANY, ARCHIVE_CATEGORY)["items"]
+            repeated = attachments.register_selected("Project", entries, COMPANY, ARCHIVE_CATEGORY)["items"]
+            self.assertEqual([item["status"] for item in added], ["added", "added"])
+            self.assertEqual([item["status"] for item in repeated], ["skipped", "skipped"])
+            identities = [(item["file"], item["document"], item["revision"]) for item in added]
+            self.assertEqual(len({document for _, document, _ in identities}), 2)
+            self.assertEqual(identities, [(item["file"], item["document"], item["revision"]) for item in repeated])
+
+            frappe.set_user("Administrator")
+            frappe.share.remove("Project", self.project, AUTHOR)
+            frappe.set_user(AUTHOR)
+            denied = attachments.register_selected("Project", entries, COMPANY, ARCHIVE_CATEGORY)["items"]
+            for item in denied:
+                self.assertEqual(item["status"], "error")
+                self.assertNotIn("document", item)
+                self.assertNotIn("revision", item)
+
+        frappe.set_user(READER)
+        with self.assertRaises(frappe.PermissionError):
+            attachments.register_selected("Project", entries, COMPANY, ARCHIVE_CATEGORY)
 
     def test_changed_source_requires_a_new_selection(self):
         frappe.set_user(AUTHOR)
