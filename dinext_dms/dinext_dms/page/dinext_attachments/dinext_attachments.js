@@ -177,8 +177,8 @@
 			search.maxLength = 140;
 			this.filterFields.set("search", () => search.value);
 			this.addLinkFilter(fields, "record", __("Source Record"), doctype, "read");
-			for (const { key, label, options } of options.extra_filters) {
-				this.addLinkFilter(fields, key, __(label), options);
+			for (const { key, label, options: targetDoctype } of options.extra_filters) {
+				this.addLinkFilter(fields, key, __(label), targetDoctype);
 			}
 			const from = field(fields, "from_date", __("Added From"), node("input"));
 			const through = field(fields, "to_date", __("Added Through"), node("input"));
