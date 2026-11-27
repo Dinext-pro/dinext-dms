@@ -578,3 +578,4 @@ open record,открыть запись
 preview record,просмотреть запись
 views,просмотров
 Maximum views must be zero or a positive integer.,Укажите ноль или положительное целое число просмотров.
+Created share link,Созданная ссылка для доступа

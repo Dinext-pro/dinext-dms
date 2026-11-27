@@ -28,6 +28,11 @@ describe("Native DMS external links", () => {
         openSharing(fixture).as("shareDialog");
         cy.get("@shareDialog").find('select[data-fieldname="file_version"]').should("have.value", "Searchable PDF");
         cy.intercept("POST", "**/api/method/dinext_dms.sharing.create_share_link").as("createShareLink");
+        cy.window({ log: false }).then({ log: false }, (win) => {
+            if (win.navigator.clipboard) {
+                cy.stub(win.navigator.clipboard, "writeText").rejects(new Error("Clipboard permission denied"));
+            }
+        });
         cy.get("@shareDialog").contains("button", "Create and copy link").click();
         cy.wait("@createShareLink", { log: false }).then(({ response }) => {
             expect(response.statusCode, "issue link").to.equal(200);
@@ -39,6 +44,11 @@ describe("Native DMS external links", () => {
             token = shared.searchParams.get("token");
             expect(Boolean(token), "URL contains a bearer token").to.equal(true);
         });
+        cy.get("@shareDialog").find('input[data-fieldname="created_link"]', { log: false })
+            .should(($input) => {
+                expect($input.prop("readOnly"), "can copy the generated URL manually").to.equal(true);
+                expect(new URL($input.val()).searchParams.get("token") === token, "same issued link").to.equal(true);
+            });
         cy.clearAllCookies();
         cy.then(() => cy.visit(sharePath, { log: false }));
         cy.get(viewer).should("have.attr", "aria-busy", "false");
