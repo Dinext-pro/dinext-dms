@@ -16,6 +16,8 @@ bash scripts/install.sh "$HOME/dms-bench" dms.example.com
 
 The installer uses the Git commits in [apps.lock](apps.lock) and the checked-out Dinext DMS commit. It installs stock Frappe and ERPNext v15, Dinext Common and the Document Management fork, then installs Dinext DMS, migrates the site and builds assets. The setup expects Redis and MariaDB on `127.0.0.1:6379` and `127.0.0.1:3306`. Set `DINEXT_DMS_REDIS_URL`, `DINEXT_DMS_DB_HOST`, `DINEXT_DMS_DB_PORT` and `DINEXT_DMS_DB_ROOT_USERNAME` to change those settings. Bench prompts for the database setup password and the site Administrator password. Configure the web server, workers and scheduler for the new bench before serving the site.
 
+The fork tracks the selected upstream main commit in `dinext/vendor/main`. The supported Frappe v15 branch is `dinext/main/v15`. Use the pinned commit in `apps.lock` for installation. [Upgrade procedure and acceptance reports](https://github.com/Dinext-pro/dinext-docs/blob/docs/openspec/changes/integrate-frappe-dms/verification.md)
+
 The installer enables parallel approvals on the site and sets `server_script_enabled` for the new bench. Dinext Common installs `IssueAssignUserGroup`, a server script that Frappe runs whenever it saves a `ToDo`, including DMS approval assignments.
 
 For local Dinext development and acceptance use the main WSL site at `http://localhost:8000/` with synthetic projects. GitHub Actions runs the installer on a fresh temporary MariaDB and Redis instance.

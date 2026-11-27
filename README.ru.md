@@ -16,6 +16,8 @@ bash scripts/install.sh "$HOME/dms-bench" dms.example.com
 
 Установщик использует Git-коммиты из [apps.lock](apps.lock) и текущий коммит Dinext DMS. Он устанавливает штатные Frappe и ERPNext v15, Dinext Common, форк Document Management и Dinext DMS, затем запускает миграцию и сборку ресурсов. По умолчанию установщик подключается к Redis по адресу `127.0.0.1:6379`, а к MariaDB по адресу `127.0.0.1:3306`. Переопределить настройки можно через `DINEXT_DMS_REDIS_URL`, `DINEXT_DMS_DB_HOST`, `DINEXT_DMS_DB_PORT` и `DINEXT_DMS_DB_ROOT_USERNAME`. Bench запросит пароль для настройки базы и пароль Administrator. Перед запуском сайта настройте веб-сервер, обработчики очередей и планировщик нового bench.
 
+Ветка форка `dinext/vendor/main` хранит выбранный коммит исходного main. Поддерживаемая ветка для Frappe v15 — `dinext/main/v15`. Для установки используйте коммит из `apps.lock`. [Порядок обновления и результаты приёмки](https://github.com/Dinext-pro/dinext-docs/blob/docs/openspec/changes/integrate-frappe-dms/verification.md)
+
 Установщик включает параллельное согласование на сайте и задаёт `server_script_enabled` в настройках нового bench. При сохранении любого назначения `ToDo`, в том числе задания на согласование DMS, Frappe запускает серверный скрипт `IssueAssignUserGroup` из Dinext Common.
 
 Для локальной разработки и приёмки Dinext используйте основной сайт WSL `http://localhost:8000/` и синтетические проекты. GitHub Actions запускает установщик с отдельными временными экземплярами MariaDB и Redis.
