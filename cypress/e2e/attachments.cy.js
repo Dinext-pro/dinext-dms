@@ -28,6 +28,7 @@ function upload(filename, content, sourceRecord) {
 }
 
 function list(prefix) {
+	cy.intercept({ method: "GET", pathname: api + "options", query: { source_doctype: sourceType } }).as("projectOptions");
 	cy.intercept({ method: "GET", pathname: api + "candidates" }, (request) => {
 		if (String(request.query.filters || "").includes(prefix)) request.alias = "attachmentSearch";
 	});
@@ -36,6 +37,7 @@ function list(prefix) {
 	cy.get('.dinext-attachments [data-fieldname="search"] input').clear().type(prefix).should("have.value", prefix);
 	cy.get(".dinext-attachments-filter-form").submit();
 	cy.wait("@attachmentSearch").its("response.statusCode").should("eq", 200);
+	cy.get("@projectOptions.all").should("have.length", 1);
 }
 
 function candidates(prefix, sourceRecord) {

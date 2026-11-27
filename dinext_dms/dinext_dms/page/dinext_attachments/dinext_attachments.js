@@ -123,7 +123,10 @@
 			this.source = frappe.ui.form.make_control({
 				parent: $(filters), render_input: true,
 				df: frappe.dinext_dms.targetPicker.typeField("source_doctype", label, {
-					onchange: () => this.changeSource(this.source.get_value() || ""),
+					onchange: () => {
+						const doctype = this.source.get_value() || "";
+						if (doctype !== this.sourceDoctype) return this.changeSource(doctype);
+					},
 				}),
 			});
 			this.source.$wrapper.addClass("dinext-attachments-source");
