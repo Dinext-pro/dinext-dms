@@ -16,6 +16,7 @@
 		return {
 			fieldtype: "Link", fieldname, label, options: doctype,
 			only_select: 1, ignore_link_validation: 1,
+			filter_description: purpose === "read" ? __("Records you can read") : __("Records you can link"),
 			get_query: () => ({ query: endpoints + "search_records", filters: { purpose }, translate_values: false }),
 			...properties,
 		};
