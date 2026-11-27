@@ -2,4 +2,4 @@
 frappe https://github.com/frappe/frappe.git 62fa5cc844a463a75e97962f03d6eafd536a5749
 erpnext https://github.com/frappe/erpnext.git e864addb6c367688d2b264f284c2dd9b9360a97d
 dinext_common https://github.com/Dinext-pro/dinext-common.git c3a5b40da95f0d8cf46748de0d9d6454577bfd25
-document_management https://github.com/Dinext-pro/frappe-document-management.git c3c942759a6d5c19644e7fe795b7a7f279630316
+document_management https://github.com/Dinext-pro/frappe-document-management.git c3015b67f0e668f696b30da636b88983cf5aed2e
