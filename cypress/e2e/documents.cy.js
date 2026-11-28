@@ -94,6 +94,20 @@ describe("Dinext document actions in the native console", () => {
 		cy.get(sidebar + " .btn-close-sidebar").click();
 		cy.get(".paperless-toolbar .search-box input").type(title);
 		cy.get(".paperless-card .doc-title").contains(title).should("be.visible");
+		cy.get("@saveDraft").its("response.body.message.document").then((id) => {
+			const query = id.toLowerCase();
+			cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*", (request) => {
+				if (JSON.parse(request.query.filters).query === query) request.alias = "searchById";
+			});
+			cy.get(".paperless-toolbar .search-box input").clear().type(query);
+			cy.wait("@searchById").then(({ response }) => {
+				expect(response.statusCode).to.eq(200);
+				expect(response.body.message.items.map((row) => row.document)).to.deep.equal([id]);
+			});
+			cy.contains(".paperless-card .doc-title", title).click();
+			cy.get(revision).should("contain", "Effective Revision");
+			cy.location("search").should("contain", "document=" + id);
+		});
 	});
 
 	it("sends a fixed revision to the existing approval queue", () => {

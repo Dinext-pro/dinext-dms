@@ -1,5 +1,7 @@
 """Permission-filtered document and business record views."""
 
+import re
+
 import frappe
 from frappe import _
 
@@ -20,6 +22,7 @@ from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.target_records import target_creation
 
+DOCUMENT_ID = re.compile(r"DOC-[0-9]{4}-[0-9]{4,}", re.IGNORECASE | re.ASCII)
 SCOPES = {"effective", "working", "archive", "processing_errors"}
 
 PAGE_SIZE = 25
@@ -351,10 +354,9 @@ def list_documents(
         filters["category"] = category
     elif categories:
         filters["category"] = ("in", categories)
-    if references is not None:
-        if not references:
-            return {"items": [], "next": None}
-        filters["name"] = ("in", list(references))
+    document_names = references.keys() if references is not None else None
+    if document_names is not None and not document_names:
+        return {"items": [], "next": None}
     pending = None
     assigned_by_document = {}
     if my_approvals:
@@ -365,12 +367,21 @@ def list_documents(
                 fields=["name", "document", "revision_number"], order_by="revision_number desc, name",
             ):
                 assigned_by_document.setdefault(row.document, []).append(row)
-        names = set(assigned_by_document)
-        if references is not None:
-            names.intersection_update(references)
-        if not names or scope == "archive":
+        assigned_names = assigned_by_document.keys()
+        document_names = assigned_names if document_names is None else document_names & assigned_names
+        if not document_names or scope == "archive":
             return {"items": [], "next": None}
-        filters["name"] = ("in", sorted(names))
+
+    needle = str(query or "").strip()[:180]
+    if DOCUMENT_ID.fullmatch(needle):
+        name = needle.upper()
+        if document_names is not None and name not in document_names:
+            return {"items": [], "next": None}
+        filters["name"] = name
+        needle = ""
+    elif document_names is not None:
+        filters["name"] = ("in", sorted(document_names))
+
     cursor = 0
     visible = 0
     results = []
@@ -383,7 +394,6 @@ def list_documents(
         return {"items": results, "next": next_start}
 
     required_tags = set(tags)
-    needle = str(query or "").strip()[:180]
     hits = {}
     if needle:
         from dinext_dms.search import TextQuery, candidate_revisions, revision_search_excerpt

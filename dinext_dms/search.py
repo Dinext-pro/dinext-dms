@@ -164,6 +164,8 @@ def matches_revision_text(query, title, document_number, text=""):
 
 def revision_search_excerpt(matcher, record, *, include_content, candidate=None):
     """Return a live snippet after the caller has authorized this exact revision."""
+    if matcher.terms and not matcher.excluded and matcher.query.casefold() in record.document.casefold():
+        return record.document
     title = " ".join(filter(None, (record.title, record.document_number)))
     title_matches = matches_revision_text(matcher, record.title, record.document_number)
     if not include_content or (title_matches and not matcher.excluded):

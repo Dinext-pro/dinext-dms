@@ -160,6 +160,10 @@ def list_documents(filters=None, start=0):
     settings = options()
     if not _available(selected, settings):
         return {"items": [], "next": None, "unavailable": True}
+    return _catalog_page(selected, settings["tags"], start)
+
+
+def _catalog_page(selected, tag_options, start=0):
     result = catalog.list_documents(
         scope=selected["scope"],
         my_approvals=selected["my_approvals"],
@@ -171,7 +175,7 @@ def list_documents(filters=None, start=0):
         tags=selected["tags"],
         start=max(0, min(cint(start), 100000)),
     )
-    tags = _with_tags((item["document"] for item in result["items"]), settings["tags"])
+    tags = _with_tags((item["document"] for item in result["items"]), tag_options)
     for item in result["items"]:
         item["tags"] = tags[item["document"]]
     _add_file_metadata(result["items"])
@@ -210,6 +214,8 @@ def semantic_documents(filters=None):
         return {"items": [], "next": None, "unavailable": True}
     if selected["scope"] != "effective" or selected["my_approvals"]:
         frappe.throw(_("Semantic search is available for effective documents."))
+    if catalog.DOCUMENT_ID.fullmatch(selected["query"]):
+        return _catalog_page(selected, settings["tags"])
     hits = search(selected["query"], filters=selected, limit=25)
     if hits.get("status") == "unconfigured":
         return {"items": [], "next": None, "notice": _("Configure Yandex Cloud AI Studio for document search and chat.")}

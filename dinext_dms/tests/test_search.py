@@ -54,6 +54,20 @@ class TestEffectiveSearch(TestCase):
             return self.originals.get(name["name"])
         raise AssertionError(doctype)
 
+    def test_id_fragments_are_literal_without_ocr(self):
+        record = self.revisions["REV-1"]
+        record.document = "DOC-2026-0451"
+        for query in ("c-2026-0451", "026-0451", "0451"):
+            with self.subTest(query=query):
+                self.assertEqual(self.search.revision_search_excerpt(
+                    self.search.TextQuery(query), record, include_content=False,
+                ), record.document)
+        for query in ("026-0452", "-2026"):
+            with self.subTest(query=query):
+                self.assertIsNone(self.search.revision_search_excerpt(
+                    self.search.TextQuery(query), record, include_content=False,
+                ))
+
     def test_candidates_expose_only_live_verification_fields(self):
         self.assertTrue(self.search.index_revision("REV-1"))
         self.assertEqual(
