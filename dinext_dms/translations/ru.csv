@@ -403,6 +403,7 @@ Enabled: {0},Включено: {0}
 Enabled: {0} ({1} documents indexed),Включено: {0}. Записей в индексе: {1}
 Encrypt Existing Files,Зашифровать существующие файлы
 Encrypt all unencrypted private Document files in the background using the site encryption key?,Зашифровать в фоне все незашифрованные закрытые файлы документов с помощью ключа сайта?
+Enter a full revision ID to open that revision.,"Введите полный ID редакции, чтобы открыть её."
 Enter a query to search the configured indexes.,Введите запрос для поиска по индексам.
 Enter a valid expiry date and review date.,Укажите даты в формате ГГГГ-ММ-ДД.
 Enter the passcode to view this shared document.,"Для просмотра документа введите пароль, полученный от отправителя."

@@ -590,6 +590,13 @@
 		let listRequest = 0;
 		let detailRequest = 0;
 		let blockedFilterState;
+		let pendingRevisionSearch = null;
+		let openedSearchRevision = null;
+
+		Vue.watch(() => filters.search, (value) => {
+			if (openedSearchRevision) selectDocument(null);
+			pendingRevisionSearch = value.trim().toLowerCase();
+		});
 
 		function activeFilters() {
 			return {
@@ -609,6 +616,7 @@
 		}
 
 		function blockFilters() {
+			if (openedSearchRevision) selectDocument(null);
 			++listRequest;
 			blockedFilterState = sharedFilterState();
 			blocked.value = true;
@@ -624,15 +632,17 @@
 		async function fetchDocuments(offset = 0) {
 			if (blocked.value) return;
 			const requestId = ++listRequest;
+			const selectionAtStart = detailRequest;
+			const query = filters.search.trim();
 			loading.value = true;
 			listError.value = "";
 			try {
-				const useSemantic = semanticMode.value && semanticAvailable.value && filters.search.trim();
+				const useSemantic = semanticMode.value && semanticAvailable.value && query;
 				const args = { filters: JSON.stringify(activeFilters()), start: offset };
 				const result = trashMode.value
 					? await request("trash", "list_trashed", args)
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
-				if (requestId !== listRequest) return;
+				if (requestId !== listRequest || query !== filters.search.trim()) return;
 				if (result.unavailable) {
 					blockFilters();
 					return;
@@ -646,6 +656,9 @@
 				current_page.value = Math.floor(offset / page_size) + 1;
 				has_more.value = result.next != null;
 				total_documents.value = !offset && !has_more.value ? documents.value.length : null;
+				if (!offset && !trashMode.value && window.location.pathname === documentUrl()) {
+					updateSearchSelection(query, selectionAtStart);
+				}
 			} catch {
 				if (requestId !== listRequest) return;
 				documents.value = [];
@@ -656,6 +669,16 @@
 				listError.value = __("Failed to load documents. Please try again.");
 			} finally {
 				if (requestId === listRequest) loading.value = false;
+			}
+		}
+
+		function updateSearchSelection(query, selectionAtStart) {
+			const match = documents.value.length === 1 ? documents.value[0] : null;
+			if (openedSearchRevision && match?.revision !== openedSearchRevision) selectDocument(null);
+			if (pendingRevisionSearch && pendingRevisionSearch === query.toLowerCase()
+				&& match?.revision.toLowerCase() === pendingRevisionSearch && selectionAtStart === detailRequest) {
+				void selectDocument(match);
+				openedSearchRevision = match.revision;
 			}
 		}
 
@@ -715,6 +738,8 @@
 		}
 
 		function selectDocument(document, revisionName = document?.revision) {
+			pendingRevisionSearch = null;
+			openedSearchRevision = null;
 			if (trashMode.value && document) return tools.trashActions(document);
 			setDocumentUrl(document?.name, revisionName);
 			return loadDocument(document?.name, revisionName);
@@ -884,6 +909,8 @@
 		}
 
 		function onShow() {
+			pendingRevisionSearch = null;
+			openedSearchRevision = null;
 			trashMode.value = false;
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
@@ -952,7 +979,7 @@
 			sort_disabled: computed(() => trashMode.value || Boolean(semanticMode.value && semanticAvailable.value && filters.search.trim())),
 			show_search_help: () => frappe.msgprint({
 				title: __("Search documents"),
-				message: __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
+				message: __("Enter a full revision ID to open that revision.") + " " + __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
 			}),
 			select_document: selectDocument,
 			on_show: onShow,

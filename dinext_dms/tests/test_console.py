@@ -90,6 +90,50 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(console.list_documents({**query, "scope": "working"})["items"], [])
         self.assertEqual(console.list_documents({**query, "my_approvals": True})["items"], [])
 
+    def test_exact_revision_search_uses_its_own_history_files_and_filters(self):
+        tag, other_tag = self.make_tag(), self.make_tag()
+        first = self.make_document()
+        console.update_tags(first.document, add=[tag])
+        second = ingest(
+            document=first.document, title="Second edition", filename="second.txt", content=b"Second",
+            operation_id=frappe.generate_hash(length=20),
+        )
+        register_archive(second.name, frappe.generate_hash(length=20))
+        draft = ingest(
+            document=first.document, title="Third edition", filename="third.txt", content=b"Third",
+            operation_id=frappe.generate_hash(length=20),
+        )
+        filters = {"query": first.name.upper(), "tags": [tag], "sort_by": "title_asc"}
+        frappe.set_user(READER)
+        with patch("dinext_dms.semantic.search", return_value={"results": []}) as model:
+            for search in (console.list_documents, console.semantic_documents):
+                with self.subTest(search=search.__name__):
+                    page = search(filters)
+                    self.assertEqual([(r["document"], r["name"], r["filename"]) for r in page["items"]],
+                                     [(first.document, first.name, "console.txt")])
+                    self.assertIsNone(page["next"])
+                    self.assertEqual(search({**filters, "tags": [other_tag]})["items"], [])
+            model.assert_not_called()
+            for search in (console.list_documents, console.semantic_documents):
+                self.assertEqual(search({**filters, "query": draft.name})["items"], [])
+        self.assertEqual(console.list_documents(filters, start=1)["items"], [])
+        self.assertEqual(console.list_documents({**filters, "scope": "working"})["items"], [])
+        self.assertEqual(console.list_documents({**filters, "my_approvals": True})["items"], [])
+        frappe.set_user(AUTHOR)
+        for scope in ("effective", "working"):
+            page = console.list_documents({**filters, "scope": scope, "query": draft.name})
+            self.assertEqual([(row["name"], row["filename"]) for row in page["items"]], [(draft.name, "third.txt")])
+
+    def test_words_and_registration_numbers_that_resemble_revision_ids_still_work(self):
+        tag = self.make_tag()
+        revision = self.make_document(document_number="abc0123456")
+        console.update_tags(revision.document, add=[tag])
+        filters = {"query": revision.document_number, "tags": [tag]}
+        self.assertEqual([r["name"] for r in console.list_documents(filters)["items"]], [revision.name])
+        with patch("dinext_dms.semantic.search", return_value={"results": []}) as model:
+            self.assertEqual(console.semantic_documents({**filters, "query": "inspection"})["items"], [])
+            model.assert_called_once()
+
     def test_sorted_pages_use_visible_revision_metadata_and_stable_ties(self):
         tag = self.make_tag()
         revisions = [self.make_document() for _ in range(3)]
@@ -224,6 +268,7 @@ class TestConsole(FrappeTestCase):
         frappe.set_user(READER)
         self.assertEqual(console.list_documents({"tags": [tag]})["items"], [])
         self.assertEqual(console.list_documents({"query": revision.document})["items"], [])
+        self.assertEqual(console.list_documents({"query": revision.name})["items"], [])
         with self.assertRaises((frappe.DoesNotExistError, frappe.PermissionError)):
             console.get_document(revision.document)
 

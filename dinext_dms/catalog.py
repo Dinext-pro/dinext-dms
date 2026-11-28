@@ -332,6 +332,7 @@ def list_documents(
     sort_by="modified_desc",
     categories=(),
     tags=(),
+    exact_revision=None,
 ):
     from dinext_dms.storage import version_content
 
@@ -344,6 +345,12 @@ def list_documents(
         return {"items": [], "next": None}
 
     references = _matching_references(target_doctype, target_name) if target_doctype else None
+    if exact_revision:
+        if references is not None:
+            linked = references.get(exact_revision.document, ())
+            if None not in linked and exact_revision.name not in linked:
+                return {"items": [], "next": None}
+        references = {exact_revision.document: [exact_revision.name]}
     filters = {
         c.OWNER_FIELD: c.PROVIDER,
         c.MANAGEMENT_MODE: c.ARCHIVE if scope == "archive" else ("in", c.MODES),
@@ -360,7 +367,7 @@ def list_documents(
     pending = None
     assigned_by_document = {}
     if my_approvals:
-        pending = _personal_approval_revisions()
+        pending = _personal_approval_revisions({exact_revision.name} if exact_revision else None)
         if pending:
             for row in frappe.get_all(
                 c.REVISION, filters={"name": ("in", sorted(pending))},
@@ -372,7 +379,7 @@ def list_documents(
         if not document_names or scope == "archive":
             return {"items": [], "next": None}
 
-    needle = str(query or "").strip()[:180]
+    needle = "" if exact_revision else str(query or "").strip()[:180]
     if DOCUMENT_ID.fullmatch(needle):
         name = needle.upper()
         if document_names is not None and name not in document_names:
@@ -414,6 +421,8 @@ def list_documents(
                 if revision_allowed(frappe.get_doc(c.REVISION, row.name), user, parent=parent)
             ]
             selected = parent.get(revision_field)
+            if exact_revision and scope == "working" and not my_approvals and selected != exact_revision.name:
+                continue
             if my_approvals:
                 selected = assigned[0].name if assigned else None
             options_ = references[name] if references is not None else [None]

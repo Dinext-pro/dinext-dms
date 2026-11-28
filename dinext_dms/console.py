@@ -1,6 +1,7 @@
 """Personal views and permission-filtered Dinext data for the native console."""
 
 import json
+import re
 from pathlib import PurePath
 
 import frappe
@@ -18,6 +19,7 @@ VIEW = "Document Saved View"
 VIEW_PREFIX = "dinext-"
 VIEW_SCHEMA = {"dinext_console": 1}
 VIEW_MODES = {"grid", "large", "list"}
+REVISION_ID = re.compile(r"[0-9a-v]{10}", re.ASCII | re.IGNORECASE)
 
 
 def _can_use_console():
@@ -156,20 +158,47 @@ def options():
 
 @frappe.whitelist(methods=["GET"])
 def list_documents(filters=None, start=0):
+    return _search_page(filters, start=start)
+
+
+@frappe.whitelist(methods=["GET"])
+def semantic_documents(filters=None):
+    return _search_page(filters, semantic=True)
+
+
+def _search_page(filters, *, start=0, semantic=False):
     selected = _filters(filters)
     settings = options()
     if not _available(selected, settings):
         return {"items": [], "next": None, "unavailable": True}
-    return _catalog_page(selected, settings["tags"], start)
+    if semantic and (selected["scope"] != "effective" or selected["my_approvals"]):
+        frappe.throw(_("Semantic search is available for effective documents."))
+
+    query = selected["query"]
+    revision = None
+    if REVISION_ID.fullmatch(query):
+        name = frappe.db.get_value(c.REVISION, query.lower(), "name")
+        if name:
+            candidate = frappe.get_doc(c.REVISION, name)
+            if revision_allowed(candidate, frappe.session.user):
+                revision = candidate
+        # An unknown or unreadable opaque key can also be a registration number.
+        # Keep the same local text fallback for both. Ordinary words still use semantic search.
+        if any(char.isdigit() for char in query):
+            semantic = False
+    if semantic and not revision and not catalog.DOCUMENT_ID.fullmatch(query):
+        return _semantic_page(selected, settings["tags"])
+    return _catalog_page(selected, settings["tags"], start, revision)
 
 
-def _catalog_page(selected, tag_options, start=0):
+def _catalog_page(selected, tag_options, start, revision):
     result = catalog.list_documents(
         scope=selected["scope"],
         my_approvals=selected["my_approvals"],
         include_action_revision=True,
         sort_by=selected["sort_by"],
         query=selected["query"],
+        exact_revision=revision,
         company=selected["company"],
         categories=selected["categories"],
         tags=selected["tags"],
@@ -204,18 +233,9 @@ def _workflow_actions(transitions, user_roles):
     ]
 
 
-@frappe.whitelist(methods=["GET"])
-def semantic_documents(filters=None):
+def _semantic_page(selected, tag_options):
     from dinext_dms.semantic import search
 
-    selected = _filters(filters)
-    settings = options()
-    if not _available(selected, settings):
-        return {"items": [], "next": None, "unavailable": True}
-    if selected["scope"] != "effective" or selected["my_approvals"]:
-        frappe.throw(_("Semantic search is available for effective documents."))
-    if catalog.DOCUMENT_ID.fullmatch(selected["query"]):
-        return _catalog_page(selected, settings["tags"])
     hits = search(selected["query"], filters=selected, limit=25)
     if hits.get("status") == "unconfigured":
         return {"items": [], "next": None, "notice": _("Configure Yandex Cloud AI Studio for document search and chat.")}
@@ -239,7 +259,7 @@ def semantic_documents(filters=None):
         })
 
     catalog.add_page_actions(items, parents)
-    tags = _with_tags(parents, settings["tags"])
+    tags = _with_tags(parents, tag_options)
     for item in items:
         item["tags"] = tags[item["document"]]
     _add_file_metadata(items)
