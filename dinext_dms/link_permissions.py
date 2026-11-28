@@ -25,7 +25,7 @@ def _fallback(method, original):
     overrides = frappe.get_hooks("override_whitelisted_methods", {}).get(endpoint, [])
     # Preserve, for example, the existing Workflow Task search on integrated sites.
     for path in reversed(overrides):
-        if path != f"{__name__}.{method.__name__}":
+        if path != f"{method.__module__}.{method.__name__}":
             return frappe.get_attr(path)
     return original
 

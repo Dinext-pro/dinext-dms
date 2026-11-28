@@ -111,6 +111,8 @@ class TestAttachmentRegistration(FrappeTestCase):
         self.assertFalse(frappe.db.exists(c.DOCUMENT, {c.TARGET_NAME: self.project}))
 
     def test_registration_pins_original_and_preserves_live_access(self):
+        from dinext_dms.document_desk import form_document, list_rows
+
         frappe.set_user(AUTHOR)
         selection = self.entry()
         result = self.register(selection)
@@ -142,6 +144,8 @@ class TestAttachmentRegistration(FrappeTestCase):
         frappe.set_user(READER)
         self.assertEqual(api.read_revision(revision.name).get_data(), self.content)
         self.assertEqual(api.read_revision(successor.name).get_data(), b"Second revision")
+        self.assertEqual(form_document(result["document"])[0].name, result["document"])
+        self.assertEqual(list_rows(["name"], {"name": result["document"]})[1], 1)
         frappe.set_user("Administrator")
         frappe.share.remove("Project", self.project, READER)
         frappe.set_user(READER)
@@ -149,6 +153,9 @@ class TestAttachmentRegistration(FrappeTestCase):
             api.read_revision(revision.name)
         with self.assertRaises(frappe.PermissionError):
             api.read_revision(successor.name)
+        with self.assertRaises(frappe.DoesNotExistError):
+            form_document(result["document"])
+        self.assertEqual(list_rows(["name"], {"name": result["document"]})[1], 0)
 
         frappe.set_user("Administrator")
         moved_to = seed_attachment_project(f"DMS moved attachment {frappe.generate_hash(length=10)}")

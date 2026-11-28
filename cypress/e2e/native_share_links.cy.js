@@ -1,12 +1,17 @@
-import { login, visitDesk } from "../support/desk";
+import { loginDeskSession, visitDesk } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
 const filePath = "/api/method/document_management.frappe_document_management.utils.document_sharing.download_shared_document";
 const viewer = "#shared-document-viewer";
 
-function openSharing(fixture) {
-    visitDesk(consolePath + "?" + new URLSearchParams({ document: fixture.document }));
-    cy.get("#dms-console-revision option:checked").should("have.value", fixture.revision);
+function openSharing(fixture, inForm = false) {
+    if (inForm) {
+        visitDesk("/app/document/" + fixture.document + "?" + new URLSearchParams({revision: fixture.revision}));
+        cy.get(".dms-form-card select").should("have.value", fixture.revision);
+    } else {
+        visitDesk(consolePath + "?" + new URLSearchParams({ document: fixture.document }));
+        cy.get("#dms-console-revision option:checked").should("have.value", fixture.revision);
+    }
     cy.get('button[data-action="external-links"]').click();
     return cy.get(".modal:visible").contains(".modal-title", "External share links").closest(".modal");
 }
@@ -24,7 +29,7 @@ describe("Native DMS external links", () => {
         let token;
         let shareName;
 
-        login("Administrator");
+        loginDeskSession("Administrator");
         openSharing(fixture).as("shareDialog");
         cy.get("@shareDialog").find('select[data-fieldname="file_version"]').should("have.value", "Searchable PDF");
         cy.intercept("POST", "**/api/method/dinext_dms.sharing.create_share_link").as("createShareLink");
@@ -65,11 +70,13 @@ describe("Native DMS external links", () => {
         cy.then(() => guestRequest(filePath, { qs: { token, download: 1 } }))
             .its("status").should("eq", 403);
 
-        login("Administrator");
-        openSharing(fixture).then(($modal) => {
+        loginDeskSession("Administrator");
+        openSharing(fixture, true).then(($modal) => {
             const selector = `.revoke-share-link[data-name="${CSS.escape(shareName)}"]`;
+            cy.intercept("POST", "**/api/method/dinext_dms.sharing.revoke_share_link").as("revokeLink");
             cy.wrap($modal).find(selector).click();
-            cy.wrap($modal).find(selector).should("not.exist");
+            cy.wait("@revokeLink", {log: false}).its("response.statusCode").should("eq", 200);
+            cy.get(".modal:visible").find(selector).should("not.exist");
         });
         cy.clearAllCookies();
         cy.then(() => guestRequest(sharePath)).its("status").should("eq", 403);

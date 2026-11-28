@@ -157,3 +157,53 @@ def seed_revision_workflow_scenarios(password=None):
         }
     finally:
         frappe.set_user(actor)
+
+
+def seed_document_form_scenarios():
+    """Create a visible PDF, a private successor and a separate controlled revision for UI tests."""
+    from dinext_dms.approvals import request_review
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.revisions import register_archive
+    from dinext_dms.tests.test_thumbnails import sample_pdf
+
+    seed(with_workflow=False)
+    actor = frappe.session.user
+    run = frappe.generate_hash(length=10)
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Document Form {run}")
+    for user in (READER, REVIEWER_1, REVIEWER_2):
+        frappe.share.add("Project", project, user, read=1)
+    standalone = frappe.get_doc({
+        "doctype": c.DOCUMENT, "title": f"DMS-LOCAL-DEMO standalone {run}", "only_me": 1,
+        "party_type": "Project", "party_name": project,
+    }).insert().name
+    tag = frappe.get_doc({"doctype": "Document Tag", "tag_name": f"DMS Desk {run}", "is_active": 1}).insert().name
+    note = frappe.get_doc({"doctype": "Note", "title": f"DMS Desk {run} reference",
+                           "content": "DMS-LOCAL-DEMO", "public": 1}).insert().name
+    try:
+        frappe.set_user(AUTHOR)
+
+        def draft(label, *, parent=None, mode=c.ARCHIVE):
+            destination = {"document": parent} if parent else {
+                "management_mode": mode, "company": COMPANY, "primary_doctype": "Project", "primary_name": project,
+                "category": ARCHIVE_CATEGORY if mode == c.ARCHIVE else CONTROLLED_CATEGORY,
+            }
+            return ingest(title=f"DMS Desk {run} {label}", document_number=f"DESK-{label}-{run}",
+                          filename=f"{label}.pdf", content=sample_pdf(), operation_id=frappe.generate_hash(length=24),
+                          **destination)
+
+        effective = draft("published")
+        register_archive(effective.name, frappe.generate_hash(length=24))
+        working = draft("draft", parent=effective.document)
+        registration = draft("register")
+        review = draft("approval", mode=c.CONTROLLED)
+        rework = draft("rework", mode=c.CONTROLLED)
+        for revision in (review, rework):
+            request_review(revision.name, frappe.generate_hash(length=24))
+        return {
+            "project": project, "document": effective.document, "v1": effective.name, "v2": working.name,
+            "title": effective.title, "draftTitle": working.title, "registerDocument": registration.document,
+            "standalone": standalone, "tag": tag, "note": note, "reworkDocument": rework.document, "rework": rework.name,
+            "registerRevision": registration.name, "reviewDocument": review.document, "reviewRevision": review.name,
+        }
+    finally:
+        frappe.set_user(actor)

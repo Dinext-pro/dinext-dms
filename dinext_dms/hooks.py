@@ -61,7 +61,11 @@ doc_events["Document Management Settings"] = {
 doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
 
 
-doctype_js = {"Document Management Settings": "public/js/document_management_settings.js"}
+doctype_js = {
+    "Document": "public/js/document_form.js",
+    "Document Management Settings": "public/js/document_management_settings.js",
+}
+doctype_list_js = {"Document": "public/js/document_list.js"}
 
 page_js = {
     "document-management-console": "public/js/document_console.js",
@@ -71,6 +75,9 @@ page_js = {
 dinext_settings_workspace_children = ["Document Management"]
 app_include_js = ["/assets/dinext_dms/js/document_navigation.js"]
 override_whitelisted_methods = {
+    "frappe.desk.form.load.getdoctype": "dinext_dms.document_desk.getdoctype",
+    "frappe.desk.form.load.getdoc": "dinext_dms.document_desk.getdoc",
+    "frappe.desk.form.load.get_docinfo": "dinext_dms.document_desk.get_docinfo",
     "document_management.frappe_document_management.utils.file_crypto.enqueue_encrypt_existing_documents":
         "dinext_dms.integrity.enqueue_encrypt_existing_documents",
     "frappe.client.validate_link": "dinext_dms.link_permissions.validate_link",

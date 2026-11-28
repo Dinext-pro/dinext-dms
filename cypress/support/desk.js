@@ -18,6 +18,15 @@ export function login(user = author) {
 	});
 }
 
+export function loginDeskSession(user) {
+	cy.session(["dms-desk-user", user], () => login(user), {
+		validate() {
+			cy.request({ url: "/api/method/frappe.auth.get_logged_user", log: false })
+				.its("body.message").should("eq", user);
+		},
+	});
+}
+
 export function visitDesk(path) {
 	const controls = ["replies", "timeline", "comment"];
 	cy.visit(path);

@@ -24,11 +24,13 @@ For local Dinext development and acceptance use the main WSL site at `http://loc
 
 ## Use in Desk
 
+Open **My Documents** at `/app/document-management-console` or the standard **Document** list at `/app/document`. Select a managed document in either view to see its available revisions, preview and actions. Both views open the effective revision by default. Use **Quick Edit** for document changes and **New Revision** for a replacement file. A direct link to a particular revision uses `/app/document/<document-id>?revision=<revision-id>`.
+
 Create a Document Category for each mode. Set **Dinext Document Mode** and add the authorized roles to **Roles With Access**. Assign users the application roles and Company access they need. Installation and migration provide the standard approval and acknowledgment Workflows for `Dinext Document Revision`. Check the roles, selection order and notification settings before use.
 
 The final approval submits and publishes the revision. A return for rework requires a comment and keeps the returned revision in history. Submit a new revision after making corrections. Editors can then request acknowledgment manually on a submitted revision. Assigned users with the **Dinext DMS Acknowledger** role and revision access must all acknowledge it. The default digest runs at 09:00 in each recipient’s time zone.
 
-Open **My Documents** in Desk at `/app/document-management-console`. **My Tasks** shows pending approvals and acknowledgments. If you have tasks on multiple revisions of a document, the task marker asks which revision to open. Links and original downloads remain tied to the specific revision.
+In the console, **My Tasks** shows pending approvals and acknowledgments. If you have tasks on multiple revisions of a document, the task marker asks which revision to open. Links and original downloads remain tied to the specific revision.
 
 Use **Document Management Settings** to set a general link rule or a rule for an individual DocType. The default requires read access and allows submitted targets.
 

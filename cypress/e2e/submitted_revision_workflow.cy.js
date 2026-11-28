@@ -1,4 +1,4 @@
-import { login, visitDesk } from "../support/desk";
+import { loginDeskSession, visitDesk } from "../support/desk";
 
 const path = "/app/document-management-console";
 const editor = "dms-editor@example.test";
@@ -7,17 +7,8 @@ const picker = "#dms-console-revision";
 const fixture = () => Cypress.env("dmsRevisionWorkflow");
 const button = (label) => cy.get(`.paperless-sidebar button[data-action^="vote-"][aria-label="${label}"]`);
 
-function useSession(user) {
-	cy.session(["dms-revision-workflow", user], () => login(user), {
-		validate() {
-			cy.request({ url: "/api/method/frappe.auth.get_logged_user", log: false })
-				.its("body.message").should("eq", user);
-		},
-	});
-}
-
 function open(user, document, revision) {
-	useSession(user);
+	loginDeskSession(user);
 	cy.intercept({ method: "GET", pathname: "/api/method/dinext_dms.console.get_document", times: 1 }).as("detail");
 	visitDesk(`${path}?${new URLSearchParams({ document, revision })}`);
 	cy.window().its("frappe.session.user").should("eq", user);
@@ -77,7 +68,7 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		open(editor, document, v2);
 		action("Request Document Acknowledgment");
 
-		useSession(reviewers[0]);
+		loginDeskSession(reviewers[0]);
 		visitDesk(path);
 		cy.get('.paperless-toolbar button[aria-label="My Tasks"]').click();
 		cy.window().then((win) => win.frappe.call("dinext_dms.console.save_saved_view", {
