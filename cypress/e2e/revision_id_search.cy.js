@@ -102,6 +102,7 @@ describe("Exact revision ID in the Dinext console", () => {
 		search(effective);
 		showsRevision(shortDocument, effective);
 		search(working).should("be.empty");
+		cy.get(".dms-copy-revision-id").should("not.exist");
 		cy.get(sidebar).should("not.exist");
 		cy.location("search").should("not.contain", "revision=");
 	});

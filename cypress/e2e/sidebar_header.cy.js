@@ -6,6 +6,7 @@ const sidebar = ".managed-sidebar";
 const header = sidebar + " .sidebar-header";
 const select = "#dms-console-revision";
 const close = ".btn-close-sidebar";
+const copyId = ".dms-copy-revision-id";
 const full = ".dms-revision-full";
 const compact = ".dms-revision-compact";
 const readRevision = "/api/method/dinext_dms.api.read_revision";
@@ -19,24 +20,50 @@ function checkHeader(title) {
 		const heading = $header.find("h4")[0];
 		const picker = $header.find(".dms-revision-picker")[0];
 		const button = $header.find(close)[0];
+		const copy = $header.find(copyId)[0];
 		expect(heading.textContent.trim()).to.equal(title);
 		expect(picker, "revision picker in the header").to.exist;
-		const [name, revision, closeButton] = [heading, picker, button].map((element) => element.getBoundingClientRect());
+		expect(copy, "copy button next to the revision picker").to.exist;
+		expect(copy.innerText.trim(), "icon without a visible label").to.equal("");
+		expect(copy.getAttribute("aria-label")).to.equal(copy.title);
+		expect($header[0].innerText).not.to.include($header.find(select).val());
+		const [name, revision, copyButton, closeButton] = [heading, picker, copy, button]
+			.map((element) => element.getBoundingClientRect());
 		const center = (box) => box.top + box.height / 2;
 		expect(center(revision)).to.be.closeTo(center(name), 1);
 		expect(center(closeButton)).to.be.closeTo(center(name), 1);
 		expect(name.right).to.be.at.most(revision.left);
-		expect(revision.right).to.be.at.most(closeButton.left);
+		expect(center(copyButton)).to.be.closeTo(center(name), 1);
+		expect(revision.right).to.be.at.most(copyButton.left);
+		expect(copyButton.right).to.be.at.most(closeButton.left);
+		const hit = copy.ownerDocument.elementFromPoint(copyButton.left + copyButton.width / 2, center(copyButton));
+		expect(copy.contains(hit), "copy control can receive a pointer click").to.equal(true);
 		expect(closeButton.right).to.be.at.most($header[0].getBoundingClientRect().right);
 	});
 	cy.get(sidebar).find(select).should("have.length", 1);
 }
 
-function pressKey(key, code, keyCode) {
-	for (const type of ["rawKeyDown", "keyUp"]) {
+function checkClipboard(id) {
+	let pasted, previousFocus;
+	cy.get(".paperless-toolbar .search-box input").then(($input) => {
+		const input = $input[0];
+		previousFocus = input.ownerDocument.activeElement;
+		input.focus();
+		input.addEventListener("paste", (event) => {
+			event.preventDefault();
+			pasted = event.clipboardData.getData("text/plain");
+		}, { once: true });
+	});
+	pressKey("v", "KeyV", 86, { modifiers: 2, commands: ["Paste"] });
+	cy.wrap(null).should(() => expect(pasted, "pasted revision ID").to.equal(id));
+	cy.then(() => previousFocus?.focus());
+}
+
+function pressKey(key, code, keyCode, options = {}) {
+	for (const type of ["keyDown", "keyUp"]) {
 		cy.then(() => Cypress.automation("remote:debugger:protocol", {
 			command: "Input.dispatchKeyEvent",
-			params: { type, key, code, windowsVirtualKeyCode: keyCode },
+			params: { type, key, code, windowsVirtualKeyCode: keyCode, ...(type === "keyDown" ? options : {}) },
 		}));
 	}
 }
@@ -76,6 +103,9 @@ describe("Compact DMS sidebar header", () => {
 			expect(new URL($link[0].href).searchParams.get("revision")).to.equal(fixture.working);
 		});
 		cy.get(header).find(full).should("have.text", "Revision 2 · Draft · Working Revision");
+		cy.get(header).find(copyId).should("have.attr", "title", "Copy revision ID");
+		cy.get(header).find(copyId).click();
+		checkClipboard(fixture.working);
 
 		for (const theme of ["light", "dark"]) {
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
@@ -88,6 +118,10 @@ describe("Compact DMS sidebar header", () => {
 		cy.get(sidebar).find("[data-action=register]").should("not.exist");
 		cy.get(select).focus();
 		cy.focused().should("have.id", select.slice(1));
+		pressKey("Tab", "Tab", 9);
+		cy.focused().should("have.class", copyId.slice(1));
+		pressKey("Enter", "Enter", 13, { text: "\r" });
+		checkClipboard(fixture.effective);
 		pressKey("Tab", "Tab", 9);
 		cy.focused().should("have.class", close.slice(1));
 		pressKey(" ", "Space", 32);
@@ -109,6 +143,9 @@ describe("Compact DMS sidebar header", () => {
 		});
 		cy.get(select).select(fixture.working);
 		cy.get(header).find(compact).should("have.text", "Ред. 2");
+		cy.get(header).find(copyId).should("have.attr", "title", "Скопировать ID редакции");
+		cy.get(header).find(copyId).click();
+		checkClipboard(fixture.working);
 		cy.get(header).find(close).should("have.attr", "aria-label", "Закрыть").click();
 
 		openDocument(fixture.longDocument);
@@ -124,7 +161,7 @@ describe("Compact DMS sidebar header", () => {
 			cy.get(sidebar).find(".sidebar-body").should("contain.text", "Предпросмотр PDF недоступен.");
 			cy.document().its("documentElement.scrollWidth").should("be.at.most", width);
 		}
-		cy.get(header).screenshot("sidebar-header-mobile-ru", { disableTimersAndAnimations: false });
+		cy.screenshot("sidebar-header-mobile-ru", { capture: "viewport", disableTimersAndAnimations: false });
 		cy.get(header).find(close).should("be.visible").click();
 		cy.get(sidebar).should("not.exist");
 	});
