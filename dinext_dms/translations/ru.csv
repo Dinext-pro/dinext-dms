@@ -241,7 +241,6 @@ Document content failed its integrity check.,Содержимое докумен
 Invalid document content size.,Недопустимый размер содержимого документа.
 Document version is unavailable.,Версия документа недоступна.
 Copy Link,Копировать ссылку
-Copy revision ID,Скопировать ID редакции
 Could not copy link.,Не удалось скопировать ссылку.
 Failed to load documents. Please try again.,Не удалось загрузить документы. Повторите попытку.
 Link copied to clipboard!,Ссылка скопирована.

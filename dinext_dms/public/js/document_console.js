@@ -957,7 +957,6 @@
 			next: __("Next"),
 			yourActionRequired: __("Your action required"),
 			revision: __("Revision"),
-			copyRevisionId: __("Copy revision ID"),
 			close: __("Close"),
 			noPreview: __("PDF preview is unavailable."),
 			relatedRecords: __("Related Records"),
@@ -1099,8 +1098,8 @@
 				sidebar_top: {
 					template: `
 						<div ref="anchor" class="managed-revision" v-show="!headerTarget || !document.document_file">
-							<Teleport v-if="currentRevision" :to="headerTarget" :disabled="!headerTarget">
-								<div class="dms-revision-picker" :title="revisionLabel(currentRevision)">
+							<Teleport :to="headerTarget" :disabled="!headerTarget">
+								<div v-if="currentRevision" class="dms-revision-picker" :title="revisionLabel(currentRevision)">
 									<span class="dms-revision-full" aria-hidden="true">{{ revisionLabel(currentRevision) }}</span>
 									<span class="dms-revision-compact" aria-hidden="true">{{ __("Rev. {0}", [currentRevision.number]) }}</span>
 									<i class="fa fa-chevron-down" aria-hidden="true"></i>
@@ -1108,11 +1107,6 @@
 										<option v-for="item in detail.history" :key="item.name" :value="item.name">{{ revisionLabel(item) }}</option>
 									</select>
 								</div>
-								<button type="button" class="btn btn-default btn-sm icon-btn dms-copy-revision-id"
-									:title="text.copyRevisionId" :aria-label="text.copyRevisionId"
-									@click="copyToClipboard(currentRevision.name)">
-									<i class="fa fa-copy" aria-hidden="true"></i>
-								</button>
 							</Teleport>
 							<p v-if="!document.document_file" class="text-muted">{{ text.noPreview }}</p>
 						</div>
@@ -1136,7 +1130,7 @@
 						});
 						Vue.onUnmounted(() => headerTarget.value?.remove());
 						return { __, text, anchor, headerTarget, detail, revision, currentRevision, revisionLabel,
-							showRevision, copyToClipboard: frappe.utils.copy_to_clipboard, document: selected_doc };
+							showRevision, document: selected_doc };
 					},
 				},
 				sidebar_metadata: component(`

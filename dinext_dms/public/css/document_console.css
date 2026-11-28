@@ -214,9 +214,6 @@
 }
 
 .dms-revision-host {
-    display: flex;
-    align-items: center;
-    gap: 4px;
     flex: 0 1 auto;
     min-width: 0;
     max-width: 72%;
@@ -224,7 +221,6 @@
 
 .dms-revision-picker {
     position: relative;
-    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -237,8 +233,7 @@
     white-space: nowrap;
 }
 
-.dms-revision-picker:focus-within,
-.dms-copy-revision-id:focus-visible {
+.dms-revision-picker:focus-within {
     outline: 2px solid var(--pc-primary);
     outline-offset: 2px;
 }
@@ -272,8 +267,7 @@
         height: 44px;
     }
 
-    .dms-revision-picker,
-    .dms-copy-revision-id {
+    .dms-revision-picker {
         min-height: 44px;
     }
 
@@ -292,6 +286,11 @@
 
 .managed-revision p {
     margin: 8px 0 0;
+}
+
+.managed-sidebar .doc-preview .loan-pdf-toolbar {
+    /* Reserve the preview corner occupied by the fullscreen button. */
+    padding-right: 48px;
 }
 
 .managed-sidebar .sidebar-footer {
