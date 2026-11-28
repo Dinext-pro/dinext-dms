@@ -393,7 +393,7 @@
 		const standalone = Vue.shallowRef(null);
 		const activeTab = ref("dms_preview");
 		const layoutAPI = frappe.dinext_dms.documentLayout;
-		let fieldsRequest = 0;
+		const openingDocument = ref(false);
 		let displayedDocument;
 		const preferredSidebarWidth = ref(null);
 		const start = ref(0);
@@ -411,7 +411,8 @@
 		const views = ref([]);
 		const viewName = ref("");
 		let listRequest = 0;
-		let detailRequest = 0;
+		let detailRequest;
+		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
 		let pendingRevisionSearch = null;
 		let openedSearchRevision = null;
@@ -538,20 +539,30 @@
 
 		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
 
-		Vue.watch(() => [selected_doc.value?.name, selected_doc.value?.revision], async ([document, revision]) => {
-			const requestId = ++fieldsRequest;
-			cardFields.value = null;
-			if (!document) return;
+		function startDetailRequest() {
+			detailRequest?.abort();
+			detailRequest = new AbortController();
+			return detailRequest;
+		}
+
+		async function readCard(method, args, selection) {
+			const response = await fetch("/api/method/dinext_dms.console." + method + "?" + new URLSearchParams(args),
+				{ cache: "no-store", signal: selection.signal });
+			if (!response.ok) throw new Error("Document unavailable");
+			return (await response.json()).message;
+		}
+
+		async function loadRevisionActions(item, selection) {
+			item.approval_actions = [];
 			try {
-				const response = await fetch("/api/method/dinext_dms.console.get_revision_fields?" +
-					new URLSearchParams({ document, ...(revision ? { revision } : {}) }), { cache: "no-store" });
-				if (!response.ok) throw new Error("Document unavailable");
-				const { message } = await response.json();
-				if (requestId === fieldsRequest) cardFields.value = message;
+				const actions = await readCard("get_revision_actions", { document: item.document, revision: item.name }, selection);
+				if (selection === detailRequest) item.approval_actions = actions;
 			} catch {
-				if (requestId === fieldsRequest) detailError.value = __("Document fields could not be loaded.");
+				if (selection === detailRequest && !detailError.value) {
+					detailError.value = __("Workflow actions could not be loaded.");
+				}
 			}
-		});
+		}
 
 		function setActiveTab(tab) {
 			activeTab.value = tab;
@@ -559,14 +570,27 @@
 			if (sidebar) sidebar.dataset.dmsTab = tab === "dms_preview" ? "preview" : "metadata";
 		}
 
-		function selectRevision(name, input) {
+		async function selectRevision(name, input) {
 			if (!canLeaveEditor()) {
 				if (input) input.value = revision.value;
 				return;
 			}
 			if (standalone.value) return loadDocument(standalone.value.standalone.name, name);
+
+			const item = detail.value?.history.find(item => item.name === name);
+			if (!item) return;
+			const selection = startDetailRequest();
+			cardFields.value = null;
+			detailError.value = "";
 			revision.value = name;
-			return showRevision();
+			showCard(present(item, detail.value));
+			void loadRevisionActions(item, selection);
+			try {
+				const fields = await readCard("get_revision_fields", { document: item.document, revision: name }, selection);
+				if (selection === detailRequest) cardFields.value = fields;
+			} catch {
+				if (selection === detailRequest) detailError.value = __("Document fields could not be loaded.");
+			}
 		}
 
 		const versionItems = computed(() => standalone.value
@@ -618,54 +642,56 @@
 			}
 		}
 
-		async function showRevision() {
-			if (!currentRevision.value) return;
-			const chosen = present(currentRevision.value, detail.value);
+		function showCard(document) {
 			const page = Number(new URLSearchParams(window.location.search).get("page"));
-			if (Number.isInteger(page) && page > 0) chosen.search_page = page;
-
-			selected_doc.value = chosen;
-			setDocumentUrl(chosen.name, chosen.revision, chosen.search_page);
+			if (Number.isInteger(page) && page > 0) document.search_page = page;
+			selected_doc.value = document;
+			setDocumentUrl(document.name, document.revision, document.search_page);
 		}
 
-		async function loadDocument(name, revisionName) {
-			const requestId = ++detailRequest;
+		async function loadDocument(name, revisionName, title) {
+			const selection = startDetailRequest();
+			const previous = selected_doc.value;
 			if (displayedDocument !== name) activeTab.value = "dms_preview";
 			displayedDocument = name;
 			standalone.value = null;
 			detail.value = null;
 			revision.value = "";
+			cardFields.value = null;
 			detailError.value = "";
-			selected_doc.value = null;
+			openingDocument.value = Boolean(name);
+			selected_doc.value = name ? {
+				name, document_name: title || (previous?.name === name && previous.document_name) || __("Document"),
+			} : null;
 			is_fullscreen.value = false;
 			if (!name) return;
 			try {
-				const url = "/api/method/dinext_dms.console.open_document?" +
-					new URLSearchParams({ document: name, ...(revisionName ? { revision: revisionName } : {}) });
-				const response = await fetch(url, { cache: "no-store" });
-				if (!response.ok) throw new Error("Document unavailable");
-				const { message: result } = await response.json();
-				if (requestId !== detailRequest) return;
+				const result = await readCard("open_document", {
+					document: name, sidebar: 1, ...(revisionName ? { revision: revisionName } : {}),
+				}, selection);
+				if (selection !== detailRequest) return;
+				cardFields.value = result.card_fields;
 				if (result.standalone) {
 					standalone.value = result;
-					const selected = result.standalone;
-					const page = Number(new URLSearchParams(window.location.search).get("page"));
-					if (Number.isInteger(page) && page > 0) selected.search_page = page;
-					selected_doc.value = selected;
-					setDocumentUrl(selected.name, selected.revision, selected.search_page);
-					if (/\.(txt|md)$/i.test(selected.original_file || "")) {
-						void load_text_preview(selected.document_download);
+					const document = result.standalone;
+					showCard(document);
+					if (/\.(txt|md)$/i.test(document.original_file || "")) {
+						void load_text_preview(document.document_download);
 					}
 					return;
 				}
-				const chosen = revisionName ? result.history.find(({ name }) => name === revisionName)
-					: result.effective || result.working || result.history[0];
-				if (!chosen) throw new Error("Revision unavailable");
 				detail.value = result;
-				revision.value = chosen.name;
-				await showRevision();
+				revision.value = result.selected_revision;
+				const item = currentRevision.value;
+				if (!item) throw new Error("Revision unavailable");
+				showCard(present(item, result));
+				void loadRevisionActions(item, selection);
 			} catch {
-				if (requestId === detailRequest) detailError.value = __("Document is unavailable.");
+				if (selection !== detailRequest) return;
+				selected_doc.value = null;
+				detailError.value = __("Document is unavailable.");
+			} finally {
+				if (selection === detailRequest) openingDocument.value = false;
 			}
 		}
 
@@ -682,7 +708,7 @@
 			openedSearchRevision = null;
 			if (trashMode.value && document) return tools.trashActions(document);
 			setDocumentUrl(document?.name, revisionName);
-			return loadDocument(document?.name, revisionName);
+			return loadDocument(document?.name, revisionName, document?.document_name);
 		}
 
 		function selectAssignedRevision(document) {
@@ -1030,7 +1056,10 @@
 							</Teleport>
 						</div>
 						<div ref="fieldsHost" class="dms-card-layout" :inert="savingEdit" :aria-busy="savingEdit"></div>
-						<p v-if="activeTab === 'dms_preview' && !document.document_file" class="text-muted dms-no-preview">{{ text.noPreview }}</p>
+						<p v-if="openingDocument" class="text-muted dms-no-preview" role="status" data-dms-opening>
+							<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ __("Loading...") }}
+						</p>
+						<p v-else-if="activeTab === 'dms_preview' && !document.document_file" class="text-muted dms-no-preview">{{ text.noPreview }}</p>
 					`,
 					setup() {
 						const anchor = ref(null);
@@ -1083,7 +1112,7 @@
 						});
 						Vue.onUnmounted(() => headerTarget.value?.remove());
 						return { __, text, anchor, fieldsHost, headerTarget, detail, revision, currentRevision, revisionLabel,
-							selectRevision, activeTab, savingEdit, document: selected_doc };
+							selectRevision, activeTab, openingDocument, savingEdit, document: selected_doc };
 					},
 				},
 				sidebar_metadata: component(`

@@ -267,18 +267,23 @@ def _semantic_page(selected, tag_options):
 
 @frappe.whitelist(methods=["GET"])
 def get_document(document: str):
+    return _document_details(document)
+
+
+def _document_details(document, *, include_workflow=True):
     try:
         result = catalog.detail(document)
     except (frappe.DoesNotExistError, frappe.PermissionError):
         frappe.clear_last_message()
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
     parent = frappe.get_doc(c.DOCUMENT, result["name"])
-    transitions = catalog.personal_revision_transitions(row["name"] for row in result["history"])
-    user_roles = roles(frappe.session.user)
-    for revision in result["history"]:
-        actions = _workflow_actions(transitions.get(revision["name"], []), user_roles)
-        if actions or revision is result["working"]:
-            revision["approval_actions"] = actions
+    if include_workflow:
+        transitions = catalog.personal_revision_transitions(row["name"] for row in result["history"])
+        user_roles = roles(frappe.session.user)
+        for revision in result["history"]:
+            actions = _workflow_actions(transitions.get(revision["name"], []), user_roles)
+            if actions or revision is result["working"]:
+                revision["approval_actions"] = actions
     from dinext_dms.sharing import can_share
 
     result["can_share"] = bool(result["effective"] and can_share(parent, result["effective"]["name"]))
@@ -291,17 +296,30 @@ def get_document(document: str):
 
 
 @frappe.whitelist(methods=["GET"])
-def open_document(document: str, revision: str | None = None):
+def open_document(document: str, revision: str | None = None, sidebar: int = 0):
+    """Return the sidebar's fields with its card and load Workflow actions separately."""
     from dinext_dms.access import is_managed_name
     from dinext_dms.standalone_card import detail
 
-    if is_managed_name(document):
-        result = get_document(document)
-        if revision and not any(item["name"] == revision for item in result["history"]):
-            frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
-        return result
+    sidebar = bool(cint(sidebar))
     try:
-        return detail(document, revision)
+        if is_managed_name(document):
+            result = _document_details(document, include_workflow=not sidebar)
+            selected = (
+                next((item for item in result["history"] if item["name"] == revision), None)
+                if revision else result["effective"] or result["working"] or result["history"][0]
+            )
+            if not selected:
+                frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
+            if sidebar:
+                result["selected_revision"] = selected["name"]
+                result["card_fields"] = get_revision_fields(document, selected["name"])
+            return result
+
+        result = detail(document, revision)
+        if sidebar:
+            result["card_fields"] = get_revision_fields(document, result["standalone"].get("revision"))
+        return result
     except (frappe.PermissionError, frappe.DoesNotExistError):
         frappe.clear_last_message()
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
@@ -318,6 +336,15 @@ def get_revision_fields(document: str, revision: str | None = None):
             frappe.throw(_("Select a revision."))
         return managed_payload(frappe.get_doc(c.DOCUMENT, document), frappe.get_doc(c.REVISION, revision))
     return standalone_payload(get_standalone_document(document), revision)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_revision_actions(document: str, revision: str):
+    parent = frappe.get_doc(c.DOCUMENT, document)
+    record = frappe.get_doc(c.REVISION, revision)
+    require_revision(record, parent=parent)
+    transitions = catalog.personal_revision_transitions([record.name])
+    return _workflow_actions(transitions.get(record.name, []), roles(frappe.session.user))
 
 
 @frappe.whitelist(methods=["GET"])

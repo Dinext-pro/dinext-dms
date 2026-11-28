@@ -610,6 +610,7 @@ Document Field,Поле документа
 A required field must be visible and editable.,Обязательное поле должно быть видимым и доступным для редактирования.
 Choose one rule per supported Document field.,Для каждого поддерживаемого поля документа задайте одно правило.
 Document fields could not be loaded.,Не удалось загрузить поля документа.
+Workflow actions could not be loaded.,Не удалось загрузить команды согласования.
 Field {0} cannot be edited.,Поле {0} недоступно для редактирования.
 Field {0} is required for category {1}.,Поле {0} обязательно для категории {1}.
 Field {0} is required.,Заполните поле {0}.

@@ -30,13 +30,24 @@ class TestDocumentFields(FrappeTestCase):
         working = console.get_revision_fields(document, updated["revision"])
         self.assertEqual(working["values"]["description"], "<p>Working revision description</p>")
         self.assertEqual(working["values"]["ocr_content"], "Corrected working text")
+        sidebar = console.open_document(document, updated["revision"], sidebar=1)
+        self.assertEqual(sidebar["selected_revision"], updated["revision"])
+        self.assertEqual(sidebar["card_fields"], working)
+        self.assertNotIn("approval_actions", sidebar["working"])
 
         frappe.set_user(READER)
         visible = console.get_revision_fields(document, self.v1.name)["values"]
         self.assertFalse(visible.get("description"))
         self.assertNotEqual(visible.get("ocr_content"), "Corrected working text")
+        sidebar = console.open_document(document, sidebar=1)
+        self.assertEqual(sidebar["selected_revision"], self.v1.name)
+        self.assertEqual(sidebar["card_fields"]["values"], visible)
+        with self.assertRaises(frappe.DoesNotExistError):
+            console.open_document(document, updated["revision"], sidebar=1)
         with self.assertRaises(frappe.PermissionError):
             console.get_revision_fields(document, updated["revision"])
+        with self.assertRaises(frappe.PermissionError):
+            console.get_revision_actions(document, updated["revision"])
 
     def test_permission_tables_and_version_controls_are_in_the_metadata_projection(self):
         payload = console.get_revision_fields(self.v1.document, self.v1.name)

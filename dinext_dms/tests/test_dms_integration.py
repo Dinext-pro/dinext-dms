@@ -423,6 +423,7 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(row["action_revision"], pending.name)
         direct_actions = console.get_document(pending.document)["working"]["approval_actions"]
         self.assertIn(task_by_approver[REVIEWER_1], [action["task_name"] for action in direct_actions])
+        self.assertEqual(console.get_revision_actions(pending.document, pending.name), direct_actions)
 
         frappe.set_user(READER)
         frappe.session.data.impersonated_by = "Administrator"
@@ -435,6 +436,7 @@ class TestDocumentUseCases(FrappeTestCase):
         row, = console.list_documents(filters)["items"]
         self.assertEqual(row["action_revision"], pending.name)
         self.assertEqual(console.get_document(pending.document)["working"]["approval_actions"], direct_actions)
+        self.assertEqual(console.get_revision_actions(pending.document, pending.name), direct_actions)
         with self.assertRaises(frappe.PermissionError):
             vote(task_by_approver[REVIEWER_2], action=c.APPROVE_ACTION, request_id=self.request_id())
 
