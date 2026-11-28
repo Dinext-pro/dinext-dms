@@ -2,6 +2,7 @@
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
 from dinext_dms import constants as c
 from dinext_dms.document_fields import FIELD_RULE, FIELD_RULES
@@ -54,12 +55,19 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    _set_versions_tab_default()
     from dinext_dms.sharing import configure as configure_sharing
 
     configure_sharing()
     configure_navigation()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def _set_versions_tab_default():
+    settings = {"doc_type": c.DOCUMENT, "field_name": "tab_versions", "property": "hidden"}
+    if not frappe.db.exists("Property Setter", settings):
+        make_property_setter(c.DOCUMENT, "tab_versions", "hidden", 1, "Check")
 
 
 def _field(fieldname, label, fieldtype, **options):
