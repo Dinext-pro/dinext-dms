@@ -57,15 +57,16 @@ describe("Native document tools in Dinext DMS", () => {
 		});
 	});
 
-	it("moves a document to trash from the native form and restores its revision in the console", () => {
+	it("moves a document to trash from the redirected Document route and restores its revision", () => {
 		const sample = fixtures.trash;
 		cy.intercept("POST", "**/api/method/dinext_dms.trash.move_to_trash").as("trashDocument");
 		visitDesk("/app/document/" + sample.document + "?" + new URLSearchParams({ revision: sample.revision }));
-		cy.get(".dms-form-card select").should("have.value", sample.revision);
-		cy.get(".dms-form-actions [data-action='trash']").click();
+		cy.get("#dms-console-revision").should("have.value", sample.revision);
+		cy.get(".paperless-sidebar [data-action='trash']").click();
 		cy.get(".modal:visible").contains("button", "Yes").click();
 		cy.wait("@trashDocument").its("response.statusCode").should("eq", 200);
-		cy.location("pathname").should("eq", "/app/document");
+		cy.location("pathname").should("eq", base);
+		cy.get(".paperless-sidebar").should("not.exist");
 		visitDesk(base);
 		tools("trash");
 		cy.get(".paperless-toolbar .search-box input").type(sample.title);

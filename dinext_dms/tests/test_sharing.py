@@ -85,6 +85,20 @@ class TestDinextGuestShare(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             native.download_shared_document(token, download=1)
 
+    def test_live_link_survives_a_card_rule_but_new_links_require_access(self):
+        from document_management.frappe_document_management.utils.document_provider import provider_write
+
+        _, token = self._issue()
+        parent = frappe.get_doc(c.DOCUMENT, self.revision.document)
+        parent.append("roles_with_access", {"role": c.APPROVER})
+        with provider_write(c.PROVIDER):
+            parent.save(ignore_permissions=True)
+
+        with self.assertRaises(frappe.PermissionError):
+            self._issue()
+        frappe.set_user("Guest")
+        self.assertEqual(native.download_shared_document(token, download=0).get_data(), PDF)
+
     def test_native_passcode_and_view_fields_apply_to_the_pinned_revision(self):
         name, token = self._issue(passcode="test-protection", max_views=1)
         rows = sharing.get_share_links(self.revision.document)

@@ -207,3 +207,55 @@ def seed_document_form_scenarios():
         }
     finally:
         frappe.set_user(actor)
+
+def seed_document_metadata_scenarios():
+    """Install a console layout example scoped to two synthetic categories."""
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    from dinext_dms.document_fields import FIELD_RULES
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.revisions import register_archive
+
+    seed(with_workflow=False)
+    actor = frappe.session.user
+    run = frappe.generate_hash(length=8)
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Metadata {run}")
+    names = [f"DMS-LOCAL-DEMO Metadata {mode} {run}" for mode in ("Show", "Hide")]
+    condition = f"eval:{frappe.as_json(names)}.includes(doc.category)"
+    create_custom_fields({c.DOCUMENT: [
+        {"fieldname": "custom_dms_test_layout", "label": "Test Metadata", "fieldtype": "Tab Break",
+         "insert_after": "description", "depends_on": condition},
+        {"fieldname": "custom_dms_test_mode", "label": "Test Mode", "fieldtype": "Select",
+         "insert_after": "custom_dms_test_layout", "options": "\nEditable\nLocked"},
+        {"fieldname": "custom_dms_test_reference", "label": "Test Reference", "fieldtype": "Data",
+         "insert_after": "custom_dms_test_mode", "hidden": 1,
+         "depends_on": "custom_dms_test_mode",
+         "mandatory_depends_on": "eval:doc.custom_dms_test_mode === 'Editable'",
+         "read_only_depends_on": "fn:dms_test_reference_locked"},
+    ]}, update=True)
+    script = "DMS-LOCAL-DEMO metadata dependency"
+    if not frappe.db.exists("Client Script", script):
+        frappe.get_doc({
+            "doctype": "Client Script", "name": script, "dt": c.DOCUMENT, "view": "Form", "enabled": 1,
+            "script": "frappe.ui.form.on('Document', {dms_test_reference_locked: frm => frm.doc.custom_dms_test_mode === 'Locked'});",
+        }).insert()
+    try:
+        result = {}
+        for name, visibility in zip(names, ("Show", "Hide"), strict=True):
+            frappe.set_user(actor)
+            category = frappe.get_doc({
+                "doctype": c.CATEGORY, "category_name": name, c.CATEGORY_MODE: c.ARCHIVE,
+                FIELD_RULES: [{"fieldname": "custom_dms_test_reference", "visibility": visibility}],
+            }).insert()
+            frappe.set_user(AUTHOR)
+            revision = ingest(
+                filename="metadata-layout.txt", content=b"DMS-LOCAL-DEMO Document metadata",
+                operation_id=frappe.generate_hash(length=24), title=name,
+                company=COMPANY, category=category.name, management_mode=c.ARCHIVE,
+                primary_doctype="Project", primary_name=project, field_values={"custom_dms_test_mode": "Locked"},
+            )
+            register_archive(revision.name, frappe.generate_hash(length=24))
+            result[visibility.lower()] = {"document": revision.document, "revision": revision.name}
+        return result
+    finally:
+        frappe.set_user(actor)

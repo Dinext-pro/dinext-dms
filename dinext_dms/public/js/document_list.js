@@ -16,7 +16,7 @@
 		list.get_count_str = async () => __("{0} of {1}", [
 			format_number(list.data.length), format_number(list.total_count || 0),
 		]);
-		if (admin || frappe.user.has_role("Dinext DMS Editor")) {
+		if (admin || frappe.user.has_role("Dinext DMS Editor") && frappe.model.can_create("Document")) {
 			list.page.add_inner_button(__("New DMS Document"), async () => {
 				await frappe.require("/assets/dinext_dms/js/document_card.js");
 				await frappe.dinext_dms.documentCard.createFromDesk();

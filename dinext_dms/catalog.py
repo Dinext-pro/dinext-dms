@@ -8,6 +8,9 @@ from frappe import _
 from dinext_dms import constants as c
 from dinext_dms.access import (
     allowed_category_mode,
+    can_create_document,
+    can_import_attachments,
+    can_use_documents,
     catalog_target_reads,
     check_target,
     company_allowed,
@@ -170,6 +173,8 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
 
 def options():
     user = frappe.session.user
+    if not can_use_documents(user):
+        return {"can_create": False, "can_import_attachments": False, "categories": [], "companies": []}
     user_roles = roles(user)
     categories = []
     for name in frappe.get_all(
@@ -178,8 +183,8 @@ def options():
         if mode := allowed_category_mode(name, user, user_roles):
             categories.append({"name": name, "mode": mode})
     return {
-        "can_create": user == "Administrator" or c.EDITOR in user_roles,
-        "can_import_attachments": user == "Administrator" or {c.EDITOR, c.REGISTRAR}.issubset(user_roles),
+        "can_create": can_create_document(user),
+        "can_import_attachments": can_import_attachments(user),
         "categories": categories,
         "companies": [
             name
@@ -443,9 +448,13 @@ def list_documents(
                     continue
                 snippet = None
                 if needle:
+                    from dinext_dms.document_fields import can_read_ocr
+
                     snippet = revision_search_excerpt(
                         matcher, record,
-                        include_content=bool(my_approvals or (scope != "working" and revision_id == parent.get(c.EFFECTIVE))),
+                        include_content=can_read_ocr(user) and bool(
+                            my_approvals or (scope != "working" and revision_id == parent.get(c.EFFECTIVE))
+                        ),
                         candidate=hits.get(name),
                     )
                     if snippet is None:

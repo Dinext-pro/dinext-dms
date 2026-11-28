@@ -11,7 +11,7 @@ from frappe.utils import cint
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, require_document, require_revision, revision_allowed, roles
+from dinext_dms.access import can_use_documents, document_allowed, require_document, require_revision, revision_allowed, roles
 from dinext_dms.identity import fingerprint
 
 TAG = "Document Tag"
@@ -23,8 +23,7 @@ REVISION_ID = re.compile(r"[0-9a-v]{10}", re.ASCII | re.IGNORECASE)
 
 
 def _can_use_console():
-    user = frappe.session.user
-    return user == "Administrator" or bool(roles(user).intersection(c.ROLES))
+    return can_use_documents(frappe.session.user)
 
 
 def _tag_options():
@@ -291,39 +290,70 @@ def get_document(document: str):
     return result
 
 
+@frappe.whitelist(methods=["GET"])
+def open_document(document: str, revision: str | None = None):
+    from dinext_dms.access import is_managed_name
+    from dinext_dms.standalone_card import detail
+
+    if is_managed_name(document):
+        result = get_document(document)
+        if revision and not any(item["name"] == revision for item in result["history"]):
+            frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
+        return result
+    try:
+        return detail(document, revision)
+    except (frappe.PermissionError, frappe.DoesNotExistError):
+        frappe.clear_last_message()
+        frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_revision_fields(document: str, revision: str | None = None):
+    from dinext_dms.access import is_managed_name
+    from dinext_dms.document_fields import managed_payload, standalone_payload
+    from document_management.frappe_document_management.utils.document_provider import get_standalone_document
+
+    if is_managed_name(document):
+        if not revision:
+            frappe.throw(_("Select a revision."))
+        return managed_payload(frappe.get_doc(c.DOCUMENT, document), frappe.get_doc(c.REVISION, revision))
+    return standalone_payload(get_standalone_document(document), revision)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_creation_fields(category=None, company=None, document=None, reuse_original=0):
+    from dinext_dms.document_fields import creation_payload
+
+    return creation_payload(category, company, document, reuse_original)
+
+
+@frappe.whitelist(methods=["POST"])
+def edit_document(document: str, revision=None, changes=None, expected=None, operation_id=None):
+    from dinext_dms.access import is_managed_name
+    from dinext_dms.document_fields import edit_managed, edit_standalone
+    from document_management.frappe_document_management.utils.document_provider import require_standalone
+
+    if is_managed_name(document):
+        return edit_managed(
+            document, revision, changes, expected, operation_id=operation_id or frappe.generate_hash(length=24)
+        )
+    return edit_standalone(require_standalone(frappe.get_doc(c.DOCUMENT, document, for_update=True)), changes, expected)
+
+
 @frappe.whitelist(methods=["POST"])
 def quick_edit(document: str, revision: str, title=None, document_number=None,
                expiry_date=None, review_date=None, operation_id=None):
-    from dinext_dms.ingestion import ingest
-    from dinext_dms.lifecycle import set_document_dates
-    from dinext_dms.revisions import read_original
+    from dinext_dms.document_fields import edit_managed, stamp
 
-    # Ingestion serializes retries by user first, then locks the logical document.
-    if title is not None or document_number is not None:
-        frappe.db.get_value("User", frappe.session.user, "name", for_update=True)
-    parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent, "edit")
+    parent = frappe.get_doc(c.DOCUMENT, document)
     source = frappe.get_doc(c.REVISION, revision)
-    if source.document != parent.name:
-        frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
-    require_revision(source, parent=parent)
-    new_title = source.title if title is None else title
-    new_number = (source.document_number or "") if document_number is None else document_number
-    if (new_title, new_number) != (source.title, source.document_number or ""):
-        if parent.get(c.EFFECTIVE) != source.name:
-            frappe.throw(_("Select the effective revision to change its title or number."))
-        filename, content = read_original(source)
-        revision = ingest(
-            document=parent.name, title=new_title, document_number=new_number,
-            filename=filename, content=content, operation_id=operation_id,
-        ).name
-    if expiry_date is not None or review_date is not None:
-        set_document_dates(
-            parent.name,
-            parent.get("expiry_date") if expiry_date is None else expiry_date,
-            parent.get("review_date") if review_date is None else review_date,
-        )
-    return {"document": parent.name, "revision": revision}
+    changes = {key: value for key, value in {
+        "title": title, "document_code": document_number, "expiry_date": expiry_date, "review_date": review_date,
+    }.items() if value is not None}
+    return edit_managed(
+        document, revision, changes, stamp(parent, source),
+        operation_id=operation_id or frappe.generate_hash(length=24), legacy=True,
+    )
 
 
 @frappe.whitelist(methods=["POST"])

@@ -12,10 +12,11 @@
 	}
 
 	async function prepare() {
+		await frappe.require("form.bundle.js");
 		await Promise.all([
 			loadScript("/assets/dinext_dms/js/native_features.js"),
 			frappe.require(["/assets/dinext_dms/css/document_console.css", "/assets/dinext_dms/js/target_picker.js",
-				"/assets/dinext_dms/js/document_card.js"]),
+				"/assets/dinext_dms/js/document_card.js", "/assets/dinext_dms/js/document_layout.js"]),
 		]);
 	}
 
@@ -372,7 +373,8 @@
 	}
 
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
-		sort_by, current_page, total_documents, has_more, page_size, manage_share_links }) {
+		sort_by, current_page, total_documents, has_more, page_size, manage_share_links,
+		open_native_upload, load_text_preview }) {
 		const { computed, ref } = Vue;
 		const card = frappe.dinext_dms.documentCard;
 		const { request, api, consoleRequest, documentUrl, present, showDialog, showError, upload } = card;
@@ -383,6 +385,12 @@
 		const settings = ref({ companies: [] });
 		const detail = ref(null);
 		const revision = ref("");
+		const cardFields = Vue.shallowRef(null);
+		const standalone = Vue.shallowRef(null);
+		const activeTab = ref("dms_preview");
+		const layoutAPI = frappe.dinext_dms.documentLayout;
+		let fieldsRequest = 0;
+		let displayedDocument;
 		const preferredSidebarWidth = ref(null);
 		const start = ref(0);
 		const blocked = ref(false);
@@ -508,6 +516,50 @@
 
 		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
 
+		Vue.watch(() => [selected_doc.value?.name, selected_doc.value?.revision], async ([document, revision]) => {
+			const requestId = ++fieldsRequest;
+			cardFields.value = null;
+			if (!document) return;
+			try {
+				const response = await fetch("/api/method/dinext_dms.console.get_revision_fields?" +
+					new URLSearchParams({ document, ...(revision ? { revision } : {}) }), { cache: "no-store" });
+				if (!response.ok) throw new Error("Document unavailable");
+				const { message } = await response.json();
+				if (requestId === fieldsRequest) cardFields.value = message;
+			} catch {
+				if (requestId === fieldsRequest) detailError.value = __("Document fields could not be loaded.");
+			}
+		});
+
+		function setActiveTab(tab) {
+			activeTab.value = tab;
+			const sidebar = document.querySelector(".paperless-sidebar.managed-sidebar");
+			if (sidebar) sidebar.dataset.dmsTab = tab === "dms_preview" ? "preview" : "metadata";
+		}
+
+		function selectRevision(name) {
+			if (standalone.value) return loadDocument(standalone.value.standalone.name, name);
+			revision.value = name;
+			return showRevision();
+		}
+
+		const versionItems = computed(() => standalone.value
+			? standalone.value.versions.map(item => ({ name: item.name, label: __("Version {0}", [item.version_number]) }))
+			: (detail.value?.history || []).map(item => ({ name: item.name, label: revisionLabel(item) })));
+
+		function showEdit() {
+			const selected = selected_doc.value;
+			const payload = cardFields.value;
+			return layoutAPI.edit(payload, activeTab.value, async changes => {
+				if (!Object.keys(changes).length) return;
+				const result = await consoleRequest("edit_document", {
+					document: selected.name, revision: selected.revision, changes: JSON.stringify(changes),
+					expected: payload.stamp, operation_id: crypto.randomUUID(),
+				}, "POST");
+				void afterSave(result.document, result.revision);
+			});
+		}
+
 		async function showRevision() {
 			if (!currentRevision.value) return;
 			const chosen = present(currentRevision.value, detail.value);
@@ -520,6 +572,9 @@
 
 		async function loadDocument(name, revisionName) {
 			const requestId = ++detailRequest;
+			if (displayedDocument !== name) activeTab.value = "dms_preview";
+			displayedDocument = name;
+			standalone.value = null;
 			detail.value = null;
 			revision.value = "";
 			detailError.value = "";
@@ -527,11 +582,24 @@
 			is_fullscreen.value = false;
 			if (!name) return;
 			try {
-				const url = "/api/method/dinext_dms.console.get_document?" + new URLSearchParams({ document: name });
+				const url = "/api/method/dinext_dms.console.open_document?" +
+					new URLSearchParams({ document: name, ...(revisionName ? { revision: revisionName } : {}) });
 				const response = await fetch(url, { cache: "no-store" });
 				if (!response.ok) throw new Error("Document unavailable");
 				const { message: result } = await response.json();
 				if (requestId !== detailRequest) return;
+				if (result.standalone) {
+					standalone.value = result;
+					const selected = result.standalone;
+					const page = Number(new URLSearchParams(window.location.search).get("page"));
+					if (Number.isInteger(page) && page > 0) selected.search_page = page;
+					selected_doc.value = selected;
+					setDocumentUrl(selected.name, selected.revision, selected.search_page);
+					if (/\.(txt|md)$/i.test(selected.original_file || "")) {
+						void load_text_preview(selected.document_download);
+					}
+					return;
+				}
 				const chosen = revisionName ? result.history.find(({ name }) => name === revisionName)
 					: result.effective || result.working || result.history[0];
 				if (!chosen) throw new Error("Revision unavailable");
@@ -579,13 +647,19 @@
 
 		async function afterSave(name, revisionName) {
 			if (window.location.pathname !== documentUrl()) return;
-			setDocumentUrl(name, revisionName);
+			setDocumentUrl(name, revisionName, selected_doc.value?.search_page);
 			await Promise.all([loadDocument(name, revisionName), fetchDocuments(start.value)]);
 		}
 
 		const revisionLabel = (item) => card.revisionLabel(item, detail.value);
-		const availableActions = computed(() => card.documentActions(settings.value, detail.value,
-			currentRevision.value, afterSave, tools, selected_doc.value?.search_page));
+		const availableActions = computed(() => {
+			const actions = card.documentActions(settings.value, detail.value,
+				currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
+			if (cardFields.value?.editable.length) {
+				actions.unshift({ key: "edit", label: __("Edit"), icon: "fa-pencil", run: showEdit });
+			}
+			return actions;
+		});
 		const workflowActions = computed(() => card.workflowActions(detail.value, currentRevision.value, afterSave));
 
 		async function runAction(run) {
@@ -691,10 +765,17 @@
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = params.get("revision") || (name === selected_doc.value?.name ? revision.value : null);
-			void loadSettings();
+			const configured = loadSettings();
 			void fetchViews();
 			void fetchDocuments(start.value);
 			void loadDocument(name, revisionName);
+			if (params.has("create")) {
+				setDocumentUrl();
+				void configured.then(() => {
+					if (params.get("create") === "native" || !settings.value.can_create) open_native_upload();
+					else upload(settings.value, null, afterSave);
+				});
+			}
 		}
 
 		const text = {
@@ -873,12 +954,36 @@
 									</select>
 								</div>
 							</Teleport>
-							<p v-if="!document.document_file" class="text-muted">{{ text.noPreview }}</p>
 						</div>
+						<div ref="fieldsHost" class="dms-card-layout"></div>
+						<p v-if="activeTab === 'dms_preview' && !document.document_file" class="text-muted dms-no-preview">{{ text.noPreview }}</p>
 					`,
 					setup() {
 						const anchor = ref(null);
+						const fieldsHost = ref(null);
 						const headerTarget = Vue.shallowRef(null);
+						let mounted;
+						let building = 0;
+						Vue.watch([fieldsHost, cardFields], async ([host, payload]) => {
+							const current = ++building;
+							mounted?.destroy();
+							mounted = null;
+							if (!host || !payload) return;
+							try {
+								const meta = await layoutAPI.metadata();
+								if (current !== building) return;
+								mounted = layoutAPI.mount(host, meta, payload, {
+									withPreview: true, active: activeTab.value, onTab: setActiveTab,
+									versions: versionItems.value, openVersion: selectRevision,
+								});
+							} catch {
+								if (current === building) detailError.value = __("Document fields could not be loaded.");
+							}
+						}, { flush: "post" });
+						Vue.onUnmounted(() => {
+							building++;
+							mounted?.destroy();
+						});
 						setupSidebarResize(Vue, anchor, view_mode, preferredSidebarWidth, text.resizeSidebar);
 						Vue.onMounted(() => {
 							const sidebar = anchor.value?.closest(".managed-sidebar");
@@ -895,8 +1000,8 @@
 							Vue.watchEffect(() => heading?.setAttribute("title", selected_doc.value?.document_name || ""));
 						});
 						Vue.onUnmounted(() => headerTarget.value?.remove());
-						return { __, text, anchor, headerTarget, detail, revision, currentRevision, revisionLabel,
-							showRevision, document: selected_doc };
+						return { __, text, anchor, fieldsHost, headerTarget, detail, revision, currentRevision, revisionLabel,
+							showRevision, activeTab, document: selected_doc };
 					},
 				},
 				sidebar_metadata: component(`
@@ -909,13 +1014,13 @@
 					</div>
 				`, { document: selected_doc }),
 				sidebar_bottom: component(`
-					<div v-if="detail.references.length" class="managed-revision">
+					<div v-if="detail?.references.length && activeTab !== 'dms_preview'" class="managed-revision">
 						<strong>{{ text.relatedRecords }}</strong>
 						<div v-for="reference in detail.references" :key="reference.doctype + ':' + reference.name">
 							<a href="#" @click.prevent="openReference(reference)">{{ __(reference.doctype) }}: {{ reference.name }}</a>
 						</div>
 					</div>
-				`, { detail, openReference: ({ doctype, name }) => frappe.set_route("Form", doctype, name) }),
+				`, { detail, activeTab, openReference: ({ doctype, name }) => frappe.set_route("Form", doctype, name) }),
 				sidebar_actions: component(card.actionTemplate, { workflowActions, availableActions, busy, runAction }),
 			},
 		};

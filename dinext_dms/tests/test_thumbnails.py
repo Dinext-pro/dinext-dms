@@ -70,7 +70,7 @@ class TestRevisionThumbnail(FrappeTestCase):
             self.assertEqual(api.read_revision(revision.name, "thumbnail").get_data(), result.get_data())
 
         frappe.set_user("Administrator")
-        category.set("roles_with_access", [])
+        category.set("roles_with_access", [{"role": c.EDITOR}])
         category.save()
         frappe.set_user(READER)
         with self.assertRaises(frappe.PermissionError):

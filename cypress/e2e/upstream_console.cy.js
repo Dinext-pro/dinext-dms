@@ -107,22 +107,22 @@ describe("Upstream console with managed revisions", () => {
 		cy.get(titles).first().should("contain.text", names[0]);
 	});
 
-	it("creates a working revision for a quick edit of a registered document", () => {
+	it("creates a working revision for an edit of a registered document", () => {
 		const title = "Dmsquick" + Date.now();
 		cy.window().then((win) => registered(win, title, new win.File([title], "quick.txt"))).then((source) => {
 			visitDesk(page + "?document=" + encodeURIComponent(source.document));
-			cy.get('[data-action="quick-edit"]').click();
+			cy.get('[data-action="edit"]').click();
 			cy.get(modal).within(() => {
 				cy.get('[data-fieldname="title"] input').clear().type(title + " updated");
-				cy.get('[data-fieldname="document_number"] input').type("CONSOLE-02");
+				cy.get('[data-fieldname="document_code"] input').type("CONSOLE-02");
 				cy.contains("button", "Save").click();
 			});
 			cy.get(selection + " option:checked").should("contain.text", "Working Revision");
 			cy.get(sidebar + " h4").should("have.text", title + " updated");
-			cy.get('[data-action="quick-edit"]').click();
-			cy.contains(modal, "Finish the working revision").should("be.visible");
-			cy.contains(modal + " button", "Open working revision").click();
 			cy.get(selection).select(source.name);
+			cy.get('[data-action="edit"]').click();
+			cy.get(modal + ' [data-fieldname="title"] input:visible').should("not.exist");
+			cy.get(modal + " .btn-modal-close").click();
 			cy.get(sidebar + " h4").should("have.text", title);
 			cy.get(sidebar + ' a[aria-label="Download Original File"]').should("have.attr", "href")
 				.then((url) => cy.request(url).its("body").should("equal", title));

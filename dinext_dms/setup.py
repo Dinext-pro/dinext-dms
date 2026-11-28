@@ -4,6 +4,7 @@ import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from dinext_dms import constants as c
+from dinext_dms.document_fields import FIELD_RULE, FIELD_RULES
 from dinext_dms.navigation import configure_navigation
 
 
@@ -48,6 +49,8 @@ def configure():
                 read_only=0,
                 hidden=0,
             ),
+            _field(FIELD_RULES, "Document Field Rules", "Table", options=FIELD_RULE,
+                   insert_after=c.CATEGORY_MODE, hidden=0, read_only=0),
         ],
     }
     create_custom_fields(fields, update=True)

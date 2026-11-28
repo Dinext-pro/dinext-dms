@@ -61,6 +61,7 @@ def ingest(
     primary_doctype=None,
     primary_name=None,
     reuse_revision=None,
+    field_values=None,
 ):
     uploaded = frappe.request.files.get("file")
     if uploaded and not reuse_revision:
@@ -86,6 +87,8 @@ def ingest(
         management_mode=management_mode,
         primary_doctype=primary_doctype,
         primary_name=primary_name,
+        field_values=field_values,
+        carry_ocr=bool(reuse_revision),
     )
     return catalog.revision_view(revision)
 

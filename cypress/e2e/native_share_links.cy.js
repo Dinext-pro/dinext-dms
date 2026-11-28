@@ -4,10 +4,11 @@ const consolePath = "/app/document-management-console";
 const filePath = "/api/method/document_management.frappe_document_management.utils.document_sharing.download_shared_document";
 const viewer = "#shared-document-viewer";
 
-function openSharing(fixture, inForm = false) {
-    if (inForm) {
+function openSharing(fixture, fromListRoute = false) {
+    if (fromListRoute) {
         visitDesk("/app/document/" + fixture.document + "?" + new URLSearchParams({revision: fixture.revision}));
-        cy.get(".dms-form-card select").should("have.value", fixture.revision);
+        cy.location("pathname").should("eq", consolePath);
+        cy.get("#dms-console-revision option:checked").should("have.value", fixture.revision);
     } else {
         visitDesk(consolePath + "?" + new URLSearchParams({ document: fixture.document }));
         cy.get("#dms-console-revision option:checked").should("have.value", fixture.revision);

@@ -93,8 +93,8 @@
 		}
 		fields.push({ fieldtype: "HTML", fieldname: "original" });
 		const requests = new Map();
-		const dialog = showDialog(existing ? __("New Revision") : __("New Document"), fields, __("Save Draft"),
-			async (values) => {
+		let dialog;
+		const saveFiles = async (values, fieldValues = {}) => {
 				const files = values.reuse_original && reference ? [null] : Array.from(file.files);
 				if (!files.length) {
 					frappe.msgprint(__("Select an original file."));
@@ -122,6 +122,7 @@
 						});
 					}
 					if (!original) metadata.reuse_revision = reference.name;
+					if (Object.keys(fieldValues).length) metadata.field_values = JSON.stringify(fieldValues);
 					const signature = JSON.stringify(metadata);
 					if (!item || item.signature !== signature) {
 						item = { signature, id: crypto.randomUUID() };
@@ -150,7 +151,22 @@
 					frappe.show_alert({ message: __("Uploaded {0} documents", [files.length]), indicator: "green" });
 				}
 				await afterSave(lastSaved.document, lastSaved.name);
-			},
+		};
+		dialog = showDialog(existing ? __("New Revision") : __("New Document"), fields, __("Save Draft"),
+			async values => {
+				if (!file.files.length && !values.reuse_original) return saveFiles(values);
+				const destination = existing
+					? { document: existing.name, reuse_original: Number(Boolean(values.reuse_original)) }
+					: { category: values.category, company: values.company };
+				const payload = await consoleRequest("get_creation_fields", destination);
+				if (!payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
+					|| Array.isArray(payload.values[key]) && !payload.values[key].length)) return saveFiles(values);
+				await frappe.dinext_dms.documentLayout.edit(payload, null, async fields => {
+					if (await saveFiles(values, fields) === false) throw new Error("Upload failed");
+					dialog.hide();
+				}, true);
+				return false;
+			}
 		);
 		const label = document.createElement("label");
 		label.className = "control-label";
@@ -173,58 +189,6 @@
 		});
 		label.append(file);
 		dialog.fields_dict.original.$wrapper.get(0).append(label, status);
-		dialog.show();
-	}
-
-	function quickEdit(detail, revision, afterSave) {
-		const editable = detail.can_revise && detail.effective?.name === revision.name;
-		const dateFields = [
-			{ fieldname: "expiry_date", label: __("Expiry Date") },
-			{ fieldname: "review_date", label: __("Review Date") },
-		];
-		const fields = [
-			{ fieldtype: "Data", fieldname: "title", label: __("Title"), default: revision.title,
-				reqd: editable, read_only: !editable },
-			{ fieldtype: "Data", fieldname: "document_number", label: __("Document Number"),
-				default: revision.document_number, read_only: !editable },
-			...dateFields.map((field) => ({ ...field, fieldtype: "Date", default: detail[field.fieldname] })),
-		];
-		let help = __("Changing the title or number creates a working revision from this original.");
-		if (!editable) {
-			help = detail.working ? __("Finish the working revision or discard its draft before changing the title or number.")
-				: __("Select the effective revision to change its title or number.");
-		}
-		fields.push({ fieldtype: "HTML", fieldname: "revision_help" });
-		let operationId, previousValues;
-		const dialog = showDialog(__("Quick Edit"), fields, __("Save"), async (values) => {
-			const changes = {};
-			for (const { fieldname } of dateFields) {
-				const value = values[fieldname] || "";
-				if (value !== (detail[fieldname] || "")) changes[fieldname] = value;
-			}
-			for (const field of ["title", "document_number"]) {
-				const value = values[field] || "";
-				if (editable && value !== (revision[field] || "")) changes[field] = value;
-			}
-			if (!Object.keys(changes).length) return;
-			const signature = JSON.stringify(changes);
-			if (signature !== previousValues) {
-				previousValues = signature;
-				operationId = crypto.randomUUID();
-			}
-			const result = await consoleRequest("quick_edit", {
-				document: detail.name, revision: revision.name, operation_id: operationId, ...changes,
-			}, "POST");
-			await afterSave(result.document, result.revision);
-		});
-		dialog.fields_dict.revision_help.$wrapper.text(help);
-		if (!editable) {
-			const target = detail.working || detail.effective;
-			if (target) {
-				dialog.set_secondary_action_label(detail.working ? __("Open working revision") : __("Open effective revision"));
-				dialog.set_secondary_action(() => { dialog.hide(); return afterSave(detail.name, target.name); });
-			}
-		}
 		dialog.show();
 	}
 
@@ -310,7 +274,6 @@
 		if (revision.can_register) add("register", __("Register"), "fa-archive", mutate("register_archive_revision"));
 		if (revision.can_submit) add("review", __("Request Review"), "fa-paper-plane-o", mutate("request_review"));
 		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-files-o", () => upload(settings, detail, afterSave));
-		if (detail.can_edit_tags) add("quick-edit", __("Quick Edit"), "fa-pencil", () => quickEdit(detail, revision, afterSave));
 		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail, afterSave));
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
 			add("retry-processing", __("Retry Processing"), "fa-refresh", mutate("retry_processing"));
@@ -411,9 +374,9 @@
 	`;
 
 	async function createFromDesk() {
-		await frappe.require("/assets/dinext_dms/js/target_picker.js");
-		const settings = await consoleRequest("options");
-		if (settings.can_create) upload(settings, null, (name) => frappe.set_route("Form", "Document", name));
+		const url = new URL(documentUrl(), window.location.origin);
+		url.searchParams.set("create", "1");
+		window.location.assign(url.href);
 	}
 
 	frappe.provide("frappe.dinext_dms");

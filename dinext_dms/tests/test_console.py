@@ -249,7 +249,7 @@ class TestConsole(FrappeTestCase):
             console.delete_saved_view(saved["name"])
 
         frappe.set_user("Administrator")
-        category.set("roles_with_access", [])
+        category.set("roles_with_access", [{"role": c.EDITOR}])
         category.save()
         frappe.set_user(READER)
         self.assertIsNone(matching_views()[0]["filters"])

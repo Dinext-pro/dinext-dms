@@ -14,6 +14,8 @@ from document_management.frappe_document_management.rag.chunking import chunk_pa
 
 from dinext_dms import catalog, constants as c
 from dinext_dms.access import document_allowed, revision_allowed
+from dinext_dms.document_fields import can_read_ocr
+from dinext_dms.revisions import revision_text
 from dinext_dms.rag_config import configured, embed, get_config
 from dinext_dms.storage import version_content
 
@@ -75,6 +77,7 @@ def binding(document, revision, *, effective):
         return None
     if (parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or record.document != document
             or (effective and not _is_effective(parent, record))
+            or not can_read_ocr()
             or not document_allowed(parent, frappe.session.user)
             or not revision_allowed(record, frappe.session.user, parent=parent)):
         return None
@@ -118,7 +121,7 @@ def _encode(record, config, source, exact=None):
     exact = exact or version_content(record.document, record.source_version_id)
     if exact["checksum"] != record.original_sha256:
         return []
-    text = exact["text"] or ""
+    text = revision_text(record, exact["text"])
     chunks = chunk_pages(text.split("\f"), config.chunk_size, config.chunk_overlap)
     if not chunks:
         chunks = chunk_pages([record.title], config.chunk_size, config.chunk_overlap)

@@ -61,8 +61,10 @@ def _migration_mapping(source, company, category, target, digest):
 def _migrate_one(name, company, category, *, actor, users, dry_run):
     source = frappe.get_doc("File", name, for_update=not dry_run)
     target = _legacy_source(source, actor)
-    destination = frappe._dict(
+    destination = frappe.get_doc(
         {
+            "doctype": c.DOCUMENT,
+            "owner": actor,
             c.OWNER_FIELD: c.PROVIDER,
             c.MANAGEMENT_MODE: c.ARCHIVE,
             c.COMPANY: company,
@@ -72,7 +74,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             c.TARGET_CREATION: target_creation(target),
         }
     )
-    require_document(destination, "edit")
+    require_document(destination, "create")
     require_document(destination, "register")
     for user in users:
         if document_allowed(destination, user) and not legacy_file_has_permission(source, "read", user=user):

@@ -387,3 +387,62 @@
     padding: 0;
     line-height: 1;
 }
+
+/* Document metadata uses the same field, grid and tab controls as Desk. */
+.managed-sidebar .doc-metadata,
+.managed-sidebar .office-placeholder,
+.managed-sidebar .dms-preview-placeholder {
+	display: none;
+}
+
+.managed-sidebar[data-dms-tab="metadata"] > .sidebar-body > :is(.doc-preview, .office-placeholder) {
+	display: none;
+}
+
+.managed-sidebar .dms-card-layout {
+	min-width: 0;
+}
+
+.managed-sidebar .dms-no-preview {
+	padding: var(--padding-md);
+}
+
+.managed-sidebar [data-fieldname="ocr_content"] .control-value {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.managed-sidebar .dms-card-layout .form-tabs-list {
+	position: static;
+	overflow-x: auto;
+}
+
+.managed-sidebar .dms-card-layout .form-tabs {
+	flex-wrap: nowrap;
+	white-space: nowrap;
+}
+
+.managed-sidebar .dms-card-layout .form-section {
+	padding-inline: var(--padding-md);
+}
+
+.dms-card-versions {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--margin-xs);
+}
+
+.dms-document-editor .modal-dialog {
+	max-width: min(960px, calc(100vw - 24px));
+}
+
+@media (max-width: 480px) {
+	.managed-sidebar .dms-card-layout .section-body {
+		flex-wrap: wrap;
+	}
+	.managed-sidebar .dms-card-layout .form-column {
+		flex: 0 0 100%;
+		max-width: 100%;
+	}
+}

@@ -62,7 +62,7 @@ doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachmen
 
 
 doctype_js = {
-    "Document": "public/js/document_form.js",
+    "Document Category": "public/js/document_category.js",
     "Document Management Settings": "public/js/document_management_settings.js",
 }
 doctype_list_js = {"Document": "public/js/document_list.js"}
@@ -94,7 +94,9 @@ override_whitelisted_methods = {
 doc_events["Document Share Link"] = {
     event: "dinext_dms.sharing.guard_share_link" for event in ("validate", "on_trash", "before_rename")
 }
-doc_events["Document Category"] = {"validate": "dinext_dms.sharing.guard_category_policy"}
+doc_events["Document Category"] = {"validate": [
+    "dinext_dms.sharing.guard_category_policy", "dinext_dms.document_fields.validate_category",
+]}
 
 document_management_guest_share_resolver = {"dinext_dms": "dinext_dms.sharing.resolve_guest_share"}
 after_request = [

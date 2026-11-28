@@ -5,8 +5,11 @@ from contextvars import ContextVar
 from functools import lru_cache
 
 import frappe
-from frappe import _
+from frappe import _, permissions
 from frappe.permissions import get_user_permissions
+from frappe.utils import cint
+
+from document_management.frappe_document_management.utils.document_access import get_user_departments, matches_access_rules
 
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
@@ -14,6 +17,7 @@ from dinext_dms.target_records import target_creation, target_meta
 
 _CHECKING_TARGETS = ContextVar("dinext_dms_checking_targets", default=())
 _CATALOG_TARGET_LOADER = ContextVar("dinext_dms_catalog_target_loader", default=None)
+_GUEST_CARD_GRANT = ContextVar("dinext_dms_guest_card_grant", default=None)
 
 CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
 PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, *CHAT_DOCTYPES)
@@ -29,7 +33,7 @@ def roles(user):
 
 
 def can_import_attachments(user):
-    return user == "Administrator" or {c.EDITOR, c.REGISTRAR}.issubset(roles(user))
+    return can_create_document(user) and (user == "Administrator" or c.REGISTRAR in roles(user))
 
 
 @contextmanager
@@ -121,18 +125,79 @@ def target_company(target):
     return None
 
 
+def document_role_permission(user, right, document=None):
+    """Evaluate Frappe's native rights without admitting raw provider rows."""
+    if user == "Administrator":
+        return True
+    if not user or user == "Guest":
+        return False
+    is_owner = document is not None and (document.get("owner") or user) == user
+    granted = permissions.get_role_permissions(c.DOCUMENT, user=user, is_owner=is_owner)
+    if document is None:
+        return bool(granted.get(right))
+    owner_grants = granted.get("if_owner") or {}
+    if not owner_grants.get(right, granted.get(right)):
+        return False
+    if not permissions.has_user_permission(document, user=user, ptype=right):
+        return bool(is_owner and owner_grants.get(right))
+    return True
+
+
+def can_use_documents(user):
+    return (user == "Administrator" or bool(roles(user).intersection(c.ROLES))) and document_role_permission(user, "read")
+
+
+def can_create_document(user):
+    return (
+        (user == "Administrator" or c.EDITOR in roles(user))
+        and document_role_permission(user, "read")
+        and document_role_permission(user, "create")
+    )
+
+
 def allowed_category_mode(name, user, user_roles):
-    if not name:
+    if not name or not user or user == "Guest":
         return None
-    category = frappe.get_cached_value(c.CATEGORY, name, [c.CATEGORY_MODE, "roles_with_access"])
-    if not category:
+    try:
+        category = frappe.get_cached_doc(c.CATEGORY, name)
+    except frappe.DoesNotExistError:
+        frappe.clear_last_message()
         return None
-    mode, allowed_roles = category
-    if mode in c.MODES and (
-        user == "Administrator" or any(row.role in user_roles for row in allowed_roles or ())
-    ):
+    mode = category.get(c.CATEGORY_MODE)
+    if mode not in c.MODES:
+        return None
+    if user == "Administrator":
         return mode
-    return None
+    allowed_roles = {row.role for row in category.get("roles_with_access") or () if row.role}
+    if allowed_roles and not allowed_roles.intersection(user_roles):
+        return None
+    if cint(category.get("only_me")) and category.get("owner") != user:
+        return None
+    allowed_departments = {row.department for row in category.get("departments_with_access") or () if row.department}
+    if allowed_departments and not allowed_departments.intersection(get_user_departments(user)):
+        return None
+    return mode
+
+
+def _document_access_matches(document, user, user_roles):
+    if cint(document.get("only_me")):
+        return document.owner == user
+    has_roles = any(row.role for row in document.get("roles_with_access") or ())
+    has_departments = any(row.department for row in document.get("departments_with_access") or ())
+    if not (has_roles or has_departments):
+        return True
+    _, allowed = matches_access_rules(document, user_roles, get_user_departments(user) if has_departments else set())
+    return allowed
+
+
+@contextmanager
+def guest_card_grant(document, publisher):
+    """The checked guest link replaces only the internal rule on this card."""
+    token = _GUEST_CARD_GRANT.set((document, publisher))
+    try:
+        yield
+    finally:
+        _GUEST_CARD_GRANT.reset(token)
 
 
 def document_allowed(document, user, purpose="read", *, allow_deleted=False):
@@ -145,12 +210,19 @@ def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     expected = {
         "read": set(c.ROLES),
         "edit": {c.EDITOR},
+        "create": {c.EDITOR},
         "register": {c.REGISTRAR},
         "approve": {c.APPROVER},
     }[purpose]
     if user != "Administrator" and not expected.intersection(user_roles):
         return False
+    required = ("read",) + (("write",) if purpose == "edit" else ("create",) if purpose == "create" else ())
+    if any(not document_role_permission(user, right, document) for right in required):
+        return False
     if allowed_category_mode(document.category, user, user_roles) != document.get(c.MANAGEMENT_MODE):
+        return False
+    guest_grant = purpose == "read" and _GUEST_CARD_GRANT.get() == (document.name, user)
+    if user != "Administrator" and not guest_grant and not _document_access_matches(document, user, user_roles):
         return False
     company = document.get(c.COMPANY)
     if not company_allowed(company, user):

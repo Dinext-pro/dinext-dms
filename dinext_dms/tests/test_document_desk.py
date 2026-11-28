@@ -108,13 +108,73 @@ class TestDocumentDesk(FrappeTestCase):
         frappe.set_user("Administrator")
         restricted = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": "DMS Desk restricted " + frappe.generate_hash(length=12),
-            c.CATEGORY_MODE: c.ARCHIVE,
+            c.CATEGORY_MODE: c.ARCHIVE, "roles_with_access": [{"role": c.EDITOR}],
         }).insert()
         frappe.db.set_value(c.DOCUMENT, self.v1.document, "category", restricted.name)
         frappe.set_user(READER)
         self.assertEqual(list_rows(["name"], {"name": self.v1.document}), ([], 0))
         with self.assertRaises(frappe.DoesNotExistError):
             form_document(self.v1.document)
+
+    def test_unrestricted_category_admits_a_reader_with_document_read(self):
+        frappe.set_user("Administrator")
+        category = frappe.get_doc({
+            "doctype": c.CATEGORY, "category_name": "DMS Desk open " + frappe.generate_hash(length=12),
+            c.CATEGORY_MODE: c.ARCHIVE,
+        }).insert()
+        frappe.db.set_value(c.DOCUMENT, self.v1.document, "category", category.name)
+        frappe.set_user(READER)
+        result = console.get_document(self.v1.document)
+        self.assertEqual([row["name"] for row in result["history"]], [self.v1.name])
+
+    def test_record_only_me_removes_reader_access_to_list_and_original(self):
+        from dinext_dms.api import read_revision
+        from dinext_dms.document_desk import list_rows
+
+        frappe.db.set_value(c.DOCUMENT, self.v1.document, "only_me", 1)
+        frappe.set_user(READER)
+        self.assertEqual(list_rows(["name"], {"name": self.v1.document}), ([], 0))
+        with self.assertRaises(frappe.DoesNotExistError):
+            console.get_document(self.v1.document)
+        with self.assertRaises(frappe.PermissionError):
+            read_revision(self.v1.name)
+        frappe.set_user(AUTHOR)
+        self.assertEqual(console.get_document(self.v1.document)["name"], self.v1.document)
+
+    def test_frappe_read_without_dms_role_does_not_grant_managed_access(self):
+        from unittest.mock import patch
+
+        from dinext_dms.api import read_revision
+        from dinext_dms.document_desk import list_rows
+
+        frappe.set_user(READER)
+        self.assertTrue(frappe.has_permission(c.DOCUMENT, "read", ignore_share_permissions=True))
+        with patch("dinext_dms.access.roles", return_value=set()):
+            self.assertEqual(list_rows(["name"], {"name": self.v1.document}), ([], 0))
+            with self.assertRaises(frappe.DoesNotExistError):
+                console.get_document(self.v1.document)
+            with self.assertRaises(frappe.PermissionError):
+                read_revision(self.v1.name)
+
+    def test_document_read_role_revocation_also_blocks_console_and_original(self):
+        from unittest.mock import patch
+
+        from frappe.permissions import get_role_permissions
+        from dinext_dms.api import read_revision
+
+        def restricted(meta, user=None, is_owner=None, debug=False):
+            allowed = get_role_permissions(meta, user=user, is_owner=is_owner, debug=debug)
+            if getattr(meta, "name", meta) == c.DOCUMENT and (user or frappe.session.user) == READER:
+                return frappe._dict(allowed, read=0, select=0)
+            return allowed
+
+        frappe.set_user(READER)
+        self.assertEqual(console.get_document(self.v1.document)["name"], self.v1.document)
+        with patch("frappe.permissions.get_role_permissions", side_effect=restricted):
+            with self.assertRaises(frappe.DoesNotExistError):
+                console.get_document(self.v1.document)
+            with self.assertRaises(frappe.PermissionError):
+                read_revision(self.v1.name)
 
     def test_optional_kanban_diagnostic_only_removed_after_successful_document_metadata_load(self):
         from unittest.mock import patch

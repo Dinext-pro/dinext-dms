@@ -196,24 +196,22 @@ class TestLifecyclePermissions(TestCase):
             allowed.return_value = False
             self.assertFalse(lifecycle.can_receive_reminder(parent.name, parent.owner))
 
-    def test_edit_dates_only_changes_the_parent_dates(self):
-        from dinext_dms import lifecycle
+    def test_edit_dates_uses_the_shared_edit_gateway(self):
+        from dinext_dms import constants as c, document_fields, lifecycle
 
-        data = frappe._dict(name="DOC-1", expiry_date="2027-03-01", review_date="2027-01-10")
+        data = frappe._dict(name="DOC-1", modified="2026-11-20", **{c.EFFECTIVE: "REV-1"})
+        revision = frappe._dict(name="REV-1", modified="2026-11-21")
         with (
             patch.object(frappe, "local", SimpleNamespace(flags=frappe._dict(in_test=True))),
-            patch.object(frappe, "get_doc", return_value=data),
+            patch.object(frappe, "get_doc", side_effect=[data, revision]),
             patch.object(lifecycle, "require_document") as allow,
-            patch.object(frappe, "db", SimpleNamespace(set_value=lambda dt, name, values: data.update(values))),
+            patch.object(document_fields, "edit_managed") as edit,
         ):
-            lifecycle.set_document_dates(data.name, "", "2027-02-02")
-            self.assertIsNone(data.expiry_date)
-            self.assertEqual(str(data.review_date), "2027-02-02")
-            allow.side_effect = frappe.PermissionError
-            with self.assertRaises(frappe.PermissionError):
-                lifecycle.set_document_dates(data.name, "2026-12-20", "")
-            self.assertIsNone(data.expiry_date)
-            self.assertEqual(str(data.review_date), "2027-02-02")
+            result = lifecycle.set_document_dates(data.name, "", "2027-02-02")
+        dates = {"expiry_date": None, "review_date": "2027-02-02"}
+        allow.assert_called_once_with(data, "edit")
+        self.assertEqual(result, {"document": data.name, **dates})
+        self.assertEqual(edit.call_args.args, (data.name, revision.name, dates, document_fields.stamp(data, revision)))
 
     def test_scheduler_omits_denied_owners_and_sends_each_allowed_reminder_once(self):
         from document_management.frappe_document_management.utils import archive_lifecycle as reminders

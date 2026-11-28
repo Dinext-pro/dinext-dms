@@ -38,10 +38,13 @@ def document_dates(expiry_date, review_date):
 
 @frappe.whitelist(methods=["POST"])
 def set_document_dates(document, expiry_date, review_date):
-    parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+    from dinext_dms.document_fields import edit_managed, stamp
+
+    parent = frappe.get_doc(c.DOCUMENT, document)
     require_document(parent, "edit")
+    revision = frappe.get_doc(c.REVISION, parent.get(c.EFFECTIVE) or parent.get(c.WORKING))
     dates = document_dates(expiry_date, review_date)
-    frappe.db.set_value(c.DOCUMENT, document, dates)
+    edit_managed(document, revision.name, dates, stamp(parent, revision), operation_id=frappe.generate_hash(length=24))
     return {"document": document, **dates}
 
 

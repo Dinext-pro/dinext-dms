@@ -2,17 +2,23 @@ import { loginDeskSession, selectDeskLink, visitDesk } from "../support/desk";
 import { editor, data, picker, commands, drawer, form, consoleUrl, openNative } from "../support/document_form";
 
 describe("Editing managed documents in Desk", () => {
-	it("saves an edit in the form and registers the draft in the console", () => {
+	it("saves metadata and registers the draft from the redirected Document route", () => {
 		const {registerDocument: id, registerRevision: revision} = data();
 		openNative(editor, id, revision);
-		cy.get(commands + ' [data-action="quick-edit"]').click();
-		cy.get('.modal.show [data-fieldname="review_date"] input').click();
-		cy.get(".datepicker--cell-day.-current-:visible").click();
+		cy.get(commands + ' [data-action="edit"]').click();
+		cy.get('.dms-document-editor.show [role="tab"][data-fieldname="tab_details"]').click();
+		const field = '.dms-document-editor.show input[data-fieldname="review_date"]';
 		cy.window().then((win) => cy.wrap(win.frappe.datetime.str_to_user(win.frappe.datetime.get_today())).as("reviewDate"));
+		cy.get(field).click();
+		cy.get('.datepicker.active [data-action="today"]').click();
+		cy.get("@reviewDate").then((date) => cy.get(field).should("have.value", date));
+		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("editDocument");
 		cy.get(".modal.show .btn-primary").contains("Save").click();
+		cy.wait("@editDocument").its("response.statusCode").should("eq", 200);
 		cy.get(".modal.show").should("not.exist");
 		visitDesk(consoleUrl(id, revision));
-		cy.get("@reviewDate").then((date) => cy.get(".paperless-sidebar").should("contain.text", date));
+		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
+		cy.get("@reviewDate").then((date) => cy.get('.dms-card-layout [data-fieldname="review_date"]').should("contain.text", date));
 		cy.get(drawer + ' [data-action="register"]').click();
 		cy.get("#dms-console-revision option:checked").should("contain.text","Registered");
 		visitDesk(form(id, revision));
@@ -34,29 +40,28 @@ describe("Editing managed documents in Desk", () => {
 		cy.get(picker).should("have.value", revision).and("contain.text", "Withdrawn");
 	});
 
-	it("writes a tag and a pinned reference from the form and reads both back in the console", () => {
+	it("writes a tag and a pinned reference and reloads them from the console", () => {
 		const {document: id, v1, tag, note} = data();
 		openNative(editor, id, v1);
 		cy.get(commands + ' [data-action="edit-tags"]').click();
 		cy.get('.modal.show .multiselect-list > [data-toggle="dropdown"]').click();
-		cy.get(".modal.show .dropdown-input-wrapper input").then(($input) => {
-			if (!$input.prop("disabled")) cy.wrap($input).type(tag);
-		});
 		cy.contains(".modal.show .selectable-item", tag).click();
 		cy.get(".modal.show .modal-header").click();
 		cy.get(".modal.show .modal-footer").contains("button", "Save").click();
-		cy.get(".dms-form-properties").should("contain.text", tag);
+		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
+		cy.get('.dms-card-layout [data-fieldname="tags"]').should("contain.text", tag);
 		cy.get(commands + ' [data-action="reference"]').click();
 		selectDeskLink('.modal.show [data-fieldname="target_doctype"]', "Note");
 		selectDeskLink('.modal.show [data-fieldname="target_name"]', note);
 		cy.get('.modal.show select[data-fieldname="revision"]').select(v1);
 		cy.get(".modal.show .modal-footer").contains("button", "Add Reference").click();
-		cy.get(".dms-form-properties").contains("a", note).should("have.attr", "href");
 		visitDesk(consoleUrl(id, v1));
-		cy.get(".paperless-sidebar").should("contain.text", tag).and("contain.text", note);
+		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
+		cy.get('.dms-card-layout [data-fieldname="tags"]').should("contain.text", tag);
+		cy.get(".paperless-sidebar").contains("a", note).should("have.attr", "href");
 	});
 
-	it("creates a managed document from the native list and opens its draft in both views", () => {
+	it("creates a managed document in the console from the native list", () => {
 		const title = "DMS-LOCAL-DEMO Desk upload " + Date.now();
 		loginDeskSession(editor);
 		visitDesk("/app/document");
@@ -70,15 +75,16 @@ describe("Editing managed documents in Desk", () => {
 			contents: Cypress.Buffer.from("DMS-LOCAL-DEMO native Desk form upload"), fileName: "desk-upload.txt",
 		});
 		cy.contains(".modal.show .modal-footer button", /^Save Draft$/).click();
-		cy.location("pathname").should("match", /\/app\/document\/DOC-/);
+		cy.location("pathname").should("eq", "/app/document-management-console");
 		cy.get(picker + " option:checked").should("contain.text", "Draft");
-		cy.window().then((win) => {
-			const id = win.cur_frm.doc.name;
-			cy.get(picker).invoke("val").then((revision) => {
-				visitDesk(consoleUrl(id, revision));
-				cy.get(".paperless-sidebar h4").should("have.text", title);
-				cy.get("#dms-console-revision").should("have.value", revision);
-			});
+		cy.location("search").then((query) => {
+			const url = new URLSearchParams(query);
+			const revision = url.get("revision");
+			expect(url.get("document")).to.match(/^DOC-/);
+			expect(revision).to.be.ok;
+			visitDesk(form(url.get("document"), revision));
+			cy.get(".paperless-sidebar h4").should("have.text", title);
+			cy.get(picker).should("have.value", revision);
 		});
 	});
 });

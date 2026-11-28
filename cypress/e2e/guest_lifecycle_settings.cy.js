@@ -93,27 +93,20 @@ describe("DMS guest access, document dates and maintenance", () => {
 		cy.wait("@revoke", { log: false }).its("response.statusCode").should("eq", 200);
 	});
 
-	it("persists the expiry and review dates entered in Quick Edit on the same revision", () => {
+	it("persists the expiry and review dates entered in Edit on the same revision", () => {
 		const fields = ["expiry_date", "review_date"];
-		const input = (field) => modal + ' [data-fieldname="' + field + '"] input';
+		const input = field => modal + ' [data-fieldname="' + field + '"] input';
 		openRevision();
-		cy.get('[data-action="quick-edit"]').click();
-		cy.window().should((win) => {
-			expect(win.cur_dialog?.fields_dict.expiry_date, "open Quick Edit date control").to.exist;
-		}).then((win) => {
-			const dialog = win.cur_dialog;
+		cy.get('[data-action="edit"]').click();
+		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("saveDates");
+		cy.window().then(win => {
 			const year = new Date().getFullYear() + 2;
-			const month = dialog.get_value("expiry_date") === year + "-10-20" ? "11" : "10";
-			const dates = { expiry_date: year + "-" + month + "-20", review_date: year + "-" + month + "-10" };
+			const dates = { expiry_date: year + "-10-20", review_date: year + "-10-10" };
 			const displayed = {};
 			for (const field of fields) {
 				displayed[field] = win.frappe.datetime.str_to_user(dates[field], false, true);
 				cy.get(input(field)).clear().type(displayed[field]).blur();
 			}
-			cy.wrap(dialog, { log: false }).should((form) => {
-				expect(form.get_values()).to.include(dates);
-			});
-			cy.intercept("POST", "**/api/method/dinext_dms.console.quick_edit").as("saveDates");
 			cy.get(modal).find(".btn-primary").click();
 			cy.wait("@saveDates").then(({ response }) => {
 				expect(response.statusCode).to.equal(200);
@@ -121,7 +114,7 @@ describe("DMS guest access, document dates and maintenance", () => {
 			});
 			cy.reload();
 			cy.get("#dms-console-revision").should("have.value", sample.revision);
-			cy.get('[data-action="quick-edit"]').click();
+			cy.get('[data-action="edit"]').click();
 			for (const field of fields) {
 				cy.get(input(field)).should("have.value", displayed[field]);
 			}

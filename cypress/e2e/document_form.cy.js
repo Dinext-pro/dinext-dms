@@ -1,73 +1,74 @@
 import { loginDeskSession, visitDesk } from "../support/desk";
-import { editor, reader, data, picker, commands, form, compare } from "../support/document_form";
+import { editor, reader, data, picker, commands, form } from "../support/document_form";
 
-describe("Managed Document in the native Desk form", () => {
-	it("opens a managed document from the native list and renders the same file and commands", () => {
+const path = "/app/document-management-console";
+const card = ".paperless-sidebar";
+const layout = card + " .dms-card-layout";
+
+describe("Document navigation and metadata", () => {
+	it("replaces the form URL opened from the list and Back returns to the list", () => {
 		const {document, v1, title} = data();
 		loginDeskSession(reader);
 		visitDesk("/app/document");
-		cy.window().should((win) => expect(win.cur_list?.method).to.equal("dinext_dms.document_desk.get_list"));
-		cy.window().then((win) => win.cur_list.filter_area.add([["Document", "name", "=", document]]));
+		cy.window().should(win => expect(win.cur_list?.method).to.equal("dinext_dms.document_desk.get_list"));
+		cy.window().then(win => win.cur_list.filter_area.add([["Document", "name", "=", document]]));
 		cy.get('.list-row-container a[href$="/' + document + '"]').first().click();
-		cy.location("pathname").should("eq", form(document));
+		cy.location("pathname").should("eq", path);
 		cy.get(picker).should("have.value", v1).find("option").should("have.length", 1);
-		cy.get(".dms-managed-form .page-title").should("contain.text", title);
-		cy.get(".dms-form-preview canvas", {timeout: 60000}).should("be.visible");
-		cy.get('.dms-managed-form .frappe-control[data-fieldname="title"] input:visible').should("not.exist");
-		cy.get(commands + ' [data-action="download"]').invoke("attr","href").then((url) =>
-			cy.request({url, encoding:"binary"}).its("body").should("match", /^%PDF-/));
-		compare(reader, document, v1);
+		cy.get(card + " h4").should("contain.text", title);
+		cy.get(card + " canvas", {timeout: 60000}).should("be.visible");
+		cy.go("back");
+		cy.location("pathname").should("eq", "/app/document");
 	});
 
-	it("switches between the same revisions as the console and withholds a reader's private draft", () => {
+	it("preserves the selected revision and PDF page and denies an inaccessible draft", () => {
 		const {document, v1, v2, draftTitle} = data();
-		compare(editor, document, v2);
-		cy.get(picker).select(v1);
-		cy.get(picker).should("have.value", v1);
-		cy.get(commands + ' [data-action="download"]').should("have.attr", "href").and("include", v1);
-		cy.get(picker).select(v2);
-		cy.get(".dms-managed-form .page-title").should("contain.text", draftTitle);
+		loginDeskSession(editor);
+		visitDesk(form(document, v2) + "&page=1");
+		cy.location("search").should("include", "page=1");
+		cy.get(card + " h4").should("contain.text", draftTitle);
 		cy.reload();
 		cy.get(picker).should("have.value", v2);
+		cy.get(picker).select(v1);
+		cy.get(commands + ' [data-action="download"]').should("have.attr", "href").and("include", v1);
 		loginDeskSession(reader);
-		cy.request("/api/method/frappe.desk.form.load.getdoc?" + new URLSearchParams({doctype: "Document", name: document}))
-			.then(({body}) => {
-				expect(body.docs[0].__onload.dinext_document.history.map((r) => r.name)).to.deep.equal([v1]);
-				expect(JSON.stringify(body)).not.to.include(v2).and.not.to.include(draftTitle);
-			});
 		visitDesk(form(document, v2));
-		cy.get(".dms-form-card").should("contain.text", "Document is unavailable.");
-		cy.get(commands).should("not.exist");
-		cy.get(".dms-form-preview canvas").should("not.exist");
+		cy.contains("Document is unavailable.").should("be.visible");
+		cy.get(card).should("not.exist");
 	});
 
-	it("keeps the standalone form editable after opening a managed document in the same Desk", () => {
-		const {document: id, standalone} = data();
+	it("edits a standalone Document through its native provider", () => {
+		const {standalone} = data();
 		loginDeskSession("Administrator");
-		visitDesk(form(id));
-		cy.get(commands + ' [data-action="copy-link"]').should("be.visible");
-		cy.window().then((win) => win.frappe.set_route("Form", "Document", standalone));
-		cy.location("pathname").should("eq", form(standalone));
-		cy.get(".dms-form-card").should("not.exist");
-		cy.contains(".page-head:visible .custom-actions button", "Upload New Version").should("be.visible");
-		const title = "DMS-LOCAL-DEMO standalone " + standalone;
-		cy.get('.form-page:visible [data-fieldname="title"] input:visible').clear().type(title);
-		cy.get(".page-actions:visible .primary-action").contains("Save").click();
-		cy.window().should((win) => expect(win.cur_frm.is_dirty()).not.to.be.ok);
+		visitDesk(form(standalone));
+		cy.location("pathname").should("eq", path);
+		cy.contains(commands + " button", "Upload New Version").should("be.visible");
+		const title = "DMS-LOCAL-DEMO standalone " + Date.now();
+		cy.get(commands + ' [data-action="edit"]').click();
+		cy.get('.dms-document-editor [data-fieldname="title"] input:visible').clear().type(title);
+		cy.contains(".dms-document-editor button", /^Save$/).click();
+		cy.get(card + " h4").should("have.text", title);
 		cy.reload();
-		cy.get('.form-page:visible [data-fieldname="title"] input:visible').should("have.value", title);
+		cy.get(card + " h4").should("have.text", title);
 	});
 
-	it("keeps the same controls available on a narrow dark Desk form", () => {
-		const {document, v1} = data();
-		cy.viewport(390, 844);
-		loginDeskSession(reader);
-		visitDesk(form(document, v1));
-		cy.get(picker).should("have.value", v1);
-		cy.window().then((win) => win.frappe.ui.set_theme("dark"));
-		cy.get("html").should("have.attr","data-theme","dark");
-		cy.get(commands + ' [data-action="copy-link"]').should("be.visible");
-		cy.get(commands + ' [data-action="download"]').should("be.visible");
-		cy.document().should((doc) => expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth + 1));
-	});
+	for (const [theme, width] of [["light", 1420], ["dark", 390]]) {
+		it("renders Document tabs on " + theme + " Desk", () => {
+			const {document, v1} = data();
+			cy.viewport(width, 900);
+			loginDeskSession(reader);
+			visitDesk(form(document, v1));
+			cy.window().then(win => win.frappe.ui.set_theme(theme));
+			cy.get("html").should("have.attr", "data-theme", theme);
+			cy.get(layout + " button[role=tab]").first().should("contain.text", "Preview").and("have.class", "active");
+			cy.get(card + " canvas", {timeout: 60000}).should("be.visible");
+			cy.get(layout + ' button[data-fieldname="tab_notes"]').click().should("have.class", "active");
+			cy.get(layout + ' [data-fieldname="description"]').should("be.visible");
+			cy.get(layout + ' button[data-fieldname="tab_ocr"]').click();
+			cy.get(layout + ' [data-fieldname="ocr_content"]').should("be.visible");
+			cy.get(layout + ' button[data-fieldname="dms_preview"]').click();
+			cy.get(card + " canvas").should("be.visible");
+			cy.document().should(doc => expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth + 1));
+		});
+	}
 });

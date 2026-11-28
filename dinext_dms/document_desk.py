@@ -125,7 +125,8 @@ def _managed_rows(filters):
                               fields=["name", "document"], order_by="revision_number desc"):
         histories.setdefault(row.document, []).append(row.name)
     with catalog_target_reads():
-        for parent in parents:
+        for row in parents:
+            parent = frappe.get_doc(c.DOCUMENT, row.name)
             if not document_allowed(parent, user):
                 continue
             history = histories.get(parent.name, ())

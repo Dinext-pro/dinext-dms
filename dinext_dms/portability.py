@@ -20,7 +20,7 @@ from dinext_dms import constants as c
 from dinext_dms.access import allowed_category_mode, require_document, require_revision, roles
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ingest, resolve_destination, validate_upload, validated_operation
-from dinext_dms.lifecycle import document_dates, set_document_dates
+from dinext_dms.lifecycle import document_dates
 from dinext_dms.revisions import read_original
 from dinext_dms.storage import read_blob, version_for
 
@@ -193,8 +193,14 @@ def _inspect(zf):
                 paths.add(expected)
                 archive.copy_archive_member(zf, member)
             original = item["original"]
-            versions.append({"version": number, "filename": original["filename"], "sha256": original["checksum"],
-                             "size": original["size"], "title": _text(item.get("title") or title)})
+            field_values = item.get("document_fields") or {}
+            if not isinstance(field_values, dict):
+                _invalid()
+            version = {"version": number, "filename": original["filename"], "sha256": original["checksum"],
+                       "size": original["size"], "title": _text(item.get("title") or title)}
+            if field_values:
+                version["field_values"] = field_values
+            versions.append(version)
         result.append({"document": source, "title": title, "versions": versions, **dates})
     if paths != set(zf.namelist()):
         _invalid()
@@ -273,6 +279,14 @@ def _export_versions(zf, rows, previews):
         size += len(content)
         if size > _MAX_TOTAL:
             _invalid()
+        from dinext_dms.document_fields import managed_payload
+        from dinext_dms.revisions import snapshot_fields
+
+        if saved_fields := snapshot_fields(revision):
+            visible = managed_payload(parent, revision)["values"]
+            fields = {key: visible[key] for key in saved_fields if key in visible}
+            if fields:
+                version["document_fields"] = fields
         version["original"] = archive.write_archive_member(zf, source, number, "original", filename, content, revision.original_sha256)
         if previews:
             stored = version_for(source, revision.source_version_id)
@@ -407,13 +421,17 @@ def confirm_import(package_id, mappings, operation_key):
             if not duplicate:
                 resolve_destination(**dest)
             _selected_content(zf, source, version)
-            dates = dates_by_source.get(source) if not duplicate and not dest["document"] else None
+            dates = dates_by_source.get(source) if not dest["document"] else None
             entries.append((source, version, dest, operation_id, dates))
         # Any unhandled failure rolls back the request and runs append_version's private blob cleanup.
         for source, version, dest, operation_id, dates in entries:
-            revision = ingest(filename=version["filename"], content=_selected_content(zf, source, version),
-                              operation_id=operation_id, import_fingerprint=batch, **dest)
+            field_values = dict(version.get("field_values") or {})
             if dates:
-                set_document_dates(revision.document, *dates)
+                field_values.update({key: value for key, value in zip(("expiry_date", "review_date"), dates) if value})
+            try:
+                revision = ingest(filename=version["filename"], content=_selected_content(zf, source, version),
+                                  operation_id=operation_id, import_fingerprint=batch, field_values=field_values, **dest)
+            except frappe.MandatoryError as error:
+                frappe.throw(_("{0}: {1}").format(frappe.bold(version["filename"]), str(error)), frappe.MandatoryError)
             result.append({"source": source, "document": revision.document, "revision": revision.name})
     return {"documents": result}

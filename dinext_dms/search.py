@@ -8,6 +8,7 @@ from document_management.search.query import TextQuery, build_natural_query, fol
 from filelock import FileLock
 
 from dinext_dms import constants as c
+from dinext_dms.revisions import revision_text
 
 INDEX_GENERATION = "2"
 INDEX_FIELDS = {"title": 4.0, "title_normalized": 4.0, "content": 1.0, "content_normalized": 1.0}
@@ -17,6 +18,7 @@ REVISION_FIELDS = (
     "title",
     "document_number",
     "source_version_id",
+    "metadata_snapshot",
     "original_sha256",
     "sealed_at",
     "workflow_state",
@@ -101,7 +103,7 @@ def index_revision(revision_name):
         )
         writer = index.writer()
         writer.delete_documents_by_term("document", revision.document)
-        writer.add_document(_record(revision, revision_name, original.ocr_content or ""))
+        writer.add_document(_record(revision, revision_name, revision_text(revision, original.ocr_content)))
         writer.commit()
         del writer
     return True
@@ -177,7 +179,7 @@ def revision_search_excerpt(matcher, record, *, include_content, candidate=None)
     )
     if not source or not record.original_sha256 or source.file_checksum != record.original_sha256:
         return None
-    text = source.ocr_content or ""
+    text = revision_text(record, source.ocr_content)
     indexed_match = (
         candidate and candidate["revision"] == record.name and candidate["original_sha256"] == record.original_sha256
         and candidate["source_snapshot"] == _snapshot(title, text)

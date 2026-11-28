@@ -15,7 +15,7 @@ from pypika.terms import ExistsCriterion
 
 from document_management.frappe_document_management.utils.document_sharing import _share_url, _token_hash, share_controls
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, is_managed_name, permission_user, revision_allowed, roles
+from dinext_dms.access import document_allowed, guest_card_grant, is_managed_name, permission_user, revision_allowed, roles
 from dinext_dms.storage import read_blob, remove_blob, version_for, write_blob
 
 DOCTYPE = "Document Share Link"
@@ -284,7 +284,8 @@ def resolve_guest_share(link, document, download):
     """Resolve a token-authenticated native link for a page or file response."""
     if not link.get(REVISION_FIELD) or not link.get(SHA_FIELD):
         _denied()
-    revision = _eligible_revision(document, link.owner, link.get(REVISION_FIELD))
+    with guest_card_grant(document.name, link.owner):
+        revision = _eligible_revision(document, link.owner, link.get(REVISION_FIELD))
     if not revision or revision.original_sha256 != link.get(SHA_FIELD):
         _denied()
 

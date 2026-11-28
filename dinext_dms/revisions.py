@@ -16,8 +16,8 @@ _WRITE = ContextVar("dinext_dms_revision_write", default=False)
 
 
 @contextmanager
-def allow_revision_write():
-    token = _WRITE.set(True)
+def allow_revision_write(*, edit_draft=False):
+    token = _WRITE.set("draft" if edit_draft else True)
     try:
         yield
     finally:
@@ -38,8 +38,8 @@ def assert_working(parent, revision):
         frappe.throw(_("This is no longer the working revision."))
 
 
-def snapshot(parent, *, title, number, original_sha256):
-    return {
+def snapshot(parent, *, title, number, original_sha256, fields=None):
+    metadata = {
         "schema": 1,
         "document": parent.name,
         "title": title,
@@ -52,6 +52,27 @@ def snapshot(parent, *, title, number, original_sha256):
         "primary_creation": str(parent.get(c.TARGET_CREATION) or ""),
         "original_sha256": original_sha256,
     }
+    if fields:
+        metadata["fields"] = fields
+    return metadata
+
+
+def snapshot_fields(revision):
+    metadata = frappe.parse_json(revision.metadata_snapshot) or {}
+    return dict(metadata.get("fields") or {})
+
+
+def revision_text(revision, extracted):
+    return snapshot_fields(revision).get("ocr_content", extracted) or ""
+
+
+def write_snapshot(parent, revision, fields):
+    metadata = snapshot(
+        parent, title=revision.title, number=revision.document_number or "",
+        original_sha256=revision.original_sha256, fields=fields,
+    )
+    revision.metadata_snapshot = canonical_json(metadata)
+    revision.content_fingerprint = fingerprint(metadata)
 
 
 def read_original(revision):
@@ -69,6 +90,7 @@ def verify_snapshot(parent, revision):
         title=revision.title,
         number=revision.document_number or "",
         original_sha256=revision.original_sha256,
+        fields=snapshot_fields(revision),
     )
     if revision.metadata_snapshot != canonical_json(expected) or revision.content_fingerprint != fingerprint(
         expected
@@ -111,6 +133,13 @@ def validate_revision(revision):
         "source_attachment_key",
         c.ACK_STATE,
     )
+    if (
+        _WRITE.get() == "draft" and old.workflow_state == revision.workflow_state == c.DRAFT
+        and not old.sealed_at and not old.review_requested and not old.docstatus and not revision.docstatus
+    ):
+        protected = tuple(field for field in protected if field not in {
+            "title", "document_number", "metadata_snapshot", "content_fingerprint",
+        })
     if any(revision.get(field) != old.get(field) for field in protected):
         frappe.throw(_("Create a new revision to change the file or its approval details."))
     if old.sealed_at and revision.sealed_at != old.sealed_at:

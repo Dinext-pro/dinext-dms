@@ -126,7 +126,7 @@ def resolve_destination(
                 c.TARGET_CREATION: target_creation(target) if target else None,
             }
         )
-        require_document(parent, "edit")
+        require_document(parent, "create")
     return parent
 
 
@@ -146,8 +146,14 @@ def ingest(
     source_evidence=None,
     source_attachment_key=None,
     import_fingerprint=None,
+    field_values=None,
+    carry_ocr=False,
 ):
+    from dinext_dms.document_fields import prepare_ingest
+
     actor = frappe.session.user
+    if field_values is not None:
+        field_values = frappe.parse_json(field_values)
     key = validated_operation("ingest", operation_id)
     filename = validate_upload(filename, content)
     title = _plain_text(title, "Title", required=True)
@@ -170,13 +176,19 @@ def ingest(
         details.append(source_attachment_key)
     if import_fingerprint:
         details.append({"import": import_fingerprint})
+    entered_fields = field_values
+    if import_fingerprint and isinstance(field_values, dict):
+        # Parent dates initialize the destination, as they did in older ZIP imports.
+        entered_fields = {key: value for key, value in field_values.items() if key not in {"review_date", "expiry_date"}}
+    if entered_fields:
+        details.append({"fields": entered_fields})
     parameters = fingerprint(details)
     # Serialize retransmissions before allocating a second Document or blob.
     frappe.db.get_value("User", actor, "name", for_update=True)
     duplicate = frappe.db.get_value(c.REVISION, {"ingest_key": key}, "name", for_update=True)
     if duplicate:
         previous = frappe.get_doc(c.REVISION, duplicate)
-        require_document(frappe.get_doc(c.DOCUMENT, previous.document), "edit")
+        require_document(frappe.get_doc(c.DOCUMENT, previous.document), "edit" if document else "create")
         require_revision(previous)
         if previous.ingest_fingerprint != parameters:
             frappe.throw(_("This request ID was already used for different document details."))
@@ -186,8 +198,9 @@ def ingest(
         title=title, document=document, company=company, category=category, management_mode=management_mode,
         primary_doctype=primary_doctype, primary_name=primary_name,
     )
+    fields = prepare_ingest(parent, title, number, field_values, carry_ocr=carry_ocr)
     version = append_version(parent, filename, content)
-    metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash)
+    metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash, fields=fields)
     previous = frappe.get_all(
         c.REVISION,
         filters={"document": parent.name},

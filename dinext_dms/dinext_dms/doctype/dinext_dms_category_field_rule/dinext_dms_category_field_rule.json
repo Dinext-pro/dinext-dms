@@ -1,0 +1,37 @@
+{
+ "doctype": "DocType",
+ "name": "Dinext DMS Category Field Rule",
+ "module": "Dinext DMS",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "fieldname",
+  "visibility",
+  "required"
+ ],
+ "fields": [
+  {
+   "fieldname": "fieldname",
+   "fieldtype": "Select",
+   "label": "Document Field",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "visibility",
+   "fieldtype": "Select",
+   "label": "Visibility",
+   "options": "\nHide\nShow",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "required",
+   "fieldtype": "Check",
+   "label": "Required",
+   "default": "0",
+   "in_list_view": 1
+  }
+ ],
+ "permissions": []
+}

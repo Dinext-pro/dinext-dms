@@ -9,7 +9,7 @@ const button = (label) => cy.get(`.paperless-sidebar button[data-action^="vote-"
 
 function open(user, document, revision) {
 	loginDeskSession(user);
-	cy.intercept({ method: "GET", pathname: "/api/method/dinext_dms.console.get_document", times: 1 }).as("detail");
+	cy.intercept({ method: "GET", pathname: "/api/method/dinext_dms.console.open_document", times: 1 }).as("detail");
 	visitDesk(`${path}?${new URLSearchParams({ document, revision })}`);
 	cy.window().its("frappe.session.user").should("eq", user);
 	cy.wait("@detail").then(({ response }) => {

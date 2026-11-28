@@ -602,3 +602,18 @@ Records you can read,"Записи, доступные для чтения"
 Records you can link,"Записи, доступные для привязки"
 New DMS Document,Новый документ DMS
 This PDF preview was generated from the Office original. Download the original to see its exact formatting.,Этот PDF создан из файла Office. Исходное оформление можно посмотреть в оригинале.
+Document Details,Реквизиты документа
+Document Field Rules,Правила полей документа
+Visibility,Видимость
+Required,Обязательное поле
+Document Field,Поле документа
+A required field must be visible and editable.,Обязательное поле должно быть видимым и доступным для редактирования.
+Choose one rule per supported Document field.,Для каждого поддерживаемого поля документа задайте одно правило.
+Document fields could not be loaded.,Не удалось загрузить поля документа.
+Field {0} cannot be edited.,Поле {0} недоступно для редактирования.
+Field {0} is required for category {1}.,Поле {0} обязательно для категории {1}.
+Field {0} is required.,Заполните поле {0}.
+Invalid Document fields.,Недопустимые поля документа.
+Invalid value for field {0}.,Недопустимое значение поля {0}.
+The document changed. Reopen it before saving.,Документ изменился. Откройте его снова перед сохранением.
+Fill in {0}.,Заполните {0}.

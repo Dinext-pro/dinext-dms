@@ -4,9 +4,20 @@
 	const sidebarSelector = '.standard-sidebar-item .item-anchor[href="/app/my-documents"]';
 
 	function redirectLegacyRoute() {
-		if (aliases.has(window.location.pathname.replace(/\/$/, ""))) {
-			window.location.replace(consoleRoute + window.location.search);
+		const path = window.location.pathname.replace(/\/$/, "");
+		if (aliases.has(path)) return window.location.replace(consoleRoute + window.location.search);
+		const match = /^\/app\/document\/([^/]+)$/.exec(path);
+		if (!match) return;
+		const params = new URLSearchParams(window.location.search);
+		let name;
+		try {
+			name = decodeURIComponent(match[1]);
+		} catch {
+			return;
 		}
+		if (/^new-document(?:-|$)/i.test(name)) params.set("create", "native");
+		else params.set("document", name);
+		window.location.replace(consoleRoute + "?" + params);
 	}
 
 	redirectLegacyRoute();
