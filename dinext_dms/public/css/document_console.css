@@ -447,7 +447,13 @@
 }
 
 .dms-inline-edit-notice {
-	margin-inline-end: auto;
+	flex: 1 0 100%;
+	padding: var(--padding-xs) var(--padding-sm);
+	border-inline-start: 3px solid var(--alert-text-warning);
+	border-radius: var(--border-radius-sm);
+	background-color: var(--alert-bg-warning);
+	color: var(--text-color);
+	font-weight: 600;
 }
 
 .dms-document-editor .modal-dialog {
