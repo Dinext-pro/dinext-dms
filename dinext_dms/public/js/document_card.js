@@ -43,7 +43,7 @@
 			ocr_status: revision.ocr_status,
 			party_type: context?.doctype,
 			party_name: context?.name,
-			tags: document.tags,
+			tags: document.tags || [],
 		};
 	}
 

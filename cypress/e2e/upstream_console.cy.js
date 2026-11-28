@@ -62,7 +62,7 @@ describe("Upstream console with managed revisions", () => {
 		visitDesk(page);
 	});
 
-	it("uploads separate drafts and sorts their visible titles across two pages", () => {
+	it("uploads separate drafts and appends their sorted titles during scrolling", () => {
 		const prefix = "Dmsbatch" + Date.now();
 		const names = Array.from({ length: 26 }, (_, i) => prefix + String(i).padStart(2, "0"));
 		cy.intercept("POST", "**/api/method/dinext_dms.api.ingest").as("saveFile");
@@ -99,12 +99,12 @@ describe("Upstream console with managed revisions", () => {
 		cy.get(titles).should("have.length", 25).should(($cards) => {
 			Array.from($cards).forEach((card, i) => expect(card.innerText).to.include(names[i]));
 		});
-		cy.contains("nav button", "Next").click();
+		cy.get(".paperless-content").scrollTo("bottom");
 		waitForPage("@secondPage");
-		cy.get(titles).should("have.length", 1).and("contain.text", names[25]);
-		cy.contains("nav button", "Previous").click();
-		waitForPage("@firstPage");
-		cy.get(titles).first().should("contain.text", names[0]);
+		cy.get(titles).should("have.length", 26).should(($cards) => {
+			Array.from($cards).forEach((card, i) => expect(card.innerText).to.include(names[i]));
+		});
+		cy.get("[data-dms-load-more]").should("not.be.visible");
 	});
 
 	it("creates a working revision for an edit of a registered document", () => {

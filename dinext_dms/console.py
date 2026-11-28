@@ -161,8 +161,8 @@ def list_documents(filters=None, start=0):
 
 
 @frappe.whitelist(methods=["GET"])
-def semantic_documents(filters=None):
-    return _search_page(filters, semantic=True)
+def semantic_documents(filters=None, start=0):
+    return _search_page(filters, start=start, semantic=True)
 
 
 def _search_page(filters, *, start=0, semantic=False):

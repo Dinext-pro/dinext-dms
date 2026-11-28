@@ -373,7 +373,7 @@
 	}
 
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
-		sort_by, current_page, total_documents, has_more, page_size, manage_share_links,
+		sort_by, total_documents, manage_share_links,
 		open_native_upload, load_text_preview }) {
 		const { computed, ref } = Vue;
 		const card = frappe.dinext_dms.documentCard;
@@ -396,7 +396,10 @@
 		const openingDocument = ref(false);
 		let displayedDocument;
 		const preferredSidebarWidth = ref(null);
-		const start = ref(0);
+		const listFooter = ref(null);
+		const nextOffset = ref(null);
+		const loadingMore = ref(false);
+		const moreError = ref("");
 		const blocked = ref(false);
 		const listError = ref("");
 		const detailError = ref("");
@@ -411,6 +414,7 @@
 		const views = ref([]);
 		const viewName = ref("");
 		let listRequest = 0;
+		let requestedFilters;
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
@@ -427,11 +431,13 @@
 				restoringFilters = false;
 				return;
 			}
+			++listRequest;
+			resetPaging();
 			selectDocument(null);
 			if (query !== previous[0]) pendingRevisionSearch = query.trim().toLowerCase();
 		}, { flush: "sync" });
 
-		function activeFilters() {
+		function listFilters() {
 			return {
 				query: filters.search,
 				categories: filters.categories,
@@ -439,70 +445,109 @@
 				tags: filters.tags,
 				scope: filters.scope,
 				my_approvals: filters.my_approvals,
-				view_mode: view_mode.value,
 				sort_by: sort_by.value,
 			};
+		}
+
+		function activeFilters() {
+			return { ...listFilters(), view_mode: view_mode.value };
 		}
 
 		function sharedFilters() {
 			return [filters.search, filters.categories, filters.tags];
 		}
 
+		function resetPaging() {
+			nextOffset.value = null;
+			loadingMore.value = false;
+			moreError.value = "";
+			requestedFilters = undefined;
+		}
+
 		function blockFilters() {
 			if (openedSearchRevision) selectDocument(null);
 			++listRequest;
+			resetPaging();
 			blockedFilterState = JSON.stringify(sharedFilters());
 			blocked.value = true;
 			loading.value = false;
 			documents.value = [];
-			start.value = 0;
-			current_page.value = 1;
-			has_more.value = false;
 			total_documents.value = 0;
 			listError.value = __("One or more saved filters are unavailable.");
 		}
 
 		async function fetchDocuments(offset = 0) {
-			if (blocked.value) return;
+			const append = offset > 0;
+			const criteria = JSON.stringify(listFilters());
+			if (blocked.value || (append && (
+				loading.value || loadingMore.value || offset !== nextOffset.value || criteria !== requestedFilters
+			))) return;
 			const requestId = ++listRequest;
 			const selectionAtStart = detailRequest;
 			const query = filters.search.trim();
-			loading.value = true;
-			listError.value = "";
+			if (append) {
+				loadingMore.value = true;
+				moreError.value = "";
+			} else {
+				resetPaging();
+				requestedFilters = criteria;
+				loading.value = true;
+				listError.value = "";
+				if (listFooter.value?.parentElement) listFooter.value.parentElement.scrollTop = 0;
+			}
 			try {
 				const useSemantic = semanticMode.value && semanticAvailable.value && query;
-				const args = { filters: JSON.stringify(activeFilters()), start: offset };
+				const args = { filters: criteria, start: offset };
 				const result = trashMode.value
 					? await request("trash", "list_trashed", args)
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
-				if (requestId !== listRequest || query !== filters.search.trim()) return;
+				if (requestId !== listRequest || criteria !== JSON.stringify(listFilters())) return;
 				if (result.unavailable) {
 					blockFilters();
 					return;
 				}
+
 				listError.value = result.notice || "";
-				documents.value = result.items.map((row) => {
+				const items = result.items.map((row) => {
 					const view = present(row);
 					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
 				});
-				start.value = offset;
-				current_page.value = Math.floor(offset / page_size) + 1;
-				has_more.value = result.next != null;
-				total_documents.value = !offset && !has_more.value ? documents.value.length : null;
-				if (!offset && !trashMode.value && window.location.pathname === documentUrl()) {
+				if (append) {
+					const seen = new Set(documents.value.map(({ name }) => name));
+					for (const item of items) {
+						if (seen.has(item.name)) continue;
+						seen.add(item.name);
+						documents.value.push(item);
+					}
+				} else {
+					documents.value = items;
+				}
+				nextOffset.value = result.next > offset ? result.next : null;
+				total_documents.value = documents.value.length;
+				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
 					updateSearchSelection(query, selectionAtStart);
 				}
 			} catch {
 				if (requestId !== listRequest) return;
-				documents.value = [];
-				start.value = 0;
-				current_page.value = 1;
-				has_more.value = false;
-				total_documents.value = 0;
-				listError.value = __("Failed to load documents. Please try again.");
+				const message = __("Failed to load documents. Please try again.");
+				if (append) {
+					moreError.value = message;
+				} else {
+					resetPaging();
+					documents.value = [];
+					total_documents.value = 0;
+					listError.value = message;
+				}
 			} finally {
-				if (requestId === listRequest) loading.value = false;
+				if (requestId === listRequest) {
+					if (append) loadingMore.value = false;
+					else loading.value = false;
+				}
 			}
+		}
+
+		function loadMore() {
+			if (nextOffset.value != null) return fetchDocuments(nextOffset.value);
 		}
 
 		function updateSearchSelection(query, selectionAtStart) {
@@ -534,7 +579,8 @@
 		function loadFromConsole(resetPage) {
 			if (blocked.value && blockedFilterState === JSON.stringify(sharedFilters())) return;
 			blocked.value = false;
-			return fetchDocuments(resetPage ? 0 : (current_page.value - 1) * page_size);
+			if (resetPage && requestedFilters === JSON.stringify(listFilters())) return;
+			return fetchDocuments();
 		}
 
 		const currentRevision = computed(() => detail.value?.history.find(({ name }) => name === revision.value));
@@ -731,7 +777,7 @@
 		async function afterSave(name, revisionName) {
 			if (window.location.pathname !== documentUrl()) return;
 			setDocumentUrl(name, revisionName, selected_doc.value?.search_page);
-			await Promise.all([loadDocument(name, revisionName), fetchDocuments(start.value)]);
+			await Promise.all([loadDocument(name, revisionName), fetchDocuments()]);
 		}
 
 		const revisionLabel = (item) => card.revisionLabel(item, detail.value);
@@ -863,7 +909,7 @@
 			const revisionName = params.get("revision") || (name === selected_doc.value?.name ? revision.value : null);
 			const configured = loadSettings();
 			void fetchViews();
-			void fetchDocuments(start.value);
+			void fetchDocuments();
 			void loadDocument(name, revisionName);
 			if (params.has("create")) {
 				setDocumentUrl();
@@ -1027,6 +1073,32 @@
 					</div>
 					<div v-if="detailError" class="alert alert-warning" role="status">{{ detailError }}</div>
 				`, { listError, detailError, blocked, resetFilters }),
+
+				list_footer: {
+					template: `
+						<div ref="listFooter" v-show="nextOffset != null" class="paperless-pagination">
+							<span v-if="moreError" class="text-danger" role="status">{{ moreError }}</span>
+							<button type="button" class="btn btn-sm btn-default" data-dms-load-more
+								:aria-disabled="loadingMore" :aria-busy="loadingMore" @click="loadMore">
+								<i v-if="loadingMore" class="fa fa-spinner fa-spin" aria-hidden="true"></i>
+								{{ loadingMore ? __("Loading...") : __("Load More") }}
+							</button>
+						</div>
+					`,
+					setup() {
+						Vue.watch([listFooter, nextOffset], ([footer, offset], previous, onCleanup) => {
+							if (!footer || offset == null || !window.IntersectionObserver) return;
+							const observer = new IntersectionObserver(([entry]) => {
+								if (entry?.isIntersecting && offset === nextOffset.value && !moreError.value) {
+									void loadMore();
+								}
+							}, { root: footer.parentElement, rootMargin: "0px 0px 200px" });
+							observer.observe(footer);
+							onCleanup(() => observer.disconnect());
+						}, { flush: "post" });
+						return { __, listFooter, nextOffset, loadingMore, moreError, loadMore };
+					},
+				},
 
 				row_indicator: {
 					...component(`
