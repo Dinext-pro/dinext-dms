@@ -44,6 +44,12 @@
     display: none;
 }
 
+.paperless-toolbar .dms-search-toggle-host:has(> button) {
+    display: flex;
+    flex: 0 0 auto;
+    gap: var(--dms-search-gap);
+}
+
 .paperless-toolbar .dms-search-toggle {
     display: grid;
     place-items: center;
@@ -52,7 +58,8 @@
     padding: 0;
 }
 
-.paperless-toolbar .dms-search-toggle:focus-visible {
+.paperless-toolbar .dms-search-toggle:focus-visible,
+.paperless-toolbar .dms-chat-launch:focus-visible {
     outline: 2px solid var(--pc-primary);
     outline-offset: 2px;
 }
@@ -62,16 +69,22 @@
         --dms-search-row-height: 54px;
     }
 
-    .paperless-toolbar .dms-search-toggle-host {
-        display: block;
-        flex: 0 0 auto;
+    .paperless-toolbar .dms-chat-launch {
+        width: var(--dms-search-toggle-size);
+        height: var(--dms-search-toggle-size);
+        padding: 0;
     }
 
     .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box {
-        flex: 1 0 calc(100% - var(--dms-search-toggle-size) - var(--dms-search-gap));
+        --dms-search-actions-width: var(--dms-search-toggle-size);
+        flex: 1 0 calc(100% - var(--dms-search-actions-width) - var(--dms-search-gap));
         max-width: none;
         min-width: 0;
         order: 0;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box:has(+ .dms-search-toggle-host > .dms-chat-launch) {
+        --dms-search-actions-width: calc(2 * var(--dms-search-toggle-size) + var(--dms-search-gap));
     }
 
     .paperless-app[data-dms-search-layout] > .paperless-toolbar .search-box input,

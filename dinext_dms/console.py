@@ -11,6 +11,7 @@ from frappe.utils import cint
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
+from dinext_dms import rag_config
 from dinext_dms.access import can_use_documents, document_allowed, require_document, require_revision, revision_allowed, roles
 from dinext_dms.identity import fingerprint
 
@@ -145,14 +146,20 @@ def _add_file_metadata(rows):
         )
 
 
-@frappe.whitelist(methods=["GET"])
-def options():
+def _filter_options():
     can_use = _can_use_console()
     return {
         **catalog.options(),
         "tags": _tag_options() if can_use else [],
         "can_save_view": can_use,
     }
+
+
+@frappe.whitelist(methods=["GET"])
+def options():
+    settings = _filter_options()
+    settings["chat_available"] = settings["can_save_view"] and rag_config.configured()
+    return settings
 
 
 @frappe.whitelist(methods=["GET"])
@@ -167,7 +174,7 @@ def semantic_documents(filters=None, start=0):
 
 def _search_page(filters, *, start=0, semantic=False):
     selected = _filters(filters)
-    settings = options()
+    settings = _filter_options()
     if not _available(selected, settings):
         return {"items": [], "next": None, "unavailable": True}
     if semantic and (selected["scope"] != "effective" or selected["my_approvals"]):
@@ -427,7 +434,7 @@ def _stored_filters(value):
 def list_saved_views():
     if not _can_use_console():
         return []
-    settings = options()
+    settings = _filter_options()
     saved = []
     for row in frappe.get_all(
         VIEW,

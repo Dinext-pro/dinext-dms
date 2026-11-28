@@ -9,7 +9,7 @@ import httpx
 import numpy as np
 from document_management.frappe_document_management.rag import config as stock
 
-from dinext_dms import rag_config
+from dinext_dms import console, rag_config
 
 
 class TestYandexProvider(TestCase):
@@ -90,6 +90,20 @@ class TestYandexProvider(TestCase):
         with patch.dict(os.environ, {"YANDEX_API_KEY": "synthetic-key"}):
             rag_config.embed(["test"], rag_config.get_config())
         self.assertEqual(self.calls[-1][1]["authorization"], "Bearer synthetic-key")
+
+    def test_console_reports_chat_availability_without_calling_yandex(self):
+        with patch.object(console, "_can_use_console", return_value=True) as can_use, \
+             patch.object(console.catalog, "options", return_value={}), \
+             patch.object(console, "_tag_options", return_value=[]):
+            self.assertEqual(console.options(), {
+                "tags": [], "can_save_view": True, "chat_available": True,
+            })
+            self.settings.enable_semantic_search = 0
+            self.assertIs(console.options()["chat_available"], False)
+            self.settings.enable_semantic_search = 1
+            can_use.return_value = False
+            self.assertIs(console.options()["chat_available"], False)
+        self.assertEqual(self.calls, [])
 
     def test_native_settings_supply_models_and_rag_options(self):
         frappe.conf.dinext_dms_yandex_ai_enabled = 0

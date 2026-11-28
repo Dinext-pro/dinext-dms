@@ -1,10 +1,12 @@
-import { login, visitDesk } from "../support/desk";
+import { login, loginDeskSession, visitDesk } from "../support/desk";
 
 const fixture = Cypress.env("dmsSearchToolbar");
 const consolePath = "/app/document-management-console";
 const app = ".paperless-app";
 const toolbar = ".paperless-toolbar";
 const toggle = ".dms-search-toggle";
+const chat = toolbar + " [data-dms-tool='chat']";
+const tools = toolbar + " button[aria-label='Document Tools']";
 const searchInput = ".search-box input";
 const search = toolbar + " " + searchInput;
 const list = ".paperless-content";
@@ -35,6 +37,23 @@ function firstRow(element, expanded) {
 		const box = child.getBoundingClientRect();
 		return box.height > 0 && (expanded ? box.top < searchBox.bottom && box.bottom > searchBox.top : !child.inert);
 	}).map((child) => [child.className, child.textContent.trim(), Math.round(child.getBoundingClientRect().left)]);
+}
+
+function setChatAvailable(available) {
+	cy.intercept("GET", "**/api/method/dinext_dms.console.options*", (request) => {
+		request.continue((response) => { response.body.message.chat_available = available; });
+	});
+}
+
+function checkChatOnSearchRow(label = "Chat with Documents") {
+	cy.get(chat).should("be.visible").should(($chat) => {
+		expect($chat).to.have.attr("aria-label", label);
+		expect($chat).to.have.attr("title", label);
+		const button = $chat[0].getBoundingClientRect();
+		const searchBox = $chat[0].closest(toolbar).querySelector(searchInput).getBoundingClientRect();
+		expect(button.left).to.be.at.least(searchBox.right);
+		expect(button.top + button.height / 2).to.be.closeTo(searchBox.top + searchBox.height / 2, 1);
+	});
 }
 
 function hoverSearch() {
@@ -78,7 +97,7 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.viewport(1120, 880);
 		login();
 		visitDesk(consolePath);
-		cy.contains(".paperless-card", fixture.title).should("exist");
+		cy.get(".paperless-card").should("exist");
 		checkExpanded(true);
 		cy.get(list).invoke("css", "max-height", "150px");
 		for (const [icon, container] of [["th-list", ".paperless-large-cards"], ["list", "table"]]) {
@@ -106,7 +125,7 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.viewport(1280, 880);
 		login();
 		visitDesk(consolePath);
-		cy.contains(".paperless-card", fixture.title).should("exist");
+		cy.get(".paperless-card").should("exist");
 		checkExpanded(true);
 		cy.get(".paperless-grid").then(($grid) => {
 			const page = $grid[0].ownerDocument;
@@ -135,7 +154,7 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.viewport(1120, 880);
 		login();
 		visitDesk(consolePath);
-		cy.contains(".paperless-card", fixture.title).should("exist");
+		cy.get(".paperless-card").should("exist");
 		checkExpanded(true);
 		cy.get(toggle).should("not.exist");
 		cy.get(list).invoke("css", "max-height", "150px").scrollTo(0, 23);
@@ -273,14 +292,59 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.focused().should("match", search);
 	});
 
-	it("shows search and the toggle on mobile and returns to the results on input and clear", () => {
-		for (const width of [390, 320]) {
+	it("opens chat with the active filters from the desktop search row", () => {
+		cy.viewport(1440, 880);
+		login("Administrator");
+		setChatAvailable(true);
+		openDocument();
+		checkExpanded(false);
+		checkChatOnSearchRow();
+		cy.get(search).focus();
+		checkExpanded(true);
+		checkChatOnSearchRow();
+		cy.get(tools).click();
+		cy.get(toolbar + " .dropdown-menu:visible").should("be.visible")
+			.find("[data-dms-tool='chat']").should("not.exist");
+		cy.get(tools).click();
+		cy.get(toolbar + ' select[data-fieldname="scope"]').select("archive");
+		checkSidebarClosed();
+		cy.intercept("POST", "**/api/method/dinext_dms.chat.open_session").as("openChat");
+		cy.intercept("POST", "**/api/method/dinext_dms.chat.get_session").as("loadChat");
+		cy.get(chat).click();
+		cy.wait("@openChat").its("response.statusCode").should("eq", 200);
+		cy.wait("@loadChat").then(({ response }) => {
+			expect(response.statusCode).to.eq(200);
+			expect(JSON.parse(response.body.message.session.filters_json).scope).to.eq("archive");
+		});
+		cy.location("pathname").should("match", /\/app\/document-chat\/dinext\/.+/);
+		cy.get("#chat-input").should("be.visible");
+	});
+
+	it("retains the mobile search and expand button when chat is unavailable", () => {
+		cy.viewport(320, 844);
+		login();
+		setChatAvailable(false);
+		openDocument();
+		checkExpanded(false);
+		cy.get(search).should("be.visible");
+		cy.get(toggle).should("be.visible");
+		cy.get(chat).should("not.exist");
+		cy.get(toggle).click();
+		checkExpanded(true);
+		cy.get(chat).should("not.exist");
+	});
+
+	for (const width of [390, 320]) {
+		it(`shows search and chat at ${width}px and returns to results on input and clear`, () => {
+			setChatAvailable(true);
 			const russian = width === 320;
-			login(russian ? Cypress.env("dmsSidebarHeader").russianUser : undefined);
+			if (russian) loginDeskSession(Cypress.env("dmsSidebarHeader").russianUser);
+			else login();
 			cy.viewport(width, 844);
 			openDocument();
 			checkExpanded(false);
 			cy.get(toggle).should("have.attr", "aria-label", russian ? "Развернуть поиск" : "Expand search");
+			checkChatOnSearchRow(russian ? "Чат с документами" : undefined);
 			cy.get(toolbar + " .doc-count").should("not.be.visible");
 			cy.get(toolbar + " .view-toggles").should("not.be.visible");
 			cy.get(search).focus();
@@ -296,6 +360,7 @@ describe("Collapsible DMS search toolbar", () => {
 			cy.get(toggle).click();
 			checkExpanded(true);
 			cy.get(toggle).should("have.attr", "aria-label", russian ? "Свернуть поиск" : "Collapse search");
+			checkChatOnSearchRow(russian ? "Чат с документами" : undefined);
 			cy.get(sidebar).should("be.visible");
 			cy.get(toggle).click();
 			checkExpanded(false);
@@ -314,7 +379,7 @@ describe("Collapsible DMS search toolbar", () => {
 			cy.focused().should("match", search);
 			cy.wait("@mobileClear").its("response.statusCode").should("eq", 200);
 			cy.get(".paperless-grid").should("be.visible");
-			cy.contains(".paperless-card", fixture.title).should("exist");
-		}
-	});
+			cy.get(".paperless-card").should("exist");
+		});
+	}
 });

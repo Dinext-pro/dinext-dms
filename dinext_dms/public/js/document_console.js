@@ -1014,8 +1014,13 @@
 				toolbar_actions: {
 					template: `
 						<span ref="anchor" hidden></span>
-						<Teleport v-if="target && smallScreen" :to="target">
-							<button ref="button" type="button" class="btn-refresh dms-search-toggle"
+						<Teleport v-if="target" :to="target">
+							<button v-if="settings.chat_available && !trashMode" type="button"
+								class="btn-refresh dms-chat-launch" data-dms-tool="chat"
+								:aria-label="text.chat" :title="text.chat" :disabled="busy" @click="openChat">
+								<i class="fa fa-comment-o" aria-hidden="true"></i>
+							</button>
+							<button v-if="smallScreen" ref="button" type="button" class="btn-refresh dms-search-toggle"
 								:aria-label="label" :title="label" :aria-expanded="expanded" :aria-controls="controlsId"
 								@click="toggleSearch">
 								<i class="fa" :class="expanded ? 'fa-chevron-up' : 'fa-chevron-down'"
@@ -1034,7 +1039,6 @@
 								<i class="fa fa-ellipsis-h" aria-hidden="true"></i>
 							</button>
 							<div class="dropdown-menu">
-								<button v-if="!trashMode" type="button" class="dropdown-item" data-dms-tool="chat" @click="openChat">{{ text.chat }}</button>
 								<button v-if="!trashMode" type="button" class="dropdown-item" data-dms-tool="export" @click="tools.chooseExport">{{ text.exportZip }}</button>
 								<button v-if="!trashMode && settings.can_create" type="button" class="dropdown-item"
 									data-dms-tool="import" @click="importZip">{{ text.importZip }}</button>
@@ -1049,7 +1053,7 @@
 					setup() {
 						return {
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
-							text, settings, tools, trashMode, semanticMode, semanticAvailable,
+							text, settings, tools, trashMode, busy, semanticMode, semanticAvailable,
 							toggleSemantic() {
 								if (!canLeaveEditor()) return;
 								semanticMode.value = !semanticMode.value;
