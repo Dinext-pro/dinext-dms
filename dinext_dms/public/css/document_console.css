@@ -433,6 +433,23 @@
 	gap: var(--margin-xs);
 }
 
+.managed-sidebar[data-dms-editing="true"] .sidebar-footer > :is(a, button) {
+	display: none;
+}
+
+.managed-sidebar .dms-inline-edit-actions {
+	width: 100%;
+}
+
+/* The native picker rewrites the input on transitionend when it adjusts its position. */
+.datepicker.dms-inline-datepicker {
+	transition: none;
+}
+
+.dms-inline-edit-notice {
+	margin-inline-end: auto;
+}
+
 .dms-document-editor .modal-dialog {
 	max-width: min(960px, calc(100vw - 24px));
 }

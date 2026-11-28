@@ -41,6 +41,18 @@
 	}
 
 	class DocumentLayout extends frappe.ui.form.Layout {
+		init_field(df, parent, render) {
+			const control = super.init_field(df, parent, render);
+			if (this.inlineEditing && ["Date", "Datetime"].includes(df.fieldtype)) {
+				const options = control.get_df_options() || {};
+				control.df.options = {
+					...options,
+					classes: [options.classes, "dms-inline-datepicker"].filter(Boolean).join(" "),
+				};
+			}
+			return control;
+		}
+
 		setup_tooltip_events() {
 			// The Desk tooltip installs document-wide listeners for a long-lived form.
 		}
@@ -182,7 +194,7 @@
 			selected = tab;
 			onTab?.(tab.df.fieldname);
 		};
-		const layout = new DocumentLayout({ parent, fields, doctype, doc, frm: form });
+		const layout = new DocumentLayout({ parent, fields, doctype, doc, frm: form, inlineEditing: editing && withPreview });
 		layout.constraints = new Map(fields.map(df => [df.fieldname, {
 			readOnly: Boolean(df.read_only),
 			categoryRequired: Boolean(payload.rules[df.fieldname]?.required),
@@ -223,33 +235,60 @@
 			tab.wrapper.attr({ id, "aria-labelledby": id + "-tab" });
 			if (tab.df.fieldname === preview) tab.wrapper.addClass("dms-preview-placeholder");
 		}
+		function editableFields() {
+			return payload.editable.map(key => layout.fields_dict[key])
+				.filter(field => canUse(field) && !field.df.read_only);
+		}
+
+		function fieldValue(field) {
+			if (field.quill?.getLength() === 1) return null;
+			const value = field.get_value();
+			if (!frappe.model.table_fields.includes(field.df.fieldtype)) return value;
+			const keys = Object.keys(frappe.meta.docfield_map[field.df.options] || {});
+			return (value || []).map(row => Object.fromEntries(keys.filter(key => row[key] != null)
+				.map(key => [key, row[key]])));
+		}
+
 		layout.refresh();
-		layout.activate(layout.tabs.find(tab => tab.df.fieldname === active && !tab.hidden)
-			|| layout.tabs.find(tab => !tab.hidden));
+		const initialValues = { ...payload.values };
+		if (editing && withPreview) {
+			// Frappe formats values such as rich text when rendering an input.
+			for (const field of editableFields()) initialValues[field.df.fieldname] = fieldValue(field);
+		}
+		const visibleTabs = layout.tabs.filter(tab => !tab.hidden);
+		let initialTab = visibleTabs.find(tab => tab.df.fieldname === active);
+		if (editing && withPreview) {
+			const editableTabs = new Set(editableFields().map(field => field.tab));
+			if (!editableTabs.has(initialTab)) initialTab = visibleTabs.find(tab => editableTabs.has(tab));
+		}
+		layout.activate(initialTab || visibleTabs[0]);
 		if (withPreview) showVersions(layout, versions, openVersion);
 
-		function changes() {
+		function changes(validate = true) {
 			refreshDependencies();
 			const changed = {};
 			const missing = [];
-			for (const key of payload.editable) {
-				const field = layout.fields_dict[key];
-				if (!canUse(field) || field.df.read_only) continue;
-				let value = field.get_value();
-				if (frappe.model.table_fields.includes(field.df.fieldtype)) {
-					const keys = Object.keys(frappe.meta.docfield_map[field.df.options] || {});
-					value = (value || []).map(row => Object.fromEntries(keys.filter(key => row[key] != null)
-						.map(key => [key, row[key]])));
+			for (const field of editableFields()) {
+				const key = field.df.fieldname;
+				const value = fieldValue(field);
+				if (validate && field.df.reqd && (value == null || value === "" || Array.isArray(value) && !value.length)) {
+					missing.push(field);
 				}
-				if (field.df.reqd && (value == null || value === "" || Array.isArray(value) && !value.length)) {
-					missing.push(__(field.df.label));
-				}
-				const previous = payload.values[key];
+				const previous = initialValues[key];
 				const normalized = data => data === "" || data == null ? null : data;
 				if (JSON.stringify(normalized(value)) !== JSON.stringify(normalized(previous))) changed[key] = normalized(value);
 			}
+			if (validate && withPreview) layout.show_message();
 			if (missing.length) {
-				frappe.msgprint({ title: __("Missing Values Required"), message: __("Fill in {0}.", [missing.join(", ")]) });
+				const labels = missing.map(field => __(field.df.label));
+				const message = __("Fill in {0}.", [labels.join(", ")]);
+				if (withPreview) {
+					layout.activate(missing[0].tab);
+					layout.show_message(frappe.utils.escape_html(message), "red");
+					missing[0].set_focus();
+				} else {
+					frappe.msgprint({ title: __("Missing Values Required"), message });
+				}
 				return null;
 			}
 			return changed;
@@ -257,6 +296,7 @@
 
 		return {
 			changes,
+			hasChanges: () => Object.keys(changes(false)).length > 0,
 			destroy() {
 				for (const control of layout.fields_list) control.datepicker?.destroy?.();
 				for (const field of fields) {

@@ -386,6 +386,10 @@
 		const detail = ref(null);
 		const revision = ref("");
 		const cardFields = Vue.shallowRef(null);
+		const cardLayout = Vue.shallowRef(null);
+		const editSession = Vue.shallowRef(null);
+		const savingEdit = ref(false);
+		const showEditWarning = ref(false);
 		const standalone = Vue.shallowRef(null);
 		const activeTab = ref("dms_preview");
 		const layoutAPI = frappe.dinext_dms.documentLayout;
@@ -411,11 +415,19 @@
 		let blockedFilterState;
 		let pendingRevisionSearch = null;
 		let openedSearchRevision = null;
+		let restoringFilters = false;
 
-		// The native controls start the list request in the same event as the filter update.
-		Vue.watch(sharedFilters, ([query], [previousQuery]) => {
+		// Restore rejected native filter inputs before their handlers can fetch the list.
+		Vue.watch(sharedFilters, ([query], previous) => {
+			if (restoringFilters) return;
+			if (!canLeaveEditor()) {
+				restoringFilters = true;
+				[filters.search, filters.categories, filters.tags] = previous;
+				restoringFilters = false;
+				return;
+			}
 			selectDocument(null);
-			if (query !== previousQuery) pendingRevisionSearch = query.trim().toLowerCase();
+			if (query !== previous[0]) pendingRevisionSearch = query.trim().toLowerCase();
 		}, { flush: "sync" });
 
 		function activeFilters() {
@@ -493,6 +505,7 @@
 		}
 
 		function updateSearchSelection(query, selectionAtStart) {
+			if (editSession.value) return;
 			const match = documents.value.length === 1 ? documents.value[0] : null;
 			if (openedSearchRevision && match?.revision !== openedSearchRevision) selectDocument(null);
 			if (pendingRevisionSearch && pendingRevisionSearch === query.toLowerCase()
@@ -506,6 +519,15 @@
 			selectDocument(null);
 			blocked.value = false;
 			return fetchDocuments();
+		}
+
+		function selectFilter(field, event) {
+			if (!canLeaveEditor()) {
+				event.target.value = filters[field];
+				return;
+			}
+			filters[field] = event.target.value;
+			return changeFilters();
 		}
 
 		function loadFromConsole(resetPage) {
@@ -537,7 +559,11 @@
 			if (sidebar) sidebar.dataset.dmsTab = tab === "dms_preview" ? "preview" : "metadata";
 		}
 
-		function selectRevision(name) {
+		function selectRevision(name, input) {
+			if (!canLeaveEditor()) {
+				if (input) input.value = revision.value;
+				return;
+			}
 			if (standalone.value) return loadDocument(standalone.value.standalone.name, name);
 			revision.value = name;
 			return showRevision();
@@ -549,15 +575,47 @@
 
 		function showEdit() {
 			const selected = selected_doc.value;
-			const payload = cardFields.value;
-			return layoutAPI.edit(payload, activeTab.value, async changes => {
-				if (!Object.keys(changes).length) return;
+			if (editSession.value || !selected || !cardFields.value?.editable.length) return;
+			pendingRevisionSearch = null;
+			openedSearchRevision = null;
+			editSession.value = { document: selected.name, revision: selected.revision, payload: cardFields.value };
+		}
+
+		function endEdit() {
+			editSession.value = null;
+			showEditWarning.value = false;
+		}
+
+		function canLeaveEditor() {
+			if (!editSession.value) return true;
+			if (savingEdit.value || cardLayout.value?.hasChanges()) {
+				showEditWarning.value = true;
+				return false;
+			}
+			endEdit();
+			return true;
+		}
+
+		async function saveEdits() {
+			const session = editSession.value;
+			if (!session || savingEdit.value) return;
+			const changes = cardLayout.value?.changes();
+			if (!changes) return;
+			if (!Object.keys(changes).length) return endEdit();
+
+			savingEdit.value = true;
+			try {
 				const result = await consoleRequest("edit_document", {
-					document: selected.name, revision: selected.revision, changes: JSON.stringify(changes),
-					expected: payload.stamp, operation_id: crypto.randomUUID(),
+					document: session.document, revision: session.revision, changes: JSON.stringify(changes),
+					expected: session.payload.stamp, operation_id: crypto.randomUUID(),
 				}, "POST");
-				void afterSave(result.document, result.revision);
-			});
+				endEdit();
+				await afterSave(result.document, result.revision);
+			} catch (error) {
+				if (!error?.responseJSON) showError();
+			} finally {
+				savingEdit.value = false;
+			}
 		}
 
 		async function showRevision() {
@@ -619,6 +677,7 @@
 		}
 
 		function selectDocument(document, revisionName = document?.revision) {
+			if (!canLeaveEditor()) return;
 			pendingRevisionSearch = null;
 			openedSearchRevision = null;
 			if (trashMode.value && document) return tools.trashActions(document);
@@ -627,11 +686,9 @@
 		}
 
 		function selectAssignedRevision(document) {
+			if (!canLeaveEditor()) return;
 			const assigned = document.action_revisions;
-			const open = (name) => {
-				setDocumentUrl(document.name, name);
-				return loadDocument(document.name, name);
-			};
+			const open = name => selectDocument(document, name);
 			if (assigned.length <= 1) return open(document.action_revision);
 			frappe.prompt([{
 				label: __("Revision"),
@@ -684,13 +741,19 @@
 		const selectedView = computed(() => views.value.find(({ name }) => name === viewName.value));
 
 		function resetFilters() {
+			if (!canLeaveEditor()) return;
 			viewName.value = "";
 			sort_by.value = "modified_desc";
 			Object.assign(filters, defaultFilters, { search: "", categories: [], tags: [] });
 			changeFilters();
 		}
 
-		function applyView() {
+		function applyView(event) {
+			if (!canLeaveEditor()) {
+				event.target.value = viewName.value;
+				return;
+			}
+			viewName.value = event.target.value;
 			const view = selectedView.value;
 			if (!view) {
 				resetFilters();
@@ -712,6 +775,7 @@
 		}
 
 		function saveView() {
+			if (!canLeaveEditor()) return;
 			frappe.prompt({
 				fieldname: "view_name", fieldtype: "Data", label: __("View name"),
 				default: selectedView.value?.view_name, reqd: 1,
@@ -730,6 +794,7 @@
 		}
 
 		function deleteView() {
+			if (!canLeaveEditor()) return;
 			const view = viewName.value;
 			frappe.confirm(__("Delete this saved view?"), async () => {
 				try {
@@ -744,6 +809,7 @@
 		}
 
 		function toggleApprovals() {
+			if (!canLeaveEditor()) return;
 			filters.my_approvals = !filters.my_approvals;
 			changeFilters();
 		}
@@ -759,6 +825,10 @@
 		}
 
 		function onShow() {
+			if (!canLeaveEditor()) {
+				setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
+				return;
+			}
 			pendingRevisionSearch = null;
 			openedSearchRevision = null;
 			trashMode.value = false;
@@ -835,7 +905,7 @@
 			components: {
 				status_filter: component(`
 					<div class="filter-box">
-						<select v-model="filters.scope" @change="changeFilters" data-fieldname="scope" :aria-label="text.documentView">
+						<select :value="filters.scope" @change="selectFilter('scope', $event)" data-fieldname="scope" :aria-label="text.documentView">
 							<option value="effective">{{ text.effectiveDocuments }}</option>
 							<option value="archive">{{ text.archive }}</option>
 							<option value="working">{{ text.workingRevisions }}</option>
@@ -843,12 +913,12 @@
 						</select>
 					</div>
 					<div class="filter-box">
-						<select v-model="filters.company" @change="changeFilters" data-fieldname="company" :aria-label="text.company">
+						<select :value="filters.company" @change="selectFilter('company', $event)" data-fieldname="company" :aria-label="text.company">
 							<option value="">{{ text.allCompanies }}</option>
 							<option v-for="company in settings.companies" :key="company">{{ company }}</option>
 						</select>
 					</div>
-				`, { filters, settings, changeFilters }),
+				`, { filters, settings, selectFilter }),
 				saved_views: component(`
 					<template v-if="settings.can_save_view">
 						<button type="button" class="btn-refresh" :class="{active: filters.my_approvals}"
@@ -856,7 +926,7 @@
 							<i class="fa fa-check-square-o" aria-hidden="true"></i>
 						</button>
 						<div class="filter-box saved-view-box">
-							<select v-model="viewName" @change="applyView" :aria-label="text.savedViews">
+							<select :value="viewName" @change="applyView" :aria-label="text.savedViews">
 								<option value="">{{ text.savedViews }}</option>
 								<option v-for="view in views" :key="view.name" :value="view.name">{{ view.view_name }}</option>
 							</select>
@@ -895,7 +965,7 @@
 								<button v-if="!trashMode" type="button" class="dropdown-item" data-dms-tool="chat" @click="openChat">{{ text.chat }}</button>
 								<button v-if="!trashMode" type="button" class="dropdown-item" data-dms-tool="export" @click="tools.chooseExport">{{ text.exportZip }}</button>
 								<button v-if="!trashMode && settings.can_create" type="button" class="dropdown-item"
-									data-dms-tool="import" @click="tools.importZip">{{ text.importZip }}</button>
+									data-dms-tool="import" @click="importZip">{{ text.importZip }}</button>
 								<button v-if="settings.can_create" type="button" class="dropdown-item" data-dms-tool="trash"
 									@click="toggleTrash">{{ trashMode ? text.leaveTrash : text.trash }}</button>
 							</div>
@@ -909,15 +979,18 @@
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
 							text, settings, tools, trashMode, semanticMode, semanticAvailable,
 							toggleSemantic() {
+								if (!canLeaveEditor()) return;
 								semanticMode.value = !semanticMode.value;
 								return changeFilters();
 							},
 							toggleTrash() {
+								if (!canLeaveEditor()) return;
 								trashMode.value = !trashMode.value;
 								return changeFilters();
 							},
-							openChat: () => runAction(() => tools.openChat(null, null, activeFilters())),
-							newDocument: () => upload(settings.value, null, afterSave),
+							openChat: () => canLeaveEditor() && runAction(() => tools.openChat(null, null, activeFilters())),
+							newDocument: () => canLeaveEditor() && upload(settings.value, null, afterSave),
+							importZip: () => canLeaveEditor() && tools.importZip(),
 						};
 					},
 				},
@@ -949,13 +1022,14 @@
 									<span class="dms-revision-full" aria-hidden="true">{{ revisionLabel(currentRevision) }}</span>
 									<span class="dms-revision-compact" aria-hidden="true">{{ __("Rev. {0}", [currentRevision.number]) }}</span>
 									<i class="fa fa-chevron-down" aria-hidden="true"></i>
-									<select id="dms-console-revision" v-model="revision" :aria-label="text.revision" @change="showRevision">
+									<select id="dms-console-revision" :value="revision" :aria-label="text.revision"
+										@change="selectRevision($event.target.value, $event.target)">
 										<option v-for="item in detail.history" :key="item.name" :value="item.name">{{ revisionLabel(item) }}</option>
 									</select>
 								</div>
 							</Teleport>
 						</div>
-						<div ref="fieldsHost" class="dms-card-layout"></div>
+						<div ref="fieldsHost" class="dms-card-layout" :inert="savingEdit" :aria-busy="savingEdit"></div>
 						<p v-if="activeTab === 'dms_preview' && !document.document_file" class="text-muted dms-no-preview">{{ text.noPreview }}</p>
 					`,
 					setup() {
@@ -964,29 +1038,37 @@
 						const headerTarget = Vue.shallowRef(null);
 						let mounted;
 						let building = 0;
-						Vue.watch([fieldsHost, cardFields], async ([host, payload]) => {
-							const current = ++building;
+
+						function destroyLayout() {
+							if (cardLayout.value === mounted) cardLayout.value = null;
 							mounted?.destroy();
 							mounted = null;
+						}
+
+						Vue.watch([fieldsHost, () => editSession.value?.payload || cardFields.value, editSession], async ([host, payload, session]) => {
+							const current = ++building;
+							destroyLayout();
 							if (!host || !payload) return;
 							try {
 								const meta = await layoutAPI.metadata();
 								if (current !== building) return;
 								mounted = layoutAPI.mount(host, meta, payload, {
-									withPreview: true, active: activeTab.value, onTab: setActiveTab,
+									editing: Boolean(session), withPreview: true, active: activeTab.value, onTab: setActiveTab,
 									versions: versionItems.value, openVersion: selectRevision,
 								});
+								cardLayout.value = mounted;
 							} catch {
 								if (current === building) detailError.value = __("Document fields could not be loaded.");
 							}
 						}, { flush: "post" });
 						Vue.onUnmounted(() => {
 							building++;
-							mounted?.destroy();
+							destroyLayout();
 						});
 						setupSidebarResize(Vue, anchor, view_mode, preferredSidebarWidth, text.resizeSidebar);
 						Vue.onMounted(() => {
 							const sidebar = anchor.value?.closest(".managed-sidebar");
+							if (sidebar) Vue.watchEffect(() => { sidebar.dataset.dmsEditing = String(Boolean(editSession.value)); });
 							const header = sidebar?.querySelector(":scope > .sidebar-header");
 							const close = header?.querySelector(":scope > .btn-close-sidebar");
 							if (!close) return;
@@ -1001,7 +1083,7 @@
 						});
 						Vue.onUnmounted(() => headerTarget.value?.remove());
 						return { __, text, anchor, fieldsHost, headerTarget, detail, revision, currentRevision, revisionLabel,
-							showRevision, activeTab, document: selected_doc };
+							selectRevision, activeTab, savingEdit, document: selected_doc };
 					},
 				},
 				sidebar_metadata: component(`
@@ -1020,8 +1102,18 @@
 							<a href="#" @click.prevent="openReference(reference)">{{ __(reference.doctype) }}: {{ reference.name }}</a>
 						</div>
 					</div>
-				`, { detail, activeTab, openReference: ({ doctype, name }) => frappe.set_route("Form", doctype, name) }),
-				sidebar_actions: component(card.actionTemplate, { workflowActions, availableActions, busy, runAction }),
+				`, { detail, activeTab, openReference: ({ doctype, name }) => canLeaveEditor() && frappe.set_route("Form", doctype, name) }),
+				sidebar_actions: component(`
+					<div v-if="editSession" class="dms-sidebar-utilities dms-inline-edit-actions">
+						<span v-if="showEditWarning" class="dms-inline-edit-notice" role="status">{{ __("Save or cancel your changes.") }}</span>
+						<button type="button" class="btn btn-default" data-action="cancel-edit"
+							:disabled="savingEdit" @click="endEdit">{{ __("Cancel") }}</button>
+						<button type="button" class="btn btn-primary" data-action="save-edit"
+							:disabled="savingEdit || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
+					</div>
+					<template v-else>${card.actionTemplate}</template>
+				`, { editSession, savingEdit, showEditWarning, cardLayout, saveEdits, endEdit,
+					workflowActions, availableActions, busy, runAction }),
 			},
 		};
 	}

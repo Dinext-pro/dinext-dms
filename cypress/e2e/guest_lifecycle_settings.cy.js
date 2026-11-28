@@ -95,20 +95,29 @@ describe("DMS guest access, document dates and maintenance", () => {
 
 	it("persists the expiry and review dates entered in Edit on the same revision", () => {
 		const fields = ["expiry_date", "review_date"];
-		const input = field => modal + ' [data-fieldname="' + field + '"] input';
+		const input = field => '.dms-card-layout [data-fieldname="' + field + '"] input';
 		openRevision();
 		cy.get('[data-action="edit"]').click();
+		cy.get('.paperless-sidebar [data-action="save-edit"]').should("be.enabled");
 		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("saveDates");
 		cy.window().then(win => {
-			const year = new Date().getFullYear() + 2;
-			const dates = { expiry_date: year + "-10-20", review_date: year + "-10-10" };
-			const displayed = {};
+			let year = new Date().getFullYear() + 2;
+			let dates, displayed;
+			do {
+				dates = { expiry_date: year + "-10-20", review_date: year + "-10-10" };
+				displayed = Object.fromEntries(fields.map(field =>
+					[field, win.frappe.datetime.str_to_user(dates[field], false, true)]
+				));
+				year++;
+			} while (fields.some(field => win.document.querySelector(input(field)).value === displayed[field]));
 			for (const field of fields) {
-				displayed[field] = win.frappe.datetime.str_to_user(dates[field], false, true);
-				cy.get(input(field)).clear().type(displayed[field]).blur();
+				cy.get(input(field)).type("{selectall}" + displayed[field]).blur();
+				cy.get(input(field)).should("have.value", displayed[field]);
 			}
-			cy.get(modal).find(".btn-primary").click();
-			cy.wait("@saveDates").then(({ response }) => {
+			cy.get('.paperless-sidebar [data-action="save-edit"]').click();
+			cy.wait("@saveDates").then(({ request, response }) => {
+				const body = typeof request.body === "string" ? Object.fromEntries(new URLSearchParams(request.body)) : request.body;
+				expect(typeof body.changes === "string" ? JSON.parse(body.changes) : body.changes).to.deep.equal(dates);
 				expect(response.statusCode).to.equal(200);
 				expect(response.body.message.revision).to.equal(sample.revision);
 			});
@@ -118,6 +127,9 @@ describe("DMS guest access, document dates and maintenance", () => {
 			for (const field of fields) {
 				cy.get(input(field)).should("have.value", displayed[field]);
 			}
+			cy.get(".paperless-sidebar .btn-close-sidebar").click();
+			cy.get(".paperless-sidebar").should("not.exist");
+			cy.get("@saveDates.all").should("have.length", 1);
 		});
 	});
 

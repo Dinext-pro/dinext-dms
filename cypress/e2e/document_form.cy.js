@@ -45,8 +45,8 @@ describe("Document navigation and metadata", () => {
 		cy.contains(commands + " button", "Upload New Version").should("be.visible");
 		const title = "DMS-LOCAL-DEMO standalone " + Date.now();
 		cy.get(commands + ' [data-action="edit"]').click();
-		cy.get('.dms-document-editor [data-fieldname="title"] input:visible').clear().type(title);
-		cy.contains(".dms-document-editor button", /^Save$/).click();
+		cy.get('.dms-card-layout [data-fieldname="title"] input:visible').clear().type(title);
+		cy.get(commands + ' [data-action="save-edit"]').click();
 		cy.get(card + " h4").should("have.text", title);
 		cy.reload();
 		cy.get(card + " h4").should("have.text", title);

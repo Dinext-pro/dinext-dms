@@ -55,7 +55,12 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		});
 		cy.contains(".modal:visible button", /^Save Draft$/).click();
 		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Draft");
-		cy.get('.paperless-sidebar button[data-action="review"]').click();
+		const requestReview = '.paperless-sidebar button[data-action="review"]';
+		cy.get(requestReview).should("be.visible");
+		cy.get('.paperless-sidebar [data-action="edit"]').click();
+		cy.get(requestReview).should("not.exist");
+		cy.get('.paperless-sidebar [data-action="cancel-edit"]').click();
+		cy.get(requestReview).should("be.visible").click();
 		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Pending Approval");
 	});
 

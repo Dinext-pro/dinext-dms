@@ -6,14 +6,14 @@ describe("Editing managed documents in Desk", () => {
 		const {registerDocument: id, registerRevision: revision} = data();
 		openNative(editor, id, revision);
 		cy.get(commands + ' [data-action="edit"]').click();
-		cy.get('.dms-document-editor.show [role="tab"][data-fieldname="tab_details"]').click();
-		const field = '.dms-document-editor.show input[data-fieldname="review_date"]';
+		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
+		const field = '.dms-card-layout input[data-fieldname="review_date"]';
 		cy.window().then((win) => cy.wrap(win.frappe.datetime.str_to_user(win.frappe.datetime.get_today())).as("reviewDate"));
 		cy.get(field).click();
 		cy.get('.datepicker.active [data-action="today"]').click();
 		cy.get("@reviewDate").then((date) => cy.get(field).should("have.value", date));
 		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("editDocument");
-		cy.get(".modal.show .btn-primary").contains("Save").click();
+		cy.get(commands + ' [data-action="save-edit"]').click();
 		cy.wait("@editDocument").its("response.statusCode").should("eq", 200);
 		cy.get(".modal.show").should("not.exist");
 		visitDesk(consoleUrl(id, revision));

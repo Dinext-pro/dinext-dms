@@ -112,17 +112,17 @@ describe("Upstream console with managed revisions", () => {
 		cy.window().then((win) => registered(win, title, new win.File([title], "quick.txt"))).then((source) => {
 			visitDesk(page + "?document=" + encodeURIComponent(source.document));
 			cy.get('[data-action="edit"]').click();
-			cy.get(modal).within(() => {
+			cy.get(sidebar + " .dms-card-layout").within(() => {
 				cy.get('[data-fieldname="title"] input').clear().type(title + " updated");
 				cy.get('[data-fieldname="document_code"] input').type("CONSOLE-02");
-				cy.contains("button", "Save").click();
 			});
+			cy.get(sidebar + ' [data-action="save-edit"]').click();
 			cy.get(selection + " option:checked").should("contain.text", "Working Revision");
 			cy.get(sidebar + " h4").should("have.text", title + " updated");
 			cy.get(selection).select(source.name);
 			cy.get('[data-action="edit"]').click();
-			cy.get(modal + ' [data-fieldname="title"] input:visible').should("not.exist");
-			cy.get(modal + " .btn-modal-close").click();
+			cy.get(sidebar + ' .dms-card-layout [data-fieldname="title"] input:visible').should("not.exist");
+			cy.get(sidebar + ' [data-action="cancel-edit"]').click();
 			cy.get(sidebar + " h4").should("have.text", title);
 			cy.get(sidebar + ' a[aria-label="Download Original File"]').should("have.attr", "href")
 				.then((url) => cy.request(url).its("body").should("equal", title));
