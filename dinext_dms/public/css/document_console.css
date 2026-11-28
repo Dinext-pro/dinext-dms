@@ -288,6 +288,13 @@
     margin: 8px 0 0;
 }
 
+.dms-tag-picker > ul.dropdown-menu {
+    /* Keep the open list above the dialog footer in the normal layout. */
+    position: static !important;
+    min-width: 0;
+    transform: none !important;
+}
+
 .managed-sidebar .doc-preview .loan-pdf-toolbar {
     /* Reserve the preview corner occupied by the fullscreen button. */
     padding-right: 48px;

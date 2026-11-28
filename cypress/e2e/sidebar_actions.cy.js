@@ -58,6 +58,14 @@ describe("Document sidebar workflow actions", () => {
 			const right = $footer[0].getBoundingClientRect().right;
 			expect(right - utilities.at(-1).getBoundingClientRect().right).to.be.within(0, 20);
 		});
+		cy.get(footer).find('button[data-action="edit-tags"]').click();
+		cy.get('.modal.show .multiselect-list[data-fieldname="tags"] > [data-toggle="dropdown"]')
+			.should(($trigger) => {
+				const trigger = $trigger[0];
+				const area = trigger.closest(".control-input");
+				expect(trigger.clientWidth, "usable width of the tag selector").to.be.at.least(area.clientWidth - 2);
+				expect(trigger.textContent.trim(), "selection or empty-state prompt").to.not.equal("");
+			});
 	});
 
 	it("shows the icons configured for the workflow actions in buttons and in the menu", () => {

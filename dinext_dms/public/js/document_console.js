@@ -257,9 +257,10 @@
 		const choices = settings.tags.filter((tag) => tag.is_active || assigned.has(tag.name));
 		const dialog = showDialog(__("Edit Tags"), [
 			{ fieldtype: "MultiSelectList", fieldname: "tags", label: __("Tags"),
+				placeholder: __("Select Tags"), input_class: "w-100 dms-tag-picker",
 				default: [...assigned],
 				get_data: (text = "") => choices.filter(({ name }) => name.toLowerCase().includes(text.toLowerCase()))
-					.map(({ name }) => ({ label: name, value: name })),
+					.map(({ name }) => ({ label: name, value: name, description: "" })),
 			},
 		], __("Save"), async (values) => {
 			const selected = new Set(values.tags || []);
