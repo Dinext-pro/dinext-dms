@@ -343,7 +343,7 @@
 		]);
 	}
 
-	function setupSearchToolbar(Vue, selectedDoc, isFullscreen, closeDocument) {
+	function setupSearchToolbar(Vue, selectedDoc, isFullscreen) {
 		const { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } = Vue;
 		const anchor = ref(null);
 		const target = shallowRef(null);
@@ -512,12 +512,6 @@
 				if (event.key !== "Escape") focused.value = true;
 			}, { signal });
 
-			toolbar.addEventListener("input", (event) => {
-				if (event.target === search && !event.isComposing && smallScreen.value && selectedDoc.value) {
-					closeDocument();
-				}
-			}, { signal });
-
 			owner.addEventListener("keydown", (event) => {
 				if (event.key !== "Escape" || event.defaultPrevented || isFullscreen.value ||
 					!expanded.value || (!compact.value && !smallScreen.value) || !toolbar.getClientRects().length) return;
@@ -594,10 +588,11 @@
 		let pendingRevisionSearch = null;
 		let openedSearchRevision = null;
 
-		Vue.watch(() => filters.search, (value) => {
-			if (openedSearchRevision) selectDocument(null);
-			pendingRevisionSearch = value.trim().toLowerCase();
-		});
+		// The native controls start the list request in the same event as the filter update.
+		Vue.watch(sharedFilters, ([query], [previousQuery]) => {
+			selectDocument(null);
+			if (query !== previousQuery) pendingRevisionSearch = query.trim().toLowerCase();
+		}, { flush: "sync" });
 
 		function activeFilters() {
 			return {
@@ -612,14 +607,14 @@
 			};
 		}
 
-		function sharedFilterState() {
-			return JSON.stringify([filters.search, filters.categories, filters.tags]);
+		function sharedFilters() {
+			return [filters.search, filters.categories, filters.tags];
 		}
 
 		function blockFilters() {
 			if (openedSearchRevision) selectDocument(null);
 			++listRequest;
-			blockedFilterState = sharedFilterState();
+			blockedFilterState = JSON.stringify(sharedFilters());
 			blocked.value = true;
 			loading.value = false;
 			documents.value = [];
@@ -684,12 +679,13 @@
 		}
 
 		function changeFilters() {
+			selectDocument(null);
 			blocked.value = false;
 			return fetchDocuments();
 		}
 
 		function loadFromConsole(resetPage) {
-			if (blocked.value && blockedFilterState === sharedFilterState()) return;
+			if (blocked.value && blockedFilterState === JSON.stringify(sharedFilters())) return;
 			blocked.value = false;
 			return fetchDocuments(resetPage ? 0 : (current_page.value - 1) * page_size);
 		}
@@ -846,8 +842,8 @@
 				resetFilters();
 				return;
 			}
-			selectDocument(null);
 			if (!view.filters) {
+				selectDocument(null);
 				blockFilters();
 				return;
 			}
@@ -895,7 +891,6 @@
 
 		function toggleApprovals() {
 			filters.my_approvals = !filters.my_approvals;
-			selectDocument(null);
 			changeFilters();
 		}
 
@@ -1060,15 +1055,14 @@
 					`,
 					setup() {
 						return {
-							...setupSearchToolbar(Vue, selected_doc, is_fullscreen, () => selectDocument(null)),
+							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
 							text, settings, tools, trashMode, semanticMode, semanticAvailable,
 							toggleSemantic() {
 								semanticMode.value = !semanticMode.value;
 								return changeFilters();
 							},
-							async toggleTrash() {
+							toggleTrash() {
 								trashMode.value = !trashMode.value;
-								await selectDocument(null);
 								return changeFilters();
 							},
 							openChat: () => runAction(() => tools.openChat(null, null, activeFilters())),

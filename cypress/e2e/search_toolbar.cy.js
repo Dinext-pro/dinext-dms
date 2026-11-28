@@ -12,9 +12,16 @@ const sidebar = ".managed-sidebar";
 const categoryButton = ".categories-dropdown-btn";
 const tagButton = ".tags-dropdown-btn";
 
-function openDocument() {
-	visitDesk(consolePath + "?" + new URLSearchParams({ document: fixture.document }));
+function openDocument(query = "") {
+	const params = new URLSearchParams({ document: fixture.document });
+	if (query) params.set("query", query);
+	visitDesk(consolePath + "?" + params);
 	cy.get(sidebar).should("be.visible");
+}
+
+function checkSidebarClosed() {
+	cy.get(sidebar).should("not.exist");
+	cy.location("search").should("eq", "");
 }
 
 function checkExpanded(open) {
@@ -192,11 +199,11 @@ describe("Collapsible DMS search toolbar", () => {
 		});
 	});
 
-	it("overlays an open preview and keeps tags, categories and saved views usable in both themes", () => {
+	it("overlays the preview and closes it when categories, tags or saved views change", () => {
 		cy.viewport(1280, 880);
 		login();
 		for (const theme of ["light", "dark"]) {
-			openDocument();
+			openDocument(fixture.title);
 			checkExpanded(false);
 			cy.get(toggle).should("not.exist");
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
@@ -210,24 +217,60 @@ describe("Collapsible DMS search toolbar", () => {
 				});
 			});
 
+			const reopen = () => {
+				cy.contains(".paperless-card .doc-title", fixture.title).click();
+				cy.get(sidebar).should("be.visible");
+				cy.get(search).focus();
+				checkExpanded(true);
+			};
 			cy.get(categoryButton).click();
+			cy.get(sidebar).should("be.visible");
 			cy.contains(".categories-dropdown-menu label", fixture.category).find("input").check();
+			checkSidebarClosed();
+			reopen();
 			cy.get(tagButton).click();
 			cy.contains(".tags-dropdown-menu label", fixture.tag).find("input").check();
-			cy.get(sidebar).should("be.visible");
-			cy.get(search).focus().trigger("keydown", { key: "Escape" });
-			checkExpanded(false);
-			cy.get(search).blur().focus();
-			checkExpanded(true);
+			checkSidebarClosed();
 			cy.get(categoryButton).should("contain.text", "Categories: 1");
 			cy.get(tagButton).should("contain.text", "Tags: 1");
+			reopen();
 			cy.get("[aria-label='Saved views']").select(fixture.savedView);
-			cy.get(sidebar).should("not.exist");
+			checkSidebarClosed();
 			cy.get(search).should("have.value", fixture.title);
 			cy.contains(".paperless-card", fixture.title).click();
 			checkExpanded(false);
 			cy.get(search).should("have.value", fixture.title);
 		}
+	});
+
+	it("closes on company, revision scope and text changes while a refresh keeps the selection", () => {
+		cy.viewport(1440, 900);
+		login();
+		openDocument(fixture.title);
+		cy.get(search).focus();
+		checkExpanded(true);
+		cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*").as("filteredDocuments");
+		cy.get(toolbar + " > .btn-refresh").filter(":has(.fa-refresh)").click();
+		cy.wait("@filteredDocuments").its("response.statusCode").should("eq", 200);
+		cy.get(sidebar).should("be.visible");
+
+		cy.get(toolbar + ' select[aria-label="Sort"]').select("title_asc");
+		cy.wait("@filteredDocuments").its("response.statusCode").should("eq", 200);
+		cy.get(sidebar).should("be.visible");
+		cy.get(toolbar + ' select[data-fieldname="company"]').select("DMS Acceptance Company");
+		checkSidebarClosed();
+
+		cy.contains(".paperless-card .doc-title", fixture.title).click();
+		cy.get(search).focus();
+		checkExpanded(true);
+		cy.get(toolbar + ' select[data-fieldname="scope"]').select("archive");
+		checkSidebarClosed();
+
+		cy.contains(".paperless-card .doc-title", fixture.title).click();
+		cy.get(sidebar).should("be.visible");
+		cy.get(search).clear();
+		checkSidebarClosed();
+		cy.focused().should("match", search);
 	});
 
 	it("shows search and the toggle on mobile and returns to the results on input and clear", () => {
@@ -256,15 +299,20 @@ describe("Collapsible DMS search toolbar", () => {
 			cy.get(sidebar).should("be.visible");
 			cy.get(toggle).click();
 			checkExpanded(false);
+			cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*", (request) => {
+				if (JSON.parse(request.query.filters).query === fixture.title) request.alias = "mobileSearch";
+			});
 			cy.get(search).type(fixture.title);
-			cy.get(sidebar).should("not.exist");
-			cy.location("search").should("eq", "");
+			checkSidebarClosed();
 			cy.focused().should("match", search);
+			cy.wait("@mobileSearch").its("response.statusCode").should("eq", 200);
 			cy.contains(".paperless-card", fixture.title).click();
 			checkExpanded(false);
+			cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*").as("mobileClear");
 			cy.get(search).clear();
-			cy.get(sidebar).should("not.exist");
+			checkSidebarClosed();
 			cy.focused().should("match", search);
+			cy.wait("@mobileClear").its("response.statusCode").should("eq", 200);
 			cy.get(".paperless-grid").should("be.visible");
 			cy.contains(".paperless-card", fixture.title).should("exist");
 		}
