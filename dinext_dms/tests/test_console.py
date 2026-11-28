@@ -236,8 +236,10 @@ class TestConsole(FrappeTestCase):
         filters = {"categories": [category.name], "scope": "archive", "company": COMPANY, "view_mode": "list"}
         view_name = "DMS console view " + frappe.generate_hash(length=12)
         first = console.save_saved_view(view_name, filters)
-        saved = console.save_saved_view(view_name, {**filters, "query": "DMS console"})
+        saved = console.save_saved_view(view_name, {**filters, "query": "DMS console", "sidebar_width": 0.62})
         self.assertEqual(saved["name"], first["name"])
+        self.assertNotIn("sidebar_width", first["filters"])
+        self.assertEqual(saved["filters"]["sidebar_width"], 0.62)
 
         def matching_views():
             return [row for row in console.list_saved_views() if row["view_name"] == view_name]
@@ -283,3 +285,11 @@ class TestConsoleFilterDefaults(TestCase):
     def test_older_saved_views_keep_default_sort_and_new_views_keep_their_sort(self):
         self.assertEqual(console._filters({"view_mode": "list"}).get("sort_by"), "modified_desc")
         self.assertEqual(console._filters({"sort_by": "title_asc"}).get("sort_by"), "title_asc")
+
+    def test_sidebar_width_is_an_optional_viewport_ratio(self):
+        for width in (0.3, 0.537, 0.7):
+            with self.subTest(width=width):
+                self.assertEqual(console._filters({"sidebar_width": width})["sidebar_width"], width)
+        for width in (None, True, "0.5", 0.29, 0.71, float("inf"), float("nan")):
+            with self.subTest(width=width):
+                self.assertNotIn("sidebar_width", console._filters({"sidebar_width": width}))

@@ -72,7 +72,7 @@ def _filters(value):
         or view_mode not in VIEW_MODES
     ):
         frappe.throw(_("Invalid document filters."))
-    return {
+    selected = {
         "query": query.strip()[:180],
         "company": company,
         "scope": scope,
@@ -82,6 +82,10 @@ def _filters(value):
         "categories": _names(filters.get("categories")),
         "tags": _names(filters.get("tags")),
     }
+    sidebar_width = filters.get("sidebar_width")
+    if type(sidebar_width) in (int, float) and 0.3 <= sidebar_width <= 0.7:
+        selected["sidebar_width"] = sidebar_width
+    return selected
 
 
 def _available(filters, settings):
@@ -461,7 +465,7 @@ def save_saved_view(view_name: str, filters):
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid view name."))
     values = _filters(filters)
-    if not _available(values, options()):
+    if not _available(values, _filter_options()):
         frappe.throw(_("One or more saved filters are unavailable."))
 
     name = VIEW_PREFIX + fingerprint([user, title.casefold()])

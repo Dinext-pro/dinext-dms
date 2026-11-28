@@ -60,7 +60,7 @@
 				}
 				main.style.setProperty("--dms-sidebar-width", width + "px");
 				divider.setAttribute("aria-valuenow", percent(width));
-				if (remember) preferredWidth.value = width / viewport;
+				if (remember) preferredWidth.value = Math.max(0.3, Math.min(0.7, width / viewport));
 			}
 
 			function endDrag() {
@@ -413,6 +413,11 @@
 		});
 		const views = ref([]);
 		const viewName = ref("");
+		const lastViewCookie = "dinext_dms_view_" + JSON.stringify([
+			frappe.session.user, frappe.boot.user?.impersonated_by || null,
+		]);
+		let firstShow = true;
+		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
 		let detailRequest;
@@ -805,19 +810,48 @@
 		async function fetchViews() {
 			try {
 				views.value = await consoleRequest("list_saved_views");
+				return true;
 			} catch {
 				views.value = [];
+				return false;
 			}
 		}
 
 		const selectedView = computed(() => views.value.find(({ name }) => name === viewName.value));
 
+		function rememberView(name) {
+			const key = encodeURIComponent(lastViewCookie).replaceAll("(", "%28").replaceAll(")", "%29");
+			const secure = window.location.protocol === "https:" ? "; Secure" : "";
+			document.cookie = `${key}=${encodeURIComponent(name)}; Path=${documentUrl()}; Max-Age=${name ? 31536000 : 0}; SameSite=Lax${secure}`;
+		}
+
 		function resetFilters() {
 			if (!canLeaveEditor()) return;
 			viewName.value = "";
+			rememberView("");
+			preferredSidebarWidth.value = null;
 			sort_by.value = "modified_desc";
 			Object.assign(filters, defaultFilters, { search: "", categories: [], tags: [] });
 			changeFilters();
+		}
+
+		function setView(view) {
+			viewName.value = view.name;
+			const values = view.filters;
+			preferredSidebarWidth.value = values?.sidebar_width ?? null;
+			if (!values) {
+				blockFilters();
+				return;
+			}
+			restoringFilters = true;
+			Object.assign(filters, {
+				search: values.query, categories: values.categories, tags: values.tags,
+				scope: values.scope, company: values.company || "", my_approvals: values.my_approvals === true,
+			});
+			restoringFilters = false;
+			view_mode.value = values.view_mode;
+			sort_by.value = values.sort_by || "modified_desc";
+			blocked.value = false;
 		}
 
 		function applyView(event) {
@@ -825,25 +859,12 @@
 				event.target.value = viewName.value;
 				return;
 			}
-			viewName.value = event.target.value;
-			const view = selectedView.value;
-			if (!view) {
-				resetFilters();
-				return;
-			}
-			if (!view.filters) {
-				selectDocument(null);
-				blockFilters();
-				return;
-			}
-			const values = view.filters;
-			Object.assign(filters, {
-				search: values.query, categories: values.categories, tags: values.tags,
-				scope: values.scope, company: values.company || "", my_approvals: values.my_approvals === true,
-			});
-			view_mode.value = values.view_mode;
-			sort_by.value = values.sort_by || "modified_desc";
-			changeFilters();
+			const view = views.value.find(({ name }) => name === event.target.value);
+			if (!view) return resetFilters();
+			setView(view);
+			rememberView(view.name);
+			selectDocument(null);
+			return fetchDocuments();
 		}
 
 		function saveView() {
@@ -854,9 +875,12 @@
 			}, async ({ view_name }) => {
 				try {
 					const saved = await consoleRequest("save_saved_view", {
-						view_name, filters: JSON.stringify(activeFilters()),
+						view_name, filters: JSON.stringify({
+							...activeFilters(), sidebar_width: preferredSidebarWidth.value,
+						}),
 					}, "POST");
 					viewName.value = saved.name;
+					rememberView(saved.name);
 					await fetchViews();
 					frappe.show_alert({ message: __("View saved"), indicator: "green" });
 				} catch {
@@ -871,8 +895,11 @@
 			frappe.confirm(__("Delete this saved view?"), async () => {
 				try {
 					await consoleRequest("delete_saved_view", { view }, "POST");
-					viewName.value = "";
-					if (blocked.value) resetFilters();
+					if (frappe.get_cookie(lastViewCookie) === view) rememberView("");
+					if (viewName.value === view) {
+						viewName.value = "";
+						if (blocked.value) resetFilters();
+					}
 					await fetchViews();
 				} catch {
 					frappe.msgprint(__("The view could not be deleted."));
@@ -896,7 +923,7 @@
 			}
 		}
 
-		function onShow() {
+		async function onShow() {
 			if (!canLeaveEditor()) {
 				setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
 				return;
@@ -907,8 +934,26 @@
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = params.get("revision") || (name === selected_doc.value?.name ? revision.value : null);
+			const show = ++showRequest;
 			const configured = loadSettings();
-			void fetchViews();
+			const loadedViews = fetchViews();
+			if (firstShow && !params.has("query") && !params.has("create")) {
+				const remembered = frappe.get_cookie(lastViewCookie);
+				if (remembered) {
+					const listVersion = listRequest;
+					loading.value = true;
+					const loaded = await loadedViews;
+					if (show !== showRequest || window.location.pathname !== documentUrl()) return;
+					firstShow = false;
+					if (listVersion !== listRequest) return;
+					if (loaded) {
+						const view = views.value.find(({ name }) => name === remembered);
+						if (view) setView(view);
+						else rememberView("");
+					}
+				}
+			}
+			firstShow = false;
 			void fetchDocuments();
 			void loadDocument(name, revisionName);
 			if (params.has("create")) {
