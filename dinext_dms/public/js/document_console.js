@@ -343,6 +343,143 @@
 		]);
 	}
 
+	function setupSidebarResize(Vue, anchor, viewMode, preferredWidth, label) {
+		let dispose;
+		Vue.onMounted(() => {
+			const panel = anchor.value?.closest(".managed-sidebar");
+			const main = panel?.parentElement;
+			const list = main?.querySelector(":scope > .paperless-content");
+			if (!list) return;
+
+			const owner = panel.ownerDocument;
+			const win = owner.defaultView;
+			const desktop = win.matchMedia("(width > 992px)");
+			const divider = owner.createElement("div");
+			divider.className = "dms-sidebar-divider";
+			divider.title = label;
+			divider.setAttribute("role", "separator");
+			divider.setAttribute("aria-label", label);
+			divider.setAttribute("aria-orientation", "vertical");
+			panel.id ||= "dms-document-sidebar";
+			divider.setAttribute("aria-controls", panel.id);
+			divider.style.setProperty("--dms-divider-width", win.getComputedStyle(main).columnGap);
+			panel.before(divider);
+
+			const listeners = new AbortController();
+			const options = { signal: listeners.signal };
+			let bounds, width, drag;
+			const percent = (value) => String(Math.round(100 * value / bounds.viewport));
+			const canResize = () => bounds && bounds.max - bounds.min > 0.5;
+
+			function setWidth(requested, remember = false) {
+				const { min, max, span, step, viewport } = bounds;
+				width = Math.max(min, Math.min(max, requested));
+				if (step) {
+					const columns = Math.round((span - width) / step);
+					width = span - columns * step;
+					main.style.setProperty("--dms-visible-grid-columns", columns);
+				} else {
+					main.style.removeProperty("--dms-visible-grid-columns");
+				}
+				main.style.setProperty("--dms-sidebar-width", width + "px");
+				divider.setAttribute("aria-valuenow", percent(width));
+				if (remember) preferredWidth.value = width / viewport;
+			}
+
+			function endDrag() {
+				drag = null;
+				divider.removeAttribute("data-dms-dragging");
+			}
+
+			function measure() {
+				if (!desktop.matches) {
+					endDrag();
+					bounds = null;
+					delete main.dataset.dmsSidebarResize;
+					return;
+				}
+				const previous = panel.getBoundingClientRect().width;
+				main.dataset.dmsSidebarResize = "";
+				const style = win.getComputedStyle(main);
+				const margins = win.getComputedStyle(panel);
+				const available = main.getBoundingClientRect().width - divider.offsetWidth
+					- parseFloat(margins.marginLeft) - parseFloat(margins.marginRight);
+				if (available <= 1) return;
+
+				const viewport = win.innerWidth;
+				let max = Math.min(viewport * 0.7, available - 1);
+				let min = Math.min(viewport * 0.3, max);
+				let span = 0;
+				let step = 0;
+				if (viewMode.value === "grid") {
+					const cardSize = parseFloat(style.getPropertyValue("--dms-grid-card-size"));
+					const gap = parseFloat(style.getPropertyValue("--dms-grid-gap"));
+					const padding = win.getComputedStyle(list);
+					const inset = list.offsetWidth - list.clientWidth
+						+ parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
+					const columnStep = cardSize + gap;
+					span = available - inset + gap;
+					const fewest = Math.max(1, Math.ceil((span - max) / columnStep));
+					const most = Math.floor((span - min) / columnStep);
+					if (fewest <= most) {
+						step = columnStep;
+						min = span - most * step;
+						max = span - fewest * step;
+					}
+				}
+
+				bounds = { viewport, min, max, span, step, direction: style.direction === "rtl" ? 1 : -1 };
+				const defaultWidth = step
+					? span - parseInt(style.getPropertyValue("--dms-grid-sidebar-columns"), 10) * step
+					: previous;
+				setWidth(preferredWidth.value === null ? defaultWidth : preferredWidth.value * viewport);
+				divider.tabIndex = canResize() ? 0 : -1;
+				divider.setAttribute("aria-hidden", String(!canResize()));
+				divider.setAttribute("aria-valuemin", percent(min));
+				divider.setAttribute("aria-valuemax", percent(max));
+			}
+
+			divider.addEventListener("pointerdown", (event) => {
+				if (!canResize() || !event.isPrimary || event.button !== 0) return;
+				event.preventDefault();
+				divider.focus({ preventScroll: true });
+				divider.setPointerCapture(event.pointerId);
+				drag = { pointer: event.pointerId, x: event.clientX, width };
+				divider.dataset.dmsDragging = "";
+			}, options);
+			divider.addEventListener("pointermove", (event) => {
+				if (!bounds || drag?.pointer !== event.pointerId) return;
+				setWidth(drag.width + (event.clientX - drag.x) * bounds.direction, true);
+			}, options);
+			divider.addEventListener("lostpointercapture", endDrag, options);
+			divider.addEventListener("keydown", (event) => {
+				if (!canResize()) return;
+				const change = bounds.direction * (bounds.step || bounds.viewport * 0.02);
+				const target = { Home: bounds.min, End: bounds.max, ArrowLeft: width - change,
+					ArrowRight: width + change }[event.key];
+				if (target === undefined) return;
+				event.preventDefault();
+				setWidth(target, true);
+			}, options);
+
+			const observer = new win.ResizeObserver(measure);
+			observer.observe(main);
+			win.addEventListener("resize", measure, options);
+			const stopWatching = Vue.watch(viewMode, measure, { flush: "post" });
+			dispose = () => {
+				stopWatching();
+				observer.disconnect();
+				listeners.abort();
+				divider.remove();
+				delete main.dataset.dmsSidebarResize;
+				main.style.removeProperty("--dms-sidebar-width");
+				main.style.removeProperty("--dms-visible-grid-columns");
+			};
+			measure();
+		});
+		Vue.onBeforeUnmount(() => dispose?.());
+	}
+
 	function setupSearchToolbar(Vue, selectedDoc, isFullscreen) {
 		const { computed, onMounted, onUnmounted, ref, shallowRef, watch, watchEffect } = Vue;
 		const anchor = ref(null);
@@ -568,6 +705,7 @@
 		const settings = ref({ companies: [] });
 		const detail = ref(null);
 		const revision = ref("");
+		const preferredSidebarWidth = ref(null);
 		const start = ref(0);
 		const blocked = ref(false);
 		const listError = ref("");
@@ -954,6 +1092,7 @@
 			yourActionRequired: __("Your action required"),
 			revision: __("Revision"),
 			close: __("Close"),
+			resizeSidebar: __("Resize document sidebar"),
 			noPreview: __("PDF preview is unavailable."),
 			relatedRecords: __("Related Records"),
 			copyLink: __("Copy Link"),
@@ -1109,6 +1248,7 @@
 					setup() {
 						const anchor = ref(null);
 						const headerTarget = Vue.shallowRef(null);
+						setupSidebarResize(Vue, anchor, view_mode, preferredSidebarWidth, text.resizeSidebar);
 						Vue.onMounted(() => {
 							const sidebar = anchor.value?.closest(".managed-sidebar");
 							const header = sidebar?.querySelector(":scope > .sidebar-header");

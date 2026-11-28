@@ -92,6 +92,12 @@
     margin-block-start: 0;
 }
 
+@property --dms-grid-card-size {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 220px;
+}
+
 .paperless-app {
     --dms-grid-card-size: clamp(220px, 15vw, 300px);
     --dms-grid-gap: 14px;
@@ -99,16 +105,18 @@
 }
 
 .paperless-app .paperless-grid {
-    grid-template-columns: repeat(auto-fill, var(--dms-grid-card-size));
+    grid-template-columns: repeat(var(--dms-visible-grid-columns, auto-fill), var(--dms-grid-card-size));
     grid-auto-rows: var(--dms-grid-card-size);
 }
 
-@media (min-width: 2048px) {
-    #page-document-management-console:has(.view-toggles .active > .fa-th) > .page-body,
-    #page-document-management-console:has(.view-toggles .active > .fa-th) > .page-head > .container {
+@media (min-width: 1600px) {
+    #page-document-management-console:has(.paperless-app[data-dms-search-layout]) > .page-body,
+    #page-document-management-console:has(.paperless-app[data-dms-search-layout]) > .page-head > .container {
         max-width: none;
     }
+}
 
+@media (min-width: 2048px) {
     .paperless-app {
         --dms-grid-sidebar-columns: 3;
     }
@@ -125,19 +133,52 @@
         gap: var(--dms-grid-gap);
     }
 
-    .paperless-app.sidebar-open:has(.view-toggles .active > .fa-th) .paperless-content {
-        /* Allow for the list padding and a vertical scrollbar. */
-        flex: 0 0 calc(
-            var(--dms-grid-sidebar-columns) * (var(--dms-grid-card-size) + var(--dms-grid-gap))
-            - var(--dms-grid-gap) + 24px
-        );
+    .paperless-main[data-dms-sidebar-resize] {
+        column-gap: 0;
     }
 
-    .paperless-app.sidebar-open:has(.view-toggles .active > .fa-th) .managed-sidebar {
-        flex: 1 1 0;
+    .paperless-main[data-dms-sidebar-resize] > .paperless-content {
+        scrollbar-gutter: stable;
+    }
+
+    .paperless-main[data-dms-sidebar-resize] > .managed-sidebar {
+        flex: 0 0 var(--dms-sidebar-width, 42%);
         min-width: 0;
         max-width: none;
     }
+
+    .paperless-main[data-dms-sidebar-resize] > .dms-sidebar-divider {
+        display: grid;
+        flex: 0 0 var(--dms-divider-width);
+        place-items: center;
+    }
+
+    .dms-sidebar-divider[tabindex="0"] {
+        cursor: col-resize;
+        touch-action: none;
+        user-select: none;
+    }
+
+    .dms-sidebar-divider[tabindex="0"]::after {
+        content: "";
+        width: 2px;
+        height: 36px;
+        border-radius: 1px;
+        background: var(--pc-text-muted);
+    }
+
+    .dms-sidebar-divider:is(:hover, :focus-visible, [data-dms-dragging])::after {
+        background: var(--pc-primary);
+    }
+
+    .dms-sidebar-divider:focus-visible {
+        outline: 2px solid var(--pc-primary);
+        outline-offset: -2px;
+    }
+}
+
+.dms-sidebar-divider {
+    display: none;
 }
 
 @media (max-width: 992px) {
