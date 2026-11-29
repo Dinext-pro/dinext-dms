@@ -266,11 +266,16 @@ def _revision_policy(revision, user, *, parent=None):
     if user == "Administrator" or document_allowed(parent, user, "edit"):
         return True
     if revision.workflow_state == c.DRAFT and not revision.review_requested:
-        if parent.get(c.WORKING) != revision.name:
+        if parent.get(c.WORKING) != revision.name or not document_allowed(parent, user, "register"):
             return False
-        is_owner = revision.owner == user
-        rights = permissions.get_role_permissions(c.REVISION, user=user, is_owner=is_owner)
-        return bool(rights.get("submit") or (is_owner and rights.get("if_owner", {}).get("submit")))
+        from dinext_dms.approvals import approval_route
+
+        with permission_user(user):
+            try:
+                return approval_route(parent, revision, validate=False) is None
+            except frappe.ValidationError:
+                frappe.clear_last_message()
+                return False
     if revision.review_requested and revision.sealed_at and document_allowed(parent, user, "approve"):
         from dinext_dms.approvals import active_candidate
 

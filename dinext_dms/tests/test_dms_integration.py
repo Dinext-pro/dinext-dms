@@ -215,6 +215,15 @@ class TestDocumentUseCases(FrappeTestCase):
             "roles_with_access": [{"role": c.READER}],
         }).insert().name
 
+    def test_submit_permission_does_not_expose_a_draft_to_an_unassigned_approver(self):
+        record = self.make_revision(controlled=True)
+        frappe.set_user(REVIEWER_1)
+        self.assertTrue(frappe.permissions.get_role_permissions(c.REVISION, user=REVIEWER_1)["submit"])
+        with self.assertRaises(frappe.PermissionError):
+            api.read_revision(record.name)
+        with self.assertRaises(frappe.PermissionError):
+            api.submit_revision(record.name, self.request_id())
+
     def test_selects_workflow_by_category_and_company_and_rechecks_at_submit(self):
         category = self._workflow_test_category()
         first = create_controlled_workflow(
