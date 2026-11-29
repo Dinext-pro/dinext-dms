@@ -26,7 +26,7 @@ from dinext_dms.link_rules import check_link_target
 from dinext_dms.target_records import target_creation
 
 DOCUMENT_ID = re.compile(r"DOC-[0-9]{4}-[0-9]{4,}", re.IGNORECASE | re.ASCII)
-SCOPES = {"effective", "working", "archive", "processing_errors"}
+SCOPES = {"effective", "working", "archive", "processing_errors", "related"}
 
 PAGE_SIZE = 25
 DOCUMENT_ORDERS = {
@@ -107,28 +107,32 @@ def detail(name):
     }
 
 
+def _reference_allowed(row, parent, user):
+    if not check_target(row.target_doctype, row.target_name, user=user, creation=row.target_creation):
+        return False
+    return not row.revision or revision_allowed(frappe.get_doc(c.REVISION, row.revision), user, parent=parent)
+
+
 def _visible_references(parent, user):
-    references = []
-    for row in frappe.get_all(
+    rows = frappe.get_all(
         c.REFERENCE,
         filters={"document": parent.name},
-        fields=["target_doctype", "target_name", "target_creation", "revision", "relation"],
-    ):
-        if not check_target(row.target_doctype, row.target_name, user=user, creation=row.target_creation):
-            continue
-        if row.revision and not revision_allowed(
-            frappe.get_doc(c.REVISION, row.revision), user, parent=parent
-        ):
-            continue
-        references.append(
-            {
-                "doctype": row.target_doctype,
-                "name": row.target_name,
-                "revision": row.revision,
-                "relation": row.relation,
-            }
-        )
-    return references
+        fields=["name", "target_doctype", "target_name", "target_creation", "revision", "relation"],
+        order_by="creation asc, name",
+    )
+    can_edit = bool(rows) and document_allowed(parent, user, "edit")
+    return [
+        {
+            "id": row.name,
+            "doctype": row.target_doctype,
+            "name": row.target_name,
+            "revision": row.revision,
+            "relation": row.relation,
+            "can_remove": can_edit and row.relation == "Related",
+        }
+        for row in rows
+        if _reference_allowed(row, parent, user)
+    ]
 
 
 def link(document, target_doctype, target_name, revision=None, relation="Related"):
@@ -171,6 +175,18 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
     return reference.name
 
 
+def unlink(document, reference):
+    parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+    require_document(parent, "edit")
+    row = frappe.db.get_value(
+        c.REFERENCE, {"name": reference, "document": parent.name, "relation": "Related"},
+        ["name", "target_doctype", "target_name", "target_creation", "revision"], as_dict=True, for_update=True,
+    )
+    if not row or not _reference_allowed(row, parent, frappe.session.user):
+        frappe.throw(_("The reference is unavailable."), frappe.PermissionError)
+    frappe.delete_doc(c.REFERENCE, row.name, ignore_permissions=True)
+
+
 def options():
     user = frappe.session.user
     if not can_use_documents(user):
@@ -194,7 +210,7 @@ def options():
     }
 
 
-def _matching_references(doctype, name):
+def matching_references(doctype, name):
     target = check_target(doctype, name, user=frappe.session.user)
     if not target:
         frappe.throw(_("You do not have access to this context."), frappe.PermissionError)
@@ -288,7 +304,7 @@ def add_page_actions(items, parents):
             item.update(action_revision=matches[0].name, action_revisions=matches)
 
 
-def _ordered_candidates(filters, sort_by, revision_field, start, references, pending):
+def _ordered_candidates(filters, sort_by, revision_field, start, references, pending, *, include_working=False):
     if sort_by in DOCUMENT_ORDERS:
         names = frappe.get_all(
             c.DOCUMENT, filters=filters, pluck="name", limit=100, start=start, order_by=DOCUMENT_ORDERS[sort_by]
@@ -299,7 +315,11 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
     revision = frappe.qb.DocType(c.REVISION)
     # The join enumerates only revisions that could be displayed. The caller still
     # checks the actual link, personal queue selection and permission before paging.
-    chosen = revision.name == document[revision_field]
+    default_revision = revision.name == document[revision_field]
+    if include_working:
+        missing_effective = document[c.EFFECTIVE].isnull() | (document[c.EFFECTIVE] == "")
+        default_revision |= missing_effective & (revision.name == document[c.WORKING])
+    chosen = default_revision
     if pending is not None:
         chosen = revision.name.isin(sorted(pending))
     elif references is not None:
@@ -308,7 +328,7 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
             unpinned = [name for name, links in references.items() if None in links]
             chosen = revision.name.isin(sorted(pinned))
             if unpinned:
-                chosen |= (revision.name == document[revision_field]) & document.name.isin(unpinned)
+                chosen |= default_revision & document.name.isin(unpinned)
     field, direction = REVISION_ORDERS[sort_by]
     candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters).select(revision.name)
     return (
@@ -338,18 +358,20 @@ def list_documents(
     categories=(),
     tags=(),
     exact_revision=None,
+    page_size=None,
 ):
     from dinext_dms.storage import version_content
 
+    page_size = page_size or PAGE_SIZE
     if scope not in SCOPES or sort_by not in SORT_OPTIONS:
         frappe.throw(_("Unknown document filter."))
-    if bool(target_doctype) != bool(target_name):
+    if bool(target_doctype) != bool(target_name) or (scope == "related" and not target_doctype):
         frappe.throw(_("Select a complete business context."))
     user = frappe.session.user
     if user != "Administrator" and not roles(user).intersection(c.ROLES):
         return {"items": [], "next": None}
 
-    references = _matching_references(target_doctype, target_name) if target_doctype else None
+    references = matching_references(target_doctype, target_name) if target_doctype else None
     if exact_revision:
         if references is not None:
             linked = references.get(exact_revision.document, ())
@@ -414,7 +436,10 @@ def list_documents(
         if scope != "working" and not my_approvals:
             hits = {row["document"]: row for row in candidate_revisions(needle, with_snapshot=True)}
     revision_field = c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE
-    while rows := _ordered_candidates(filters, sort_by, revision_field, cursor, references, pending):
+    include_working = scope == "related" and not my_approvals
+    while rows := _ordered_candidates(
+        filters, sort_by, revision_field, cursor, references, pending, include_working=include_working
+    ):
         for name, ordered_revision in rows:
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user):
@@ -426,6 +451,8 @@ def list_documents(
                 if revision_allowed(frappe.get_doc(c.REVISION, row.name), user, parent=parent)
             ]
             selected = parent.get(revision_field)
+            if include_working and not selected:
+                selected = parent.get(c.WORKING)
             if exact_revision and scope == "working" and not my_approvals and selected != exact_revision.name:
                 continue
             if my_approvals:
@@ -462,7 +489,7 @@ def list_documents(
                 visible += 1
                 if visible <= start:
                     continue
-                if len(results) == PAGE_SIZE:
+                if len(results) == page_size:
                     return document_page(start + len(results))
                 page_parents[name] = parent
                 results.append(

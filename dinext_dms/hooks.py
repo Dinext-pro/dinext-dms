@@ -64,6 +64,7 @@ doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachmen
 doctype_js = {
     "Document Category": "public/js/document_category.js",
     "Document Management Settings": "public/js/document_management_settings.js",
+    **dict.fromkeys(("Project", "Project Portfolio", "Task", "Issue"), "public/js/related_documents.js"),
 }
 doctype_list_js = {"Document": "public/js/document_list.js"}
 

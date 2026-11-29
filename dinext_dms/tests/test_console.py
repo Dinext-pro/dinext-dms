@@ -67,6 +67,67 @@ class TestConsole(FrappeTestCase):
         self.assertIsNot(access.check_target("Project", project, user="Administrator"), previous)
         self.assertIsNone(access.check_target("Project", project, user="Administrator", creation="2000-01-01"))
 
+    def test_related_filter_and_form_menu_follow_the_same_visible_records(self):
+        project = seed_attachment_project("DMS related view " + frappe.generate_hash(length=10))
+        frappe.share.add("Project", project, READER, read=1)
+        registered = self.make_document(project=project)
+        self.make_document()
+        draft = ingest(
+            title="Linked working revision", filename="draft.txt", content=b"draft for related filter",
+            operation_id=frappe.generate_hash(length=20), company=COMPANY, category=ARCHIVE_CATEGORY,
+            management_mode=c.ARCHIVE,
+        )
+        catalog.link(draft.document, "Project", project)
+        context = {"target_doctype": "Project", "target_name": project}
+        selected = {**context, "scope": "related", "sort_by": "title_asc"}
+        self.assertEqual(
+            {item["name"] for item in console.list_documents(selected)["items"]},
+            {draft.name, registered.name},
+        )
+        self.assertEqual(
+            [item["name"] for item in console.list_documents({**selected, "scope": "effective"})["items"]],
+            [registered.name],
+        )
+
+        frappe.set_user(READER)
+        self.assertTrue(console.has_related_documents(**context))
+        self.assertEqual([row["name"] for row in console.list_documents(selected)["items"]], [registered.name])
+        saved = console.save_saved_view("DMS related " + frappe.generate_hash(length=10), selected)
+
+        frappe.set_user("Administrator")
+        frappe.share.remove("Project", project, READER)
+        frappe.set_user(READER)
+        self.assertFalse(console.has_related_documents(**context))
+        self.assertEqual(console.list_documents(selected), {"items": [], "next": None, "unavailable": True})
+        self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
+
+    def test_unlink_keeps_primary_context_and_evidence(self):
+        project = seed_attachment_project("DMS unlink " + frappe.generate_hash(length=10))
+        frappe.share.add("Project", project, READER, read=1)
+        revision = self.make_document(project=project)
+        other = self.make_document()
+        ordinary = catalog.link(revision.document, "Project", project)
+        evidence = catalog.link(revision.document, "Project", project, revision=revision.name, relation="Evidence")
+        references = {row["id"]: row for row in catalog.detail(revision.document)["references"]}
+        self.assertTrue(references[ordinary]["can_remove"])
+        self.assertFalse(references[evidence]["can_remove"])
+
+        frappe.set_user(READER)
+        self.assertFalse(any(row["can_remove"] for row in catalog.detail(revision.document)["references"]))
+        with self.assertRaises(frappe.PermissionError):
+            catalog.unlink(revision.document, ordinary)
+        frappe.set_user(AUTHOR)
+        with self.assertRaises(frappe.PermissionError):
+            catalog.unlink(other.document, ordinary)
+        with self.assertRaises(frappe.PermissionError):
+            catalog.unlink(revision.document, evidence)
+
+        catalog.unlink(revision.document, ordinary)
+        detail = catalog.detail(revision.document)
+        self.assertEqual([row["id"] for row in detail["references"]], [evidence])
+        self.assertEqual(detail["primary_context"], {"doctype": "Project", "name": project})
+        self.assertEqual(detail["effective"]["name"], revision.name)
+
     def test_document_id_selects_the_visible_revision_with_the_current_filters(self):
         tag = self.make_tag()
         first = self.make_document()

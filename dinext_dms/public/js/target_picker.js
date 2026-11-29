@@ -34,7 +34,7 @@
 		};
 	}
 
-	function fields({ typeName, typeLabel, recordName, recordLabel, required = false }) {
+	function fields({ typeName, typeLabel, recordName, recordLabel, required = false, purpose = "link" }) {
 		return [
 			typeField(typeName, typeLabel, {
 				reqd: required ? 1 : 0,
@@ -53,7 +53,7 @@
 					return this.layout.set_value(recordName, "");
 				},
 			}),
-			recordField(recordName, recordLabel, "", "link", {
+			recordField(recordName, recordLabel, "", purpose, {
 				depends_on: "eval:doc." + typeName,
 				reqd: required ? 1 : 0,
 			}),

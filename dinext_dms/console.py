@@ -12,7 +12,15 @@ from frappe.utils import cint
 from dinext_dms import catalog
 from dinext_dms import constants as c
 from dinext_dms import rag_config
-from dinext_dms.access import can_use_documents, document_allowed, require_document, require_revision, revision_allowed, roles
+from dinext_dms.access import (
+    can_use_documents,
+    check_target,
+    document_allowed,
+    require_document,
+    require_revision,
+    revision_allowed,
+    roles,
+)
 from dinext_dms.identity import fingerprint
 
 TAG = "Document Tag"
@@ -60,6 +68,8 @@ def _filters(value):
     my_approvals = filters.get("my_approvals", False)
     view_mode = filters.get("view_mode") or "grid"
     sort_by = filters.get("sort_by") or "modified_desc"
+    target_doctype = filters.get("target_doctype") or None
+    target_name = filters.get("target_name") or None
     if (
         not isinstance(sort_by, str)
         or sort_by not in catalog.SORT_OPTIONS
@@ -70,6 +80,10 @@ def _filters(value):
         or not isinstance(my_approvals, bool)
         or not isinstance(view_mode, str)
         or view_mode not in VIEW_MODES
+        or bool(target_doctype) != bool(target_name)
+        or (scope == "related" and not target_doctype)
+        or any(value is not None and (not isinstance(value, str) or len(value) > 140)
+               for value in (target_doctype, target_name))
     ):
         frappe.throw(_("Invalid document filters."))
     selected = {
@@ -82,6 +96,8 @@ def _filters(value):
         "categories": _names(filters.get("categories")),
         "tags": _names(filters.get("tags")),
     }
+    if target_doctype:
+        selected.update(target_doctype=target_doctype, target_name=target_name)
     sidebar_width = filters.get("sidebar_width")
     if type(sidebar_width) in (int, float) and 0.3 <= sidebar_width <= 0.7:
         selected["sidebar_width"] = sidebar_width
@@ -93,6 +109,10 @@ def _available(filters, settings):
         (not filters["company"] or filters["company"] in settings["companies"])
         and set(filters["categories"]).issubset(row["name"] for row in settings["categories"])
         and set(filters["tags"]).issubset(row["name"] for row in settings["tags"])
+        and (
+            not filters.get("target_doctype")
+            or check_target(filters["target_doctype"], filters["target_name"], user=frappe.session.user) is not None
+        )
     )
 
 
@@ -188,6 +208,20 @@ def list_documents(filters=None, start=0):
 
 
 @frappe.whitelist(methods=["GET"])
+def has_related_documents(target_doctype: str, target_name: str):
+    if not _can_use_console():
+        return False
+    try:
+        result = catalog.list_documents(
+            scope="related", target_doctype=target_doctype, target_name=target_name, page_size=1,
+        )
+    except frappe.PermissionError:
+        frappe.clear_last_message()
+        return False
+    return bool(result["items"])
+
+
+@frappe.whitelist(methods=["GET"])
 def semantic_documents(filters=None, start=0):
     return _search_page(filters, start=start, semantic=True)
 
@@ -228,6 +262,8 @@ def _catalog_page(selected, tag_options, start, revision):
         company=selected["company"],
         categories=selected["categories"],
         tags=selected["tags"],
+        target_doctype=selected.get("target_doctype"),
+        target_name=selected.get("target_name"),
         start=max(0, min(cint(start), 100000)),
     )
     tags = _with_tags((item["document"] for item in result["items"]), tag_options)

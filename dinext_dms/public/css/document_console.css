@@ -374,6 +374,29 @@
     margin: 8px 0 0;
 }
 
+.paperless-toolbar .dms-related-filter,
+.managed-sidebar .dms-related-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.paperless-toolbar .dms-related-filter > [data-dms-related-filter] {
+    max-width: min(220px, 65vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.managed-sidebar .dms-related-row {
+    margin-top: 6px;
+}
+
+.managed-sidebar .dms-related-row > a {
+    overflow-wrap: anywhere;
+}
+
 .dms-tag-picker > ul.dropdown-menu {
     /* Keep the open list above the dialog footer in the normal layout. */
     position: static !important;

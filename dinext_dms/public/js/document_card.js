@@ -192,7 +192,7 @@
 		dialog.show();
 	}
 
-	function addReference(document, afterSave) {
+	function addReference(document, revision, afterSave) {
 		const fields = [
 			...frappe.dinext_dms.targetPicker.fields({
 				typeName: "target_doctype", typeLabel: __("Reference Type"),
@@ -212,7 +212,7 @@
 				revision: values.revision,
 				relation: values.evidence ? "Evidence" : "Related",
 			}, "POST");
-			await afterSave(document.name);
+			await afterSave(document.name, revision);
 		}).show();
 	}
 
@@ -324,7 +324,7 @@
 		}
 		if (detail.can_edit_tags) {
 			add("trash", __("Move to Trash"), "fa-trash-o", () => tools.moveToTrash(detail.name));
-			add("reference", __("Add Reference"), "fa-link", () => addReference(detail, afterSave));
+			add("reference", __("Add Reference"), "fa-link", () => addReference(detail, item.name, afterSave));
 		}
 		add("copy-link", __("Copy Link"), "fa-clipboard", () => copyLink(detail.name, item.name, page));
 		available.push({ key: "download", label: __("Download Original File"), icon: "fa-download",

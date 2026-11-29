@@ -41,7 +41,7 @@ def parse_filters(raw):
             filters[key] = values
     if bool(filters.get("target_doctype")) != bool(filters.get("target_name")):
         frappe.throw(_("Select a complete business context."))
-    if source.get("scope", "effective") not in {"effective", "archive", "working", "processing_errors"}:
+    if source.get("scope", "effective") not in catalog.SCOPES:
         frappe.throw(_("Unknown document filter."))
     if source.get("scope"):
         filters["scope"] = source["scope"]

@@ -65,6 +65,12 @@ Reject Document Revision,Отклонить редакцию
 Related,Связанный документ
 Related Documents,Связанные документы
 Related Records,Связанные карточки
+Related Record,Связанный объект
+All Linked Documents,Все связанные документы
+Clear related record filter,Сбросить фильтр по связанному объекту
+Remove link to {0},Удалить связь с {0}
+Remove the link to {0}?,Удалить связь с {0}?
+The reference is unavailable.,Связь недоступна.
 Request Document Review,Отправить редакцию на согласование
 Request Review,Отправить на согласование
 Reuse the previous original,Использовать прежний оригинал

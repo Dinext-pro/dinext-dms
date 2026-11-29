@@ -122,6 +122,11 @@ def link(document: str, target_doctype: str, target_name: str, revision=None, re
     return {"name": catalog.link(document, target_doctype, target_name, revision, relation)}
 
 
+@frappe.whitelist(methods=["POST"])
+def unlink(document: str, reference: str):
+    catalog.unlink(document, reference)
+
+
 @frappe.whitelist(methods=["GET"])
 def read_revision(revision: str, representation: str = "original"):
     record = frappe.get_doc(c.REVISION, revision)

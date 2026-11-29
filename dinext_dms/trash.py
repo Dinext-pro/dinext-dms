@@ -9,7 +9,7 @@ from frappe.utils import cint, now_datetime
 
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, require_document
-from dinext_dms.catalog import revision_view
+from dinext_dms.catalog import matching_references, revision_view
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
 
@@ -49,12 +49,17 @@ def _workflow_task(document, revisions, *, active=False):
 
 @frappe.whitelist(methods=["GET"])
 def list_trashed(start=0, query="", filters=None):
-    from dinext_dms.console import _available, _filters, options
+    from dinext_dms.console import _available, _filter_options, _filters
 
     selected = _filters(filters)
-    if not _available(selected, options()):
+    if not _available(selected, _filter_options()):
         return {"items": [], "next": None, "unavailable": True}
     requested = {c.OWNER_FIELD: c.PROVIDER, "is_deleted": 1}
+    if selected.get("target_doctype"):
+        references = matching_references(selected["target_doctype"], selected["target_name"])
+        if not references:
+            return {"items": [], "next": None}
+        requested["name"] = ("in", list(references))
     if selected["company"]:
         requested[c.COMPANY] = selected["company"]
     if selected["categories"]:

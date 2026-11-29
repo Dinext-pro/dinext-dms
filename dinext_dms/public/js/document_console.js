@@ -379,7 +379,7 @@
 		const card = frappe.dinext_dms.documentCard;
 		const { request, api, consoleRequest, documentUrl, present, showDialog, showError, upload } = card;
 		const defaultFilters = {
-			scope: "effective", company: "", my_approvals: false,
+			scope: "effective", company: "", my_approvals: false, target_doctype: "", target_name: "",
 		};
 		Object.assign(filters, defaultFilters);
 		const settings = ref({ companies: [] });
@@ -451,6 +451,8 @@
 				scope: filters.scope,
 				my_approvals: filters.my_approvals,
 				sort_by: sort_by.value,
+				target_doctype: filters.target_doctype,
+				target_name: filters.target_name,
 			};
 		}
 
@@ -580,6 +582,35 @@
 			filters[field] = event.target.value;
 			return changeFilters();
 		}
+
+		async function chooseRelatedRecord() {
+			if (!canLeaveEditor()) return;
+			const fields = frappe.dinext_dms.targetPicker.fields({
+				typeName: "target_doctype", typeLabel: __("Reference Type"),
+				recordName: "target_name", recordLabel: __("Related Record"), required: true, purpose: "read",
+			});
+			const dialog = showDialog(__("Related Record"), fields, __("Apply Filters"), (values) => {
+				Object.assign(filters, {
+					target_doctype: values.target_doctype, target_name: values.target_name, scope: "related",
+				});
+				return changeFilters();
+			});
+			if (filters.target_doctype && filters.target_name) {
+				await dialog.set_value("target_doctype", filters.target_doctype);
+				await dialog.set_value("target_name", filters.target_name);
+			}
+			dialog.show();
+		}
+
+		function clearRelatedRecord() {
+			if (!canLeaveEditor()) return;
+			filters.target_doctype = filters.target_name = "";
+			if (filters.scope === "related") filters.scope = "effective";
+			return changeFilters();
+		}
+
+		const relatedFilterLabel = computed(() => filters.target_doctype && filters.target_name
+			? __(filters.target_doctype) + " · " + filters.target_name : __("Related Record"));
 
 		function loadFromConsole(resetPage) {
 			if (blocked.value && blockedFilterState === JSON.stringify(sharedFilters())) return;
@@ -747,9 +778,15 @@
 		}
 
 		function setDocumentUrl(name, revisionName, page) {
-			const url = documentUrl(name, revisionName, page);
-			if (window.location.pathname + window.location.search !== url) {
-				window.history.replaceState(window.history.state, "", url);
+			const url = new URL(documentUrl(name, revisionName, page), window.location.origin);
+			if (!viewName.value && filters.target_doctype && filters.target_name) {
+				url.searchParams.set("target_doctype", filters.target_doctype);
+				url.searchParams.set("target_name", filters.target_name);
+				url.searchParams.set("scope", filters.scope);
+			}
+			const path = url.pathname + url.search;
+			if (window.location.pathname + window.location.search !== path) {
+				window.history.replaceState(window.history.state, "", path);
 			}
 		}
 
@@ -783,6 +820,16 @@
 			if (window.location.pathname !== documentUrl()) return;
 			setDocumentUrl(name, revisionName, selected_doc.value?.search_page);
 			await Promise.all([loadDocument(name, revisionName), fetchDocuments()]);
+		}
+
+		function removeReference(reference) {
+			const name = detail.value?.name;
+			if (!name || !reference.can_remove || !canLeaveEditor()) return;
+			frappe.confirm(__("Remove the link to {0}?", [reference.name]), () => runAction(async () => {
+				await api("unlink", { document: name, reference: reference.id }, "POST");
+				if (detail.value?.name === name) await afterSave(name, revision.value);
+				else await fetchDocuments();
+			}));
 		}
 
 		const revisionLabel = (item) => card.revisionLabel(item, detail.value);
@@ -847,6 +894,7 @@
 			Object.assign(filters, {
 				search: values.query, categories: values.categories, tags: values.tags,
 				scope: values.scope, company: values.company || "", my_approvals: values.my_approvals === true,
+				target_doctype: values.target_doctype || "", target_name: values.target_name || "",
 			});
 			restoringFilters = false;
 			view_mode.value = values.view_mode;
@@ -881,6 +929,10 @@
 					}, "POST");
 					viewName.value = saved.name;
 					rememberView(saved.name);
+					const address = new URLSearchParams(window.location.search);
+					if (window.location.pathname === documentUrl() && address.has("target_doctype")) {
+						setDocumentUrl(address.get("document"), address.get("revision"), address.get("page"));
+					}
 					await fetchViews();
 					frappe.show_alert({ message: __("View saved"), indicator: "green" });
 				} catch {
@@ -934,10 +986,23 @@
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = params.get("revision");
+			const relatedLink = params.has("target_doctype") || params.has("target_name");
+			if (relatedLink) {
+				viewName.value = "";
+				restoringFilters = true;
+				Object.assign(filters, defaultFilters, {
+					search: params.get("query") || "", categories: [], tags: [],
+					target_doctype: params.get("target_doctype") || "", target_name: params.get("target_name") || "",
+					scope: params.get("scope") || "related",
+				});
+				restoringFilters = false;
+				sort_by.value = "modified_desc";
+				blocked.value = false;
+			}
 			const show = ++showRequest;
 			const configured = loadSettings();
 			const loadedViews = fetchViews();
-			if (firstShow && !params.has("query") && !params.has("create")) {
+			if (firstShow && !relatedLink && !params.has("query") && !params.has("create")) {
 				const remembered = frappe.get_cookie(lastViewCookie);
 				if (remembered) {
 					const listVersion = listRequest;
@@ -998,6 +1063,11 @@
 			resizeSidebar: __("Resize document sidebar"),
 			noPreview: __("PDF preview is unavailable."),
 			relatedRecords: __("Related Records"),
+			relatedRecord: __("Related Record"),
+			allLinkedDocuments: __("All Linked Documents"),
+			clearRelatedFilter: __("Clear related record filter"),
+			primaryContext: __("Primary Context"),
+			evidence: __("Evidence"),
 			copyLink: __("Copy Link"),
 			downloadOriginal: __("Download Original File"),
 		};
@@ -1026,6 +1096,7 @@
 							<option value="effective">{{ text.effectiveDocuments }}</option>
 							<option value="archive">{{ text.archive }}</option>
 							<option value="working">{{ text.workingRevisions }}</option>
+							<option v-if="filters.target_doctype" value="related">{{ text.allLinkedDocuments }}</option>
 							<option value="processing_errors">{{ text.processingErrors }}</option>
 						</select>
 					</div>
@@ -1035,7 +1106,18 @@
 							<option v-for="company in settings.companies" :key="company">{{ company }}</option>
 						</select>
 					</div>
-				`, { filters, settings, selectFilter }),
+					<div class="filter-box dms-related-filter">
+						<button type="button" class="btn-refresh" data-dms-related-filter
+							:title="relatedFilterLabel" :aria-label="text.relatedRecord"
+							:aria-pressed="Boolean(filters.target_doctype && filters.target_name)" @click="chooseRelatedRecord">
+							<i class="fa fa-link" aria-hidden="true"></i> <span>{{ relatedFilterLabel }}</span>
+						</button>
+						<button v-if="filters.target_doctype || filters.target_name" type="button" class="btn-refresh"
+							:title="text.clearRelatedFilter" :aria-label="text.clearRelatedFilter" @click="clearRelatedRecord">
+							<i class="fa fa-times" aria-hidden="true"></i>
+						</button>
+					</div>
+				`, { filters, settings, selectFilter, relatedFilterLabel, chooseRelatedRecord, clearRelatedRecord }),
 				filter_dropdown_actions: {
 					props: ["filterKind", "item", "close"],
 					template: `
@@ -1277,13 +1359,26 @@
 					</div>
 				`, { document: selected_doc }),
 				sidebar_bottom: component(`
-					<div v-if="detail?.references.length && activeTab !== 'dms_preview'" class="managed-revision">
+					<section v-if="detail?.primary_context || detail?.references.length" class="managed-revision">
 						<strong>{{ text.relatedRecords }}</strong>
-						<div v-for="reference in detail.references" :key="reference.doctype + ':' + reference.name">
-							<a href="#" @click.prevent="openReference(reference)">{{ __(reference.doctype) }}: {{ reference.name }}</a>
+						<div v-if="detail.primary_context" class="dms-related-row">
+							<a href="#" @click.prevent="openReference(detail.primary_context)">
+								{{ __(detail.primary_context.doctype) }}: {{ detail.primary_context.name }}
+							</a>
+							<small class="text-muted">{{ text.primaryContext }}</small>
 						</div>
-					</div>
-				`, { detail, activeTab, openReference: ({ doctype, name }) => canLeaveEditor() && frappe.set_route("Form", doctype, name) }),
+						<div v-for="reference in detail.references" :key="reference.id" class="dms-related-row">
+							<a href="#" @click.prevent="openReference(reference)">{{ __(reference.doctype) }}: {{ reference.name }}</a>
+							<small v-if="reference.relation === 'Evidence'" class="text-muted">{{ text.evidence }}</small>
+							<button v-if="reference.can_remove" type="button" class="btn btn-default btn-xs btn-icon"
+								data-action="unlink-reference" :title="__('Remove link to {0}', [reference.name])"
+								:aria-label="__('Remove link to {0}', [reference.name])" :disabled="busy" @click="removeReference(reference)">
+								<i class="fa fa-unlink" aria-hidden="true"></i>
+							</button>
+						</div>
+					</section>
+				`, { detail, busy, removeReference,
+					openReference: ({ doctype, name }) => canLeaveEditor() && frappe.set_route("Form", doctype, name) }),
 				sidebar_actions: component(`
 					<div v-if="editSession" class="dms-sidebar-utilities dms-inline-edit-actions">
 						<span v-if="showEditWarning" class="dms-inline-edit-notice" role="status">{{ __("Save or cancel your changes.") }}</span>
