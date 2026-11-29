@@ -282,7 +282,7 @@
 		};
 		if (revision.can_register) add("register", __("Register"), "fa-archive", mutate("register_archive_revision"));
 		if (revision.can_submit) add("review", __("Request Review"), "fa-paper-plane-o", mutate("request_review"));
-		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-files-o", () => upload(settings, detail, afterSave));
+		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-upload", () => upload(settings, detail, afterSave));
 		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail, afterSave));
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
 			add("retry-processing", __("Retry Processing"), "fa-refresh", mutate("retry_processing"));
@@ -328,7 +328,7 @@
 				() => tools.exportZip([{ document: detail.name, revision: item.name }]));
 		}
 		if (detail.can_share && detail.effective?.name === item.name) {
-			add("external-links", __("External share links"), "fa-external-link",
+			add("external-links", __("External share links"), "fa-share-alt",
 				() => tools.manageShares({ name: detail.name, revision: item.name }));
 		}
 		if (detail.can_edit_tags) {

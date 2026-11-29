@@ -456,6 +456,17 @@
     line-height: 1;
 }
 
+.managed-sidebar .sidebar-footer button[data-action="trash"],
+.managed-sidebar .sidebar-footer > button.btn-danger:has(> .fa-trash) {
+    background-color: var(--red-800);
+    color: var(--neutral-white);
+}
+
+.managed-sidebar .sidebar-footer button[data-action="trash"]:enabled:hover,
+.managed-sidebar .sidebar-footer > button.btn-danger:has(> .fa-trash):enabled:hover {
+    background-color: var(--red-900);
+}
+
 /* Document metadata uses the same field, grid and tab controls as Desk. */
 .managed-sidebar .doc-metadata,
 .managed-sidebar .office-placeholder,
