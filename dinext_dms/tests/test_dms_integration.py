@@ -294,10 +294,8 @@ class TestDocumentUseCases(FrappeTestCase):
         self._vote(revision.name, REVIEWER_1)
         self._vote(revision.name, REVIEWER_2)
         self._start_acknowledgment(revision.name)
-        second = self.make_revision(controlled=True, number=self.request_id())
-        approvals.request_review(second.name, self.request_id())
-        self._vote(second.name, REVIEWER_1)
-        self._vote(second.name, REVIEWER_2)
+        second = self.make_revision(number=self.request_id())
+        self.assertEqual(api.submit_revision(second.name, self.request_id())["state"], c.SUBMITTED)
         self._start_acknowledgment(second.name)
         frappe.set_user("Administrator")
 
