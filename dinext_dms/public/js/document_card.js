@@ -349,12 +349,14 @@
 				() => tools.manageShares({ name: detail.name, revision: item.name }));
 		}
 		if (detail.can_edit_tags) {
-			add("trash", __("Move to Trash"), "fa-trash-o", () => tools.moveToTrash(detail.name));
 			add("reference", __("Add Reference"), "fa-link", () => addReference(detail, item.name, afterSave));
 		}
 		add("copy-link", __("Copy Link"), "fa-clipboard", () => copyLink(detail.name, item.name, page));
 		available.push({ key: "download", label: __("Download Original File"), icon: "fa-download",
 			href: revisionUrl(item.name, "original") });
+		if (detail.can_edit_tags) {
+			add("trash", __("Move to Trash"), "fa-trash-o", () => tools.moveToTrash(detail.name));
+		}
 		return available;
 	}
 
