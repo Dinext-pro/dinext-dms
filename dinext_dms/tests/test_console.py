@@ -377,23 +377,32 @@ class TestConsole(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             console.quick_edit(effective.document, effective.name, expiry_date="")
 
-    def test_tags_match_all_and_mutation_requires_edit_access(self):
+    def test_tags_match_any_and_mutation_requires_edit_access(self):
         first_tag, second_tag = self.make_tag(), self.make_tag()
-        first, second = self.make_document(), self.make_document()
-        console.update_tags(first.document, add=[first_tag, second_tag])
-        console.update_tags(second.document, add=[first_tag])
+        both, first, second = self.make_document(), self.make_document(), self.make_document()
+        console.update_tags(both.document, add=[first_tag, second_tag])
+        console.update_tags(first.document, add=[first_tag])
+        console.update_tags(second.document, add=[second_tag])
         frappe.set_user(READER)
-        matched = console.list_documents({"tags": [first_tag, second_tag]})
-        self.assertEqual([row["document"] for row in matched["items"]], [first.document])
-        self.assertEqual(matched["items"][0]["filename"], "console.txt")
-        self.assertTrue(matched["items"][0]["document_date"])
-        self.assertCountEqual([row["name"] for row in matched["items"][0]["tags"]], [first_tag, second_tag])
+        selected = {"tags": [first_tag, second_tag]}
+        matched = {row["document"]: row for row in console.list_documents(selected)["items"]}
+        self.assertEqual(set(matched), {both.document, first.document, second.document})
+        self.assertEqual(matched[both.document]["filename"], "console.txt")
+        self.assertTrue(matched[both.document]["document_date"])
+        self.assertCountEqual([row["name"] for row in matched[both.document]["tags"]], [first_tag, second_tag])
         with self.assertRaises(frappe.PermissionError):
-            console.update_tags(first.document, remove=[second_tag])
+            console.update_tags(both.document, remove=[second_tag])
         frappe.set_user(AUTHOR)
-        console.update_tags(first.document, remove=[second_tag])
-        self.assertEqual(console.get_document(first.document)["effective"]["name"], first.name)
-        self.assertEqual(console.list_documents({"tags": [first_tag, second_tag]})["items"], [])
+        console.update_tags(both.document, remove=[second_tag])
+        self.assertEqual(console.get_document(both.document)["effective"]["name"], both.name)
+        self.assertEqual(
+            {row["document"] for row in console.list_documents(selected)["items"]},
+            {both.document, first.document, second.document},
+        )
+        self.assertEqual(
+            [row["document"] for row in console.list_documents({"tags": [second_tag]})["items"]],
+            [second.document],
+        )
 
     def test_filter_management_follows_create_and_record_permissions(self):
         shared = self.make_tag()

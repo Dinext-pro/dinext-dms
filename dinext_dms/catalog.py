@@ -416,6 +416,10 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
 
 
 @catalog_target_reads()
+def matches_tags(document, selected_tags):
+    return not selected_tags or any(row.tag in selected_tags for row in document.get(c.TAGS_FIELD) or ())
+
+
 def list_documents(
     *,
     scope="effective",
@@ -501,7 +505,7 @@ def list_documents(
             add_page_actions(results, page_parents)
         return {"items": results, "next": next_start}
 
-    required_tags = set(tags)
+    selected_tags = set(tags)
     hits = {}
     if needle:
         from dinext_dms.search import TextQuery, candidate_revisions, revision_search_excerpt
@@ -518,7 +522,7 @@ def list_documents(
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user):
                 continue
-            if required_tags and not required_tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
+            if not matches_tags(parent, selected_tags):
                 continue
             assigned = [
                 row for row in assigned_by_document.get(name, ())

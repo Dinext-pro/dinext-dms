@@ -9,7 +9,7 @@ from frappe.utils import cint, now_datetime
 
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, require_document
-from dinext_dms.catalog import related_constraints, revision_view
+from dinext_dms.catalog import matches_tags, related_constraints, revision_view
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
 
@@ -79,7 +79,7 @@ def list_trashed(start=0, query="", filters=None):
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user, "edit", allow_deleted=True):
                 continue
-            if tags and not tags.issubset(row.tag for row in parent.get(c.TAGS_FIELD)):
+            if not matches_tags(parent, tags):
                 continue
             if needle and needle not in f"{parent.title} {parent.name}".casefold():
                 continue
