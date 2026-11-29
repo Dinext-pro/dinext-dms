@@ -165,6 +165,7 @@ def seed_revision_workflow_scenarios(password=None):
         delegate = draft("delegate-v2", delegate_first.document)
         return {
             "delegateTitle": delegate_first.title, "delegateRevision": delegate.name,
+            "delegateDocument": delegate.document,
             "delegateReviewerLabel": frappe.db.get_value("User", REVIEWER_1, "full_name"),
             "project": project, "decision": decision.name, "decisionDocument": decision.document,
             "directDocument": direct.document, "directRevision": direct.name,
