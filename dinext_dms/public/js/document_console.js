@@ -232,6 +232,13 @@
 			const list = app?.querySelector(":scope > .paperless-main > .paperless-content");
 			if (!search || !list) return;
 
+			for (const [selector, label] of [
+				[".categories-dropdown-btn", __("Categories")], [".tags-dropdown-btn", __("Tags")],
+			]) {
+				const filter = toolbar.querySelector(selector);
+				if (filter) filter.title = label;
+			}
+
 			const owner = toolbar.ownerDocument;
 			const win = owner.defaultView;
 			const screen = win.matchMedia("(max-width: 992px)");
@@ -380,10 +387,10 @@
 		const card = frappe.dinext_dms.documentCard;
 		const { request, api, consoleRequest, documentUrl, present, showDialog, showError, upload } = card;
 		const defaultFilters = {
-			scope: "effective", company: "", my_approvals: false, target_doctype: "", target_name: "",
+			scope: "effective", processing_errors: false, my_approvals: false, related_records: [],
 		};
 		Object.assign(filters, defaultFilters);
-		const settings = ref({ companies: [] });
+		const settings = ref({});
 		const detail = ref(null);
 		const revision = ref("");
 		const cardFields = Vue.shallowRef(null);
@@ -407,7 +414,8 @@
 		const busy = ref(false);
 		const trashMode = ref(false);
 		const semanticMode = ref(false);
-		const semanticAvailable = computed(() => filters.scope === "effective" && !filters.my_approvals && !trashMode.value);
+		const semanticAvailable = computed(() => filters.scope !== "working" && !filters.processing_errors
+			&& !filters.my_approvals && !trashMode.value);
 		const tools = frappe.dinext_dms.documentTools({
 			request, showDialog, settings: () => settings.value, documents: () => documents.value,
 			selectDocument, refresh: () => fetchDocuments(), manageShares: manage_share_links,
@@ -447,13 +455,12 @@
 			return {
 				query: filters.search,
 				categories: filters.categories,
-				company: filters.company,
 				tags: filters.tags,
 				scope: filters.scope,
+				processing_errors: filters.processing_errors,
 				my_approvals: filters.my_approvals,
 				sort_by: sort_by.value,
-				target_doctype: filters.target_doctype,
-				target_name: filters.target_name,
+				related_records: filters.related_records,
 			};
 		}
 
@@ -575,43 +582,86 @@
 			return fetchDocuments();
 		}
 
-		function selectFilter(field, event) {
-			if (!canLeaveEditor()) {
-				event.target.value = filters[field];
-				return;
-			}
-			filters[field] = event.target.value;
+		function relatedScope(records) {
+			return records.some(({ doctype }) => doctype !== "Company") ? "related" : "effective";
+		}
+
+		function applyRelatedRecords(records) {
+			filters.related_records = records;
+			if (filters.scope !== "working") filters.scope = relatedScope(records);
 			return changeFilters();
 		}
 
-		async function chooseRelatedRecord() {
+		const recordLabel = ({ doctype, name }) => __(doctype) + " · " + name;
+
+		function chooseRelatedRecords() {
 			if (!canLeaveEditor()) return;
+			const picked = [...filters.related_records];
 			const fields = frappe.dinext_dms.targetPicker.fields({
 				typeName: "target_doctype", typeLabel: __("Reference Type"),
-				recordName: "target_name", recordLabel: __("Related Record"), required: true, purpose: "read",
+				recordName: "target_name", recordLabel: __("Related Record"), purpose: "filter",
 			});
-			const dialog = showDialog(__("Related Record"), fields, __("Apply Filters"), (values) => {
-				Object.assign(filters, {
-					target_doctype: values.target_doctype, target_name: values.target_name, scope: "related",
-				});
-				return changeFilters();
+			const dialog = showDialog(__("Related Records"), [
+				...fields,
+				{ fieldtype: "Button", fieldname: "add_related_record", label: __("Add to filter"), click() {
+					if (!addRecord(dialog.get_values())) {
+						frappe.msgprint(__("Select a related record."));
+						return;
+					}
+					void dialog.set_value("target_name", "");
+					showSelection();
+				} },
+				{ fieldtype: "HTML", fieldname: "selected_records" },
+			], __("Apply Filters"), (values) => {
+				addRecord(values);
+				if (JSON.stringify(picked) !== JSON.stringify(filters.related_records)) {
+					return applyRelatedRecords(picked);
+				}
 			});
-			if (filters.target_doctype && filters.target_name) {
-				await dialog.set_value("target_doctype", filters.target_doctype);
-				await dialog.set_value("target_name", filters.target_name);
+			const selected = dialog.get_field("selected_records").$wrapper.attr("aria-live", "polite");
+
+			function addRecord(values) {
+				const { target_doctype: doctype, target_name: name } = values || {};
+				if (!doctype || !name) return false;
+				if (!picked.some((record) => record.doctype === doctype && record.name === name)) {
+					picked.push({ doctype, name });
+				}
+				return true;
 			}
+
+			function showSelection() {
+				selected.empty();
+				if (!picked.length) return;
+				const list = $('<ul class="list-unstyled dms-selected-related-records">').appendTo(selected);
+				for (const [index, record] of picked.entries()) {
+					const label = recordLabel(record);
+					const remove = __("Remove {0} from filter", [label]);
+					const button = $('<button type="button" class="btn btn-default btn-xs btn-icon">')
+						.attr({ "aria-label": remove, title: remove })
+						.append('<i class="fa fa-times" aria-hidden="true"></i>')
+						.on("click", () => {
+							picked.splice(index, 1);
+							showSelection();
+						});
+					$("<li>").append($("<span>").text(label), button).appendTo(list);
+				}
+			}
+
+			showSelection();
 			dialog.show();
 		}
 
-		function clearRelatedRecord() {
-			if (!canLeaveEditor()) return;
-			filters.target_doctype = filters.target_name = "";
-			if (filters.scope === "related") filters.scope = "effective";
-			return changeFilters();
+		function clearRelatedRecords() {
+			if (canLeaveEditor()) return applyRelatedRecords([]);
 		}
 
-		const relatedFilterLabel = computed(() => filters.target_doctype && filters.target_name
-			? __(filters.target_doctype) + " · " + filters.target_name : __("Related Record"));
+		const relatedFilterLabel = computed(() => {
+			const records = filters.related_records;
+			if (records.length === 1) return recordLabel(records[0]);
+			if (records.length > 1) return __("Related records ({0})", [records.length]);
+			return __("Related Record");
+		});
+		const relatedFilterTitle = computed(() => filters.related_records.map(recordLabel).join("\n") || relatedFilterLabel.value);
 
 		function loadFromConsole(resetPage) {
 			if (blocked.value && blockedFilterState === JSON.stringify(sharedFilters())) return;
@@ -780,10 +830,16 @@
 
 		function setDocumentUrl(name, revisionName, page) {
 			const url = new URL(documentUrl(name, revisionName, page), window.location.origin);
-			if (!viewName.value && filters.target_doctype && filters.target_name) {
-				url.searchParams.set("target_doctype", filters.target_doctype);
-				url.searchParams.set("target_name", filters.target_name);
-				url.searchParams.set("scope", filters.scope);
+			if (!viewName.value) {
+				const records = filters.related_records;
+				if (records.length === 1) {
+					url.searchParams.set("target_doctype", records[0].doctype);
+					url.searchParams.set("target_name", records[0].name);
+				} else if (records.length) {
+					url.searchParams.set("related_records", JSON.stringify(records));
+				}
+				if (filters.scope !== "effective" || records.length) url.searchParams.set("scope", filters.scope);
+				if (filters.processing_errors) url.searchParams.set("processing_errors", "1");
 			}
 			const path = url.pathname + url.search;
 			if (window.location.pathname + window.location.search !== path) {
@@ -894,8 +950,8 @@
 			restoringFilters = true;
 			Object.assign(filters, {
 				search: values.query, categories: values.categories, tags: values.tags,
-				scope: values.scope, company: values.company || "", my_approvals: values.my_approvals === true,
-				target_doctype: values.target_doctype || "", target_name: values.target_name || "",
+				scope: values.scope, processing_errors: values.processing_errors, my_approvals: values.my_approvals,
+				related_records: values.related_records,
 			});
 			restoringFilters = false;
 			view_mode.value = values.view_mode;
@@ -931,7 +987,7 @@
 					viewName.value = saved.name;
 					rememberView(saved.name);
 					const address = new URLSearchParams(window.location.search);
-					if (window.location.pathname === documentUrl() && address.has("target_doctype")) {
+					if (window.location.pathname === documentUrl()) {
 						setDocumentUrl(address.get("document"), address.get("revision"), address.get("page"));
 					}
 					await fetchViews();
@@ -966,6 +1022,34 @@
 			changeFilters();
 		}
 
+		function toggleWorkingRevisions() {
+			if (!canLeaveEditor()) return;
+			filters.scope = filters.scope === "working" ? relatedScope(filters.related_records) : "working";
+			return changeFilters();
+		}
+
+		function toggleProcessingErrors() {
+			if (!canLeaveEditor()) return;
+			filters.processing_errors = !filters.processing_errors;
+			return changeFilters();
+		}
+
+		function relatedRecordsFromUrl(params) {
+			if (params.has("related_records")) {
+				try {
+					const records = JSON.parse(params.get("related_records"));
+					if (Array.isArray(records) && records.every((record) =>
+						typeof record?.doctype === "string" && typeof record?.name === "string"
+					)) return records;
+				} catch {
+					// Let the server reject an invalid filter without broadening the results.
+				}
+				return [{ doctype: "", name: "" }];
+			}
+			return params.has("target_doctype") || params.has("target_name")
+				? [{ doctype: params.get("target_doctype") || "", name: params.get("target_name") || "" }] : [];
+		}
+
 		async function loadSettings() {
 			try {
 				settings.value = await consoleRequest("options");
@@ -987,15 +1071,17 @@
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = params.get("revision");
-			const relatedLink = params.has("target_doctype") || params.has("target_name");
-			if (relatedLink) {
-				const scope = params.get("scope") || "related";
+			const records = relatedRecordsFromUrl(params);
+			const filterLink = records.length || ["scope", "processing_errors", "query"].some((key) => params.has(key));
+			if (filterLink) {
+				const scope = params.get("scope") || relatedScope(records);
 				viewName.value = "";
 				restoringFilters = true;
 				Object.assign(filters, defaultFilters, {
 					search: params.get("query") || "", categories: [], tags: [],
-					target_doctype: params.get("target_doctype") || "", target_name: params.get("target_name") || "",
-					scope: scope === "archive" ? "effective" : scope,
+					related_records: records,
+					scope: ["archive", "processing_errors"].includes(scope) ? "effective" : scope,
+					processing_errors: params.get("processing_errors") === "1" || scope === "processing_errors",
 				});
 				restoringFilters = false;
 				sort_by.value = "modified_desc";
@@ -1004,7 +1090,7 @@
 			const show = ++showRequest;
 			const configured = loadSettings();
 			const loadedViews = fetchViews();
-			if (firstShow && !relatedLink && !params.has("query") && !params.has("create")) {
+			if (firstShow && !filterLink && !params.has("create")) {
 				const remembered = frappe.get_cookie(lastViewCookie);
 				if (remembered) {
 					const listVersion = listRequest;
@@ -1042,14 +1128,10 @@
 			trash: __("Trash"),
 			leaveTrash: __("Return to Documents"),
 			moveToTrash: __("Move to Trash"),
-			documentView: __("Document view"),
 			workflow: __("Workflow"),
 			addReference: __("Add Reference"),
-			effectiveDocuments: __("Effective Documents"),
 			workingRevisions: __("Working Revisions"),
 			processingErrors: __("Processing Errors"),
-			company: __("Company"),
-			allCompanies: __("All Companies"),
 			myApprovals: __("My Tasks"),
 			savedViews: __("Saved views"),
 			saveView: __("Save current view"),
@@ -1065,7 +1147,6 @@
 			noPreview: __("PDF preview is unavailable."),
 			relatedRecords: __("Related Records"),
 			relatedRecord: __("Related Record"),
-			allLinkedDocuments: __("All Linked Documents"),
 			clearRelatedFilter: __("Clear related record filter"),
 			primaryContext: __("Primary Context"),
 			evidence: __("Evidence"),
@@ -1095,32 +1176,19 @@
 			sidebar_class: "managed-sidebar",
 			components: {
 				status_filter: component(`
-					<div class="filter-box">
-						<select :value="filters.scope" @change="selectFilter('scope', $event)" data-fieldname="scope" :aria-label="text.documentView">
-							<option value="effective">{{ text.effectiveDocuments }}</option>
-							<option value="working">{{ text.workingRevisions }}</option>
-							<option v-if="filters.target_doctype" value="related">{{ text.allLinkedDocuments }}</option>
-							<option value="processing_errors">{{ text.processingErrors }}</option>
-						</select>
-					</div>
-					<div class="filter-box">
-						<select :value="filters.company" @change="selectFilter('company', $event)" data-fieldname="company" :aria-label="text.company">
-							<option value="">{{ text.allCompanies }}</option>
-							<option v-for="company in settings.companies" :key="company">{{ company }}</option>
-						</select>
-					</div>
 					<div class="filter-box dms-related-filter">
 						<button type="button" class="btn-refresh" data-dms-related-filter
-							:title="relatedFilterLabel" :aria-label="text.relatedRecord"
-							:aria-pressed="Boolean(filters.target_doctype && filters.target_name)" @click="chooseRelatedRecord">
+							:title="relatedFilterTitle" :aria-label="text.relatedRecord"
+							:class="{active: filters.related_records.length}" :aria-pressed="Boolean(filters.related_records.length)"
+							@click="chooseRelatedRecords">
 							<i class="fa fa-link" aria-hidden="true"></i> <span>{{ relatedFilterLabel }}</span>
 						</button>
-						<button v-if="filters.target_doctype || filters.target_name" type="button" class="btn-refresh"
-							:title="text.clearRelatedFilter" :aria-label="text.clearRelatedFilter" @click="clearRelatedRecord">
+						<button v-if="filters.related_records.length" type="button" class="btn-refresh"
+							:title="text.clearRelatedFilter" :aria-label="text.clearRelatedFilter" @click="clearRelatedRecords">
 							<i class="fa fa-times" aria-hidden="true"></i>
 						</button>
 					</div>
-				`, { filters, settings, selectFilter, relatedFilterLabel, chooseRelatedRecord, clearRelatedRecord }),
+				`, { filters, relatedFilterLabel, relatedFilterTitle, chooseRelatedRecords, clearRelatedRecords }),
 				filter_dropdown_actions: {
 					props: ["filterKind", "item", "close"],
 					template: `
@@ -1154,9 +1222,19 @@
 				},
 				saved_views: component(`
 					<template v-if="settings.can_save_view">
-						<button type="button" class="btn-refresh" :class="{active: filters.my_approvals}"
+						<button type="button" class="btn-refresh dms-toolbar-icon" data-dms-my-tasks :class="{active: filters.my_approvals}"
 							:aria-pressed="filters.my_approvals" :aria-label="text.myApprovals" :title="text.myApprovals" @click="toggleApprovals">
 							<i class="fa fa-check-square-o" aria-hidden="true"></i>
+						</button>
+						<button type="button" class="btn-refresh dms-toolbar-icon" data-dms-revision-filter="working"
+							:class="{active: filters.scope === 'working'}" :aria-pressed="filters.scope === 'working'"
+							:aria-label="text.workingRevisions" :title="text.workingRevisions" @click="toggleWorkingRevisions">
+							<i class="fa" :class="filters.scope === 'working' ? 'fa-pencil-square' : 'fa-pencil-square-o'" aria-hidden="true"></i>
+						</button>
+						<button type="button" class="btn-refresh dms-toolbar-icon" data-dms-revision-filter="errors"
+							:class="{active: filters.processing_errors}" :aria-pressed="filters.processing_errors"
+							:aria-label="text.processingErrors" :title="text.processingErrors" @click="toggleProcessingErrors">
+							<i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
 						</button>
 						<div class="filter-box saved-view-box">
 							<select :value="viewName" @change="applyView" :aria-label="text.savedViews">
@@ -1170,8 +1248,21 @@
 								<i class="fa fa-trash"></i>
 							</button>
 						</div>
+						<button v-if="!trashMode" type="button" class="btn-refresh dms-toolbar-icon"
+							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
+							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
+							:disabled="!semanticAvailable" @click="toggleSemantic">
+							<i class="fa fa-search-plus" aria-hidden="true"></i>
+						</button>
 					</template>
-				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals }),
+				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals,
+					toggleWorkingRevisions, toggleProcessingErrors, trashMode, semanticMode, semanticAvailable,
+					toggleSemantic() {
+						if (!canLeaveEditor()) return;
+						semanticMode.value = !semanticMode.value;
+						return changeFilters();
+					},
+				}),
 				toolbar_actions: {
 					template: `
 						<span ref="anchor" hidden></span>
@@ -1188,12 +1279,6 @@
 									aria-hidden="true"></i>
 							</button>
 						</Teleport>
-						<button v-if="settings.can_save_view && !trashMode" type="button" class="btn-refresh"
-							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
-							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
-							:disabled="!semanticAvailable" @click="toggleSemantic">
-							<i class="fa fa-search-plus" aria-hidden="true"></i>
-						</button>
 						<div v-if="settings.can_save_view" class="dropdown">
 							<button type="button" class="btn-refresh dropdown-toggle" data-toggle="dropdown"
 								:aria-label="text.documentTools" :title="text.documentTools" aria-haspopup="true">
@@ -1214,12 +1299,7 @@
 					setup() {
 						return {
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
-							text, settings, tools, trashMode, busy, semanticMode, semanticAvailable,
-							toggleSemantic() {
-								if (!canLeaveEditor()) return;
-								semanticMode.value = !semanticMode.value;
-								return changeFilters();
-							},
+							text, settings, tools, trashMode, busy,
 							toggleTrash() {
 								if (!canLeaveEditor()) return;
 								trashMode.value = !trashMode.value;

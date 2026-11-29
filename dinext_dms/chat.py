@@ -10,7 +10,8 @@ from frappe.utils.password import decrypt, encrypt
 
 from dinext_dms import constants as c
 from dinext_dms import semantic
-from dinext_dms.access import check_target, roles
+from dinext_dms.access import roles
+from dinext_dms.catalog import parse_related_records, related_records_allowed
 from dinext_dms.rag_config import complete, get_config
 
 SESSION = "Dinext Chat Session"
@@ -50,9 +51,7 @@ def _session_view(doc):
         if not semantic.readable(pinned):
             return None
         filters["revision"] = pinned["revision"]
-    if filters.get("target_doctype") and not check_target(
-        filters["target_doctype"], filters["target_name"], user=frappe.session.user
-    ):
+    if not related_records_allowed(parse_related_records(filters), frappe.session.user):
         return None
     title = _("New conversation")
     if scope.get("title") and all(semantic.readable(src) for src in scope["title_sources"]):
@@ -84,8 +83,11 @@ def open_session(document: str | None = None, revision: str | None = None, filte
         pinned = semantic.binding(document, revision, effective=False)
         if not pinned:
             frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
+    filters = semantic.parse_filters(filters)
+    if not related_records_allowed(filters["related_records"], frappe.session.user):
+        frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
     doc = frappe.get_doc({"doctype": SESSION, "title": _("New conversation"),
-                          "scope_data": _private({"filters": semantic.parse_filters(filters), "pinned": pinned})})
+                          "scope_data": _private({"filters": filters, "pinned": pinned})})
     doc.insert(ignore_permissions=True)
     return {"session": doc.name, "name": doc.name, "route": ["document-chat", "dinext", doc.name]}
 

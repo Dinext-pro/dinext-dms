@@ -24,13 +24,11 @@ def parse_filters(raw):
     source = frappe.parse_json(raw) if raw else {}
     if not isinstance(source, dict):
         frappe.throw(_("Invalid document filters."))
-    filters = {}
-    for key in ("company", "category", "target_doctype", "target_name"):
-        value = source.get(key)
-        if value:
-            if not isinstance(value, str) or len(value) > 140:
-                frappe.throw(_("Invalid document filters."))
-            filters[key] = value
+    filters = {"related_records": catalog.parse_related_records(source)}
+    if category := source.get("category"):
+        if not isinstance(category, str) or len(category) > 140:
+            frappe.throw(_("Invalid document filters."))
+        filters["category"] = category
     for key in ("categories", "tags"):
         if source.get(key):
             values = source[key]
@@ -39,12 +37,14 @@ def parse_filters(raw):
             ):
                 frappe.throw(_("Invalid document filters."))
             filters[key] = values
-    if bool(filters.get("target_doctype")) != bool(filters.get("target_name")):
-        frappe.throw(_("Select a complete business context."))
-    if source.get("scope", "effective") not in catalog.SCOPES:
+    scope = source.get("scope", "effective")
+    if not isinstance(scope, str) or scope not in catalog.SCOPES:
         frappe.throw(_("Unknown document filter."))
-    if source.get("scope"):
-        filters["scope"] = source["scope"]
+    filters["scope"] = scope
+    if "processing_errors" in source:
+        if not isinstance(source["processing_errors"], bool):
+            frappe.throw(_("Invalid document filters."))
+        filters["processing_errors"] = source["processing_errors"]
     if source.get("my_approvals"):
         filters["my_approvals"] = True
     return filters

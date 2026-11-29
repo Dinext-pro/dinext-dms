@@ -18,7 +18,6 @@ from dinext_dms import constants as c
 from dinext_dms import rag_config
 from dinext_dms.access import (
     can_use_documents,
-    check_target,
     document_allowed,
     require_document,
     require_revision,
@@ -68,43 +67,38 @@ def _names(value):
 def _filters(value):
     filters = _json(value, {}, dict)
     query = filters.get("query", "")
-    company = filters.get("company") or None
     scope = filters.get("scope") or "effective"
-    if scope == "archive":
+    processing_errors = filters.get("processing_errors", scope == "processing_errors")
+    if scope in ("archive", "processing_errors"):
         scope = "effective"
+    related_records = catalog.parse_related_records(filters)
     my_approvals = filters.get("my_approvals", False)
     view_mode = filters.get("view_mode") or "grid"
     sort_by = filters.get("sort_by") or "modified_desc"
-    target_doctype = filters.get("target_doctype") or None
-    target_name = filters.get("target_name") or None
     if (
         not isinstance(sort_by, str)
         or sort_by not in catalog.SORT_OPTIONS
         or not isinstance(query, str)
-        or (company is not None and (not isinstance(company, str) or len(company) > 140))
         or not isinstance(scope, str)
         or scope not in catalog.SCOPES
         or not isinstance(my_approvals, bool)
+        or not isinstance(processing_errors, bool)
         or not isinstance(view_mode, str)
         or view_mode not in VIEW_MODES
-        or bool(target_doctype) != bool(target_name)
-        or (scope == "related" and not target_doctype)
-        or any(value is not None and (not isinstance(value, str) or len(value) > 140)
-               for value in (target_doctype, target_name))
+        or (scope == "related" and not related_records)
     ):
         frappe.throw(_("Invalid document filters."))
     selected = {
         "query": query.strip()[:180],
-        "company": company,
         "scope": scope,
+        "processing_errors": processing_errors,
         "my_approvals": my_approvals,
+        "related_records": related_records,
         "view_mode": view_mode,
         "sort_by": sort_by,
         "categories": _names(filters.get("categories")),
         "tags": _names(filters.get("tags")),
     }
-    if target_doctype:
-        selected.update(target_doctype=target_doctype, target_name=target_name)
     sidebar_width = filters.get("sidebar_width")
     if type(sidebar_width) in (int, float) and 0.3 <= sidebar_width <= 0.7:
         selected["sidebar_width"] = sidebar_width
@@ -113,13 +107,9 @@ def _filters(value):
 
 def _available(filters, settings):
     return (
-        (not filters["company"] or filters["company"] in settings["companies"])
-        and set(filters["categories"]).issubset(row["name"] for row in settings["categories"])
+        set(filters["categories"]).issubset(row["name"] for row in settings["categories"])
         and set(filters["tags"]).issubset(row["name"] for row in settings["tags"])
-        and (
-            not filters.get("target_doctype")
-            or check_target(filters["target_doctype"], filters["target_name"], user=frappe.session.user) is not None
-        )
+        and catalog.related_records_allowed(filters["related_records"], frappe.session.user)
     )
 
 
@@ -243,7 +233,7 @@ def _search_page(filters, *, start=0, semantic=False):
     settings = _filter_options()
     if not _available(selected, settings):
         return {"items": [], "next": None, "unavailable": True}
-    if semantic and (selected["scope"] != "effective" or selected["my_approvals"]):
+    if semantic and (selected["scope"] == "working" or selected["processing_errors"] or selected["my_approvals"]):
         frappe.throw(_("Semantic search is available for effective documents."))
 
     query = selected["query"]
@@ -266,16 +256,15 @@ def _search_page(filters, *, start=0, semantic=False):
 def _catalog_page(selected, tag_options, start, revision):
     result = catalog.list_documents(
         scope=selected["scope"],
+        processing_errors=selected["processing_errors"],
         my_approvals=selected["my_approvals"],
         include_action_revision=True,
         sort_by=selected["sort_by"],
         query=selected["query"],
         exact_revision=revision,
-        company=selected["company"],
         categories=selected["categories"],
         tags=selected["tags"],
-        target_doctype=selected.get("target_doctype"),
-        target_name=selected.get("target_name"),
+        related_records=selected["related_records"],
         start=max(0, min(cint(start), 100000)),
     )
     tags = _with_tags((item["document"] for item in result["items"]), tag_options)

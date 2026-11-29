@@ -62,7 +62,8 @@ describe("Dinext document actions in the native console", () => {
 		visitDesk(consolePath);
 		cy.wait("@dinextList").its("response.statusCode").should("eq", 200);
 
-		cy.get('.paperless-toolbar select[data-fieldname="scope"]').should("be.visible");
+		cy.get('.paperless-toolbar [data-dms-revision-filter="working"]').should("be.visible");
+		cy.get('.paperless-toolbar [data-dms-revision-filter="errors"]').should("be.visible");
 		const queueLabel = Cypress.env("dmsPersonalQueueLabel") || "My Tasks";
 		cy.get('.paperless-toolbar button[aria-label="' + queueLabel + '"]').should("be.visible");
 		cy.get(".statuses-dropdown-btn").should("not.exist");
