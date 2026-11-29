@@ -222,6 +222,35 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(console.get_document(first.document)["effective"]["name"], first.name)
         self.assertEqual(console.list_documents({"tags": [first_tag, second_tag]})["items"], [])
 
+    def test_filter_management_follows_create_and_record_permissions(self):
+        shared = self.make_tag()
+        other = self.make_tag()
+
+        def editable(settings, key, name):
+            return next(row.get("can_edit", False) for row in settings[key] if row["name"] == name)
+
+        settings = console.options()
+        self.assertTrue(settings["can_create_categories"])
+        self.assertTrue(settings["can_create_tags"])
+        self.assertTrue(editable(settings, "categories", ARCHIVE_CATEGORY))
+        self.assertTrue(editable(settings, "tags", shared))
+
+        frappe.set_user(READER)
+        settings = console.options()
+        self.assertFalse(settings["can_create_categories"])
+        self.assertFalse(settings["can_create_tags"])
+        self.assertFalse(editable(settings, "categories", ARCHIVE_CATEGORY))
+        self.assertFalse(editable(settings, "tags", shared))
+
+        frappe.set_user("Administrator")
+        frappe.share.add(console.TAG, shared, user=READER, write=1)
+        frappe.set_user(READER)
+        self.assertTrue(frappe.has_permission(console.TAG, "write", doc=shared))
+        settings = console.options()
+        self.assertFalse(settings["can_create_tags"])
+        self.assertTrue(editable(settings, "tags", shared))
+        self.assertFalse(editable(settings, "tags", other))
+
     def test_saved_views_are_owner_scoped_and_revalidated(self):
         category = frappe.get_doc(
             {

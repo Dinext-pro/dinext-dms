@@ -1036,6 +1036,37 @@
 						</select>
 					</div>
 				`, { filters, settings, selectFilter }),
+				filter_dropdown_actions: {
+					props: ["filterKind", "item", "close"],
+					template: `
+						<button v-if="item?.can_edit" type="button" class="btn btn-default btn-xs btn-icon dms-filter-edit"
+							:data-dms-filter-edit="filterKind" :aria-label="editLabel" :title="editLabel" @click.stop="open">
+							<i class="fa fa-pencil" aria-hidden="true"></i>
+						</button>
+						<button v-else-if="!item && canCreate" type="button" class="dropdown-item dms-filter-create"
+							:data-dms-filter-create="filterKind" @click.stop="open">
+							<i class="fa fa-plus" aria-hidden="true"></i> {{ createLabel }}
+						</button>
+					`,
+					setup(props) {
+						const category = props.filterKind === "category";
+						const doctype = category ? "Document Category" : "Document Tag";
+						const canCreate = computed(() => category
+							? settings.value.can_create_categories : settings.value.can_create_tags);
+						const createLabel = category ? __("New Category") : __("New Tag");
+						const editLabel = computed(() => __("Edit {0}", [props.item?.name]));
+						function open() {
+							if (!canLeaveEditor()) return;
+							props.close();
+							if (props.item) return frappe.set_route("Form", doctype, props.item.name);
+							return frappe.model.with_doctype(doctype, () => {
+								const name = frappe.model.make_new_doc_and_get_name(doctype, true);
+								return frappe.set_route("Form", doctype, name);
+							});
+						}
+						return { canCreate, createLabel, editLabel, open };
+					},
+				},
 				saved_views: component(`
 					<template v-if="settings.can_save_view">
 						<button type="button" class="btn-refresh" :class="{active: filters.my_approvals}"

@@ -94,7 +94,8 @@ class TestYandexProvider(TestCase):
     def test_console_reports_chat_availability_without_calling_yandex(self):
         with patch.object(console, "_can_use_console", return_value=True) as can_use, \
              patch.object(console.catalog, "options", return_value={}), \
-             patch.object(console, "_tag_options", return_value=[]):
+             patch.object(console, "_tag_options", return_value=[]), \
+             patch.object(console, "_add_filter_actions"):
             self.assertEqual(console.options(), {
                 "tags": [], "can_save_view": True, "chat_available": True,
             })

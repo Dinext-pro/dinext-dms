@@ -94,6 +94,38 @@
     }
 }
 
+.paperless-app .filter-option-row {
+    display: flex;
+    align-items: center;
+}
+
+.paperless-app .filter-option-row > label {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.paperless-app .dms-filter-edit {
+    flex: none;
+    min-width: 24px;
+    margin-inline-end: 8px;
+}
+
+.paperless-app .dms-filter-create {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--pc-border);
+    color: var(--pc-primary);
+}
+
+.paperless-app .dms-filter-create:hover,
+.paperless-app .dms-filter-create:focus {
+    background: var(--pc-bg-hover);
+    color: var(--pc-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
     .paperless-app[data-dms-search-layout]::before,
     .paperless-app[data-dms-search-layout] > .paperless-toolbar {

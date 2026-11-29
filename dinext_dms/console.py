@@ -159,10 +159,26 @@ def _filter_options():
     }
 
 
+def _add_filter_actions(settings, doctype, key):
+    settings[f"can_create_{key}"] = frappe.has_permission(doctype, "create")
+    if not frappe.has_permission(doctype, "write"):
+        return
+    for item in settings[key]:
+        try:
+            record = frappe.get_cached_doc(doctype, item["name"])
+        except frappe.DoesNotExistError:
+            frappe.clear_last_message()
+            continue
+        item["can_edit"] = record.has_permission("write") and record.has_permission("read")
+
+
 @frappe.whitelist(methods=["GET"])
 def options():
     settings = _filter_options()
     settings["chat_available"] = settings["can_save_view"] and rag_config.configured()
+    if settings["can_save_view"]:
+        _add_filter_actions(settings, c.CATEGORY, "categories")
+        _add_filter_actions(settings, TAG, "tags")
     return settings
 
 
