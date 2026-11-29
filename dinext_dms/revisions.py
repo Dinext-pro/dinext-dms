@@ -149,6 +149,13 @@ def validate_revision(revision):
         protected = tuple(field for field in protected if field not in {
             "title", "document_number", "metadata_snapshot", "content_fingerprint",
         })
+    if (
+        _WRITE.get() and old.docstatus == 0 and revision.docstatus == 1
+        and revision.workflow_state == c.SUBMITTED and not old.get(c.ACK_STATE)
+        and revision.get(c.ACK_STATE) == c.ACK_READY and revision.flags.workflow_scenario_prepared
+    ):
+        # The Workflow engine can prepare acknowledgment on the first Submit.
+        protected = tuple(field for field in protected if field != c.ACK_STATE)
     if any(revision.get(field) != old.get(field) for field in protected):
         frappe.throw(_("Create a new revision to change the file or its approval details."))
     if old.sealed_at and revision.sealed_at != old.sealed_at:
