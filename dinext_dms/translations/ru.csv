@@ -68,6 +68,10 @@ Related,Связанный документ
 Related Documents,Связанные документы
 Related Records,Связанные карточки
 Related Record,Связанный объект
+Related records ({0}),Связанные объекты ({0})
+Add to filter,Добавить в фильтр
+Remove {0} from filter,Убрать из фильтра {0}
+Select a related record.,Выберите связанный объект.
 All Linked Documents,Все связанные документы
 Clear related record filter,Сбросить фильтр по связанному объекту
 Remove link to {0},Удалить связь с {0}

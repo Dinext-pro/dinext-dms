@@ -1,4 +1,4 @@
-import { login, loginDeskSession, visitDesk } from "../support/desk";
+import { login, loginDeskSession, selectRelatedFilterRecord, visitDesk } from "../support/desk";
 
 const fixture = Cypress.env("dmsSearchToolbar");
 const consolePath = "/app/document-management-console";
@@ -23,7 +23,10 @@ function openDocument(query = "") {
 
 function checkSidebarClosed() {
 	cy.get(sidebar).should("not.exist");
-	cy.location("search").should("eq", "");
+	cy.location("search").should(query => {
+		const params = new URLSearchParams(query);
+		expect(params.has("document") || params.has("revision")).to.be.false;
+	});
 }
 
 function checkExpanded(open) {
@@ -118,6 +121,38 @@ describe("Collapsible DMS search toolbar", () => {
 		checkExpanded(false);
 		cy.get(search).focus();
 		checkExpanded(true);
+	});
+
+	it("keeps all desktop filters in the search row with the preview open", () => {
+		const working = "[data-dms-revision-filter='working']";
+		const errors = "[data-dms-revision-filter='errors']";
+		const filters = [
+			"[data-dms-tool='chat']", categoryButton, "[data-dms-related-filter]", tagButton,
+			"[data-dms-my-tasks]", working, errors, ".saved-view-box select",
+			"[data-dms-tool='semantic']", "select[aria-label='Sort']",
+		];
+		cy.viewport(1440, 900);
+		login("Administrator");
+		setChatAvailable(true);
+		openDocument();
+
+		for (const [width, theme] of [[1440, "light"], [1024, "dark"], [1280, "light"]]) {
+			cy.viewport(width, 900);
+			cy.window().then((win) => win.frappe.ui.set_theme(theme));
+			checkExpanded(false);
+			cy.get(toolbar).should(($bar) => {
+				const bar = $bar[0];
+				const input = bar.querySelector(".search-box").getBoundingClientRect();
+				for (const selector of filters) {
+					const rect = bar.querySelector(selector).getBoundingClientRect();
+					expect(rect.width, selector + " width").to.be.greaterThan(0);
+					expect(rect.top + rect.height / 2, selector + " center").to.be.closeTo(input.top + input.height / 2, 1);
+					expect(rect.right, selector + " stays inside toolbar").to.be.at.most(bar.getBoundingClientRect().right);
+				}
+				expect(bar.querySelector("[data-dms-my-tasks]").nextElementSibling).to.eq(bar.querySelector(working));
+				expect(bar.querySelector(working).nextElementSibling).to.eq(bar.querySelector(errors));
+			});
+		}
 	});
 
 	it("keeps Table View aligned below the toolbar with and without a preview", () => {
@@ -262,7 +297,7 @@ describe("Collapsible DMS search toolbar", () => {
 		}
 	});
 
-	it("closes on company, revision scope and text changes while a refresh keeps the selection", () => {
+	it("closes on related company, processing errors and text changes while a refresh keeps the selection", () => {
 		cy.viewport(1440, 900);
 		login();
 		openDocument(fixture.title);
@@ -276,15 +311,19 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.get(toolbar + ' select[aria-label="Sort"]').select("title_asc");
 		cy.wait("@filteredDocuments").its("response.statusCode").should("eq", 200);
 		cy.get(sidebar).should("be.visible");
-		cy.get(toolbar + ' select[data-fieldname="company"]').select("DMS Acceptance Company");
+		cy.get(toolbar + " [data-dms-related-filter]").click();
+		selectRelatedFilterRecord("Company", "DMS Acceptance Company");
+		cy.contains(".modal.show button.btn-primary", "Apply Filters").click();
 		checkSidebarClosed();
 
 		cy.contains(".paperless-card .doc-title", fixture.title).click();
 		cy.get(search).focus();
 		checkExpanded(true);
-		cy.get(toolbar + ' select[data-fieldname="scope"]').select("archive");
+		const errors = toolbar + " [data-dms-revision-filter='errors']";
+		cy.get(errors).click().should("have.attr", "aria-pressed", "true");
 		checkSidebarClosed();
 
+		cy.get(errors).click().should("have.attr", "aria-pressed", "false");
 		cy.contains(".paperless-card .doc-title", fixture.title).click();
 		cy.get(sidebar).should("be.visible");
 		cy.get(search).clear();
@@ -306,7 +345,7 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.get(toolbar + " .dropdown-menu:visible").should("be.visible")
 			.find("[data-dms-tool='chat']").should("not.exist");
 		cy.get(tools).click();
-		cy.get(toolbar + ' select[data-fieldname="scope"]').select("archive");
+		cy.get(toolbar + " [data-dms-revision-filter='errors']").click();
 		checkSidebarClosed();
 		cy.intercept("POST", "**/api/method/dinext_dms.chat.open_session").as("openChat");
 		cy.intercept("POST", "**/api/method/dinext_dms.chat.get_session").as("loadChat");
@@ -314,7 +353,7 @@ describe("Collapsible DMS search toolbar", () => {
 		cy.wait("@openChat").its("response.statusCode").should("eq", 200);
 		cy.wait("@loadChat").then(({ response }) => {
 			expect(response.statusCode).to.eq(200);
-			expect(JSON.parse(response.body.message.session.filters_json).scope).to.eq("archive");
+			expect(JSON.parse(response.body.message.session.filters_json).processing_errors).to.eq(true);
 		});
 		cy.location("pathname").should("match", /\/app\/document-chat\/dinext\/.+/);
 		cy.get("#chat-input").should("be.visible");

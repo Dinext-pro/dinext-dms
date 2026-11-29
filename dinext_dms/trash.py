@@ -9,7 +9,7 @@ from frappe.utils import cint, now_datetime
 
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, require_document
-from dinext_dms.catalog import matching_references, revision_view
+from dinext_dms.catalog import related_constraints, revision_view
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
 
@@ -55,13 +55,13 @@ def list_trashed(start=0, query="", filters=None):
     if not _available(selected, _filter_options()):
         return {"items": [], "next": None, "unavailable": True}
     requested = {c.OWNER_FIELD: c.PROVIDER, "is_deleted": 1}
-    if selected.get("target_doctype"):
-        references = matching_references(selected["target_doctype"], selected["target_name"])
+    companies, references = related_constraints(selected["related_records"])
+    if references is not None:
         if not references:
             return {"items": [], "next": None}
         requested["name"] = ("in", list(references))
-    if selected["company"]:
-        requested[c.COMPANY] = selected["company"]
+    if companies:
+        requested[c.COMPANY] = ("in", companies)
     if selected["categories"]:
         requested["category"] = ("in", selected["categories"])
     tags = set(selected["tags"])

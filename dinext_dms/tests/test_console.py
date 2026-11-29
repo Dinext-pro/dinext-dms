@@ -4,7 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import access, catalog, console
+from dinext_dms import access, catalog, chat, console
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
@@ -100,6 +100,79 @@ class TestConsole(FrappeTestCase):
         self.assertFalse(console.has_related_documents(**context))
         self.assertEqual(console.list_documents(selected), {"items": [], "next": None, "unavailable": True})
         self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
+
+    def test_working_and_processing_errors_filter_the_same_selected_revision(self):
+        effective = self.make_document()
+        working = ingest(
+            document=effective.document, title="Working copy", filename="working.txt", content=b"Working",
+            operation_id=frappe.generate_hash(length=20),
+        )
+        criteria = {"query": effective.document}
+
+        def revisions(**filters):
+            return [row["name"] for row in console.list_documents({**criteria, **filters})["items"]]
+
+        self.assertEqual(revisions(), [effective.name])
+        self.assertEqual(revisions(scope="working"), [working.name])
+        self.assertEqual(revisions(processing_errors=True), [])
+        self.assertEqual(revisions(scope="working", processing_errors=True), [])
+        frappe.db.set_value(c.VERSION, working.source_version_id, "preview_status", "Failed")
+        self.assertEqual(revisions(processing_errors=True), [])
+        self.assertEqual(revisions(scope="working", processing_errors=True), [working.name])
+        frappe.db.set_value(c.VERSION, effective.source_version_id, "ocr_status", "Failed")
+        self.assertEqual(revisions(processing_errors=True), [effective.name])
+        self.assertEqual(revisions(scope="processing_errors"), [effective.name])
+        frappe.set_user(READER)
+        self.assertEqual(revisions(scope="working", processing_errors=True), [])
+
+    def test_related_records_match_across_types_and_recheck_saved_filter_access(self):
+        project = seed_attachment_project("DMS filter first " + frappe.generate_hash(length=10))
+        other = seed_attachment_project("DMS filter second " + frappe.generate_hash(length=10))
+        frappe.share.add("Project", project, READER, read=1)
+        frappe.share.add("Project", other, READER, read=1)
+        task = frappe.get_doc({
+            "doctype": "Task", "subject": "DMS filter " + frappe.generate_hash(length=10), "project": project,
+        }).insert()
+        frappe.share.add("Task", task.name, READER, read=1)
+        first = self.make_document(project=project)
+        second = self.make_document(project=other)
+        excluded = self.make_document(project=project)
+        frappe.set_user("Administrator")
+        catalog.link(first.document, "Task", task.name)
+        catalog.link(second.document, "Task", task.name, revision=second.name, relation="Evidence")
+        tag = self.make_tag()
+        for row in (first, second, excluded):
+            console.update_tags(row.document, add=[tag])
+
+        records = [
+            {"doctype": "Project", "name": project},
+            {"doctype": "Project", "name": other},
+            {"doctype": "Task", "name": task.name},
+            {"doctype": "Company", "name": COMPANY},
+        ]
+        filters = {"related_records": records, "scope": "related", "tags": [tag], "sort_by": "title_asc"}
+        frappe.set_user(READER)
+        self.assertCountEqual(
+            [row["name"] for row in console.list_documents(filters)["items"]], [first.name, second.name]
+        )
+        saved = console.save_saved_view("DMS filters " + frappe.generate_hash(length=12), filters)
+        self.assertEqual(saved["filters"]["related_records"], records)
+        conversation = chat.open_session(filters=filters)["session"]
+        self.assertTrue(chat.get_session(conversation)["session"])
+        self.assertEqual(console.list_documents({**filters, "scope": "working"})["items"], [])
+        self.assertCountEqual(
+            [row["name"] for row in console.list_documents({
+                "company": COMPANY, "target_doctype": "Project", "target_name": project, "tags": [tag],
+            })["items"]], [first.name, excluded.name]
+        )
+
+        frappe.set_user("Administrator")
+        frappe.share.remove("Task", task.name, READER)
+        frappe.set_user(READER)
+        self.assertEqual(console.list_documents(filters), {"items": [], "next": None, "unavailable": True})
+        self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
+        with self.assertRaises(frappe.PermissionError):
+            chat.get_session(conversation)
 
     def test_unlink_keeps_primary_context_and_evidence(self):
         project = seed_attachment_project("DMS unlink " + frappe.generate_hash(length=10))
@@ -233,7 +306,7 @@ class TestConsole(FrappeTestCase):
                filename="draft.txt", content=b"Draft", operation_id=frappe.generate_hash(length=20))
         assigned = {item.name for item in revisions}
         with patch.object(catalog, "_personal_approval_revisions", return_value=assigned), patch.object(catalog, "PAGE_SIZE", 1):
-            for context in [{"scope": "working", "target_doctype": "Project", "target_name": project},
+            for context in [{"scope": "related", "target_doctype": "Project", "target_name": project},
                             {"my_approvals": True}]:
                 for sort_by, expected in [("title_asc", list(reversed(revisions))), ("document_code_asc", revisions)]:
                     first = catalog.list_documents(**context, sort_by=sort_by)
@@ -372,6 +445,18 @@ class TestConsole(FrappeTestCase):
         self.assertNotIn(missing_project, str(frappe.local.message_log))
 
 class TestConsoleFilterDefaults(TestCase):
+    def test_legacy_company_single_record_and_error_scope_are_restored(self):
+        filters = console._filters({
+            "company": "DMS Example", "target_doctype": "Project", "target_name": "DMS Project",
+            "scope": "processing_errors",
+        })
+        self.assertEqual(filters["scope"], "effective")
+        self.assertTrue(filters["processing_errors"])
+        self.assertEqual(filters["related_records"], [
+            {"doctype": "Company", "name": "DMS Example"},
+            {"doctype": "Project", "name": "DMS Project"},
+        ])
+
     def test_older_saved_views_keep_default_sort_and_new_views_keep_their_sort(self):
         self.assertEqual(console._filters({"view_mode": "list"}).get("sort_by"), "modified_desc")
         self.assertEqual(console._filters({"sort_by": "title_asc"}).get("sort_by"), "title_asc")

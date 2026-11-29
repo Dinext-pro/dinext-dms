@@ -82,7 +82,7 @@ describe("Inline edits across Document tabs", () => {
 		const note = "DMS-LOCAL-DEMO pending description";
 		const text = "DMS-LOCAL-DEMO pending OCR";
 		const query = ".paperless-toolbar .search-box input";
-		const scope = '.paperless-toolbar select[data-fieldname="scope"]';
+		const working = '.paperless-toolbar [data-dms-revision-filter="working"]';
 		const views = '.paperless-toolbar select[aria-label="Saved views"]';
 		openNative(editor, document, v2);
 		cy.window().then(win => win.frappe.call("dinext_dms.console.save_saved_view", {
@@ -103,7 +103,7 @@ describe("Inline edits across Document tabs", () => {
 
 		cy.get(query).focus().type("X");
 		cy.get(query).should("have.value", "");
-		cy.get(scope).select("working").should("have.value", "effective");
+		cy.get(working).click().should("have.attr", "aria-pressed", "false");
 		cy.get(query).focus();
 		cy.get(".categories-dropdown-btn").click();
 		cy.contains(".categories-dropdown-menu label", "DMS Acceptance Archive")

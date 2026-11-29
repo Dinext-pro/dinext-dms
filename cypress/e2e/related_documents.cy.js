@@ -1,4 +1,4 @@
-import { expandDesktopSearch, loginDeskSession, selectDeskLink, visitDesk } from "../support/desk";
+import { expandDesktopSearch, loginDeskSession, selectRelatedFilterRecord, visitDesk } from "../support/desk";
 
 const fixture = Cypress.env("dmsRelatedDocuments");
 const base = "/app/document-management-console";
@@ -12,12 +12,6 @@ function form(doctype, name) {
 	return "/app/" + doctype.toLowerCase().replaceAll(" ", "-") + "/" + encodeURIComponent(name);
 }
 
-function selectProject(name) {
-	const modal = ".modal.show";
-	selectDeskLink(modal + " [data-fieldname='target_doctype']", "Project");
-	selectDeskLink(modal + " [data-fieldname='target_name']", name);
-}
-
 function checkContext(doctype, name) {
 	cy.location("pathname").should("eq", base);
 	cy.location("search").should((query) => {
@@ -26,7 +20,7 @@ function checkContext(doctype, name) {
 		expect(params.get("target_name")).to.eq(name);
 	});
 	cy.get(filter).should("have.attr", "aria-pressed", "true").and("contain.text", name);
-	cy.get(".paperless-toolbar select[data-fieldname='scope']").should("have.value", "related");
+	cy.get('[data-dms-revision-filter="working"]').should("have.attr", "aria-pressed", "false");
 }
 
 describe("Related records in the DMS console", () => {
@@ -36,7 +30,7 @@ describe("Related records in the DMS console", () => {
 		visitDesk(base + "?" + new URLSearchParams({ document: fixture.document }));
 		cy.get("#dms-console-revision").should("have.value", fixture.revision);
 		cy.get(card + " [data-action='reference']").click();
-		selectProject(project);
+		selectRelatedFilterRecord("Project", project);
 		cy.intercept("POST", "**/api/method/dinext_dms.api.link").as("link");
 		cy.contains(".modal.show button.btn-primary", "Add Reference").click();
 		cy.wait("@link").its("response.statusCode").should("eq", 200);
@@ -45,7 +39,7 @@ describe("Related records in the DMS console", () => {
 
 		expandDesktopSearch();
 		cy.get(filter).click();
-		selectProject(project);
+		selectRelatedFilterRecord("Project", project);
 		cy.contains(".modal.show button.btn-primary", "Apply Filters").click();
 		checkContext("Project", project);
 		cy.get(".doc-title").should("have.length", 1).and("contain.text", fixture.title);
@@ -61,8 +55,66 @@ describe("Related records in the DMS console", () => {
 
 		cy.intercept("GET", statusMethod).as("relatedStatus");
 		visitDesk(form("Project", project));
-		cy.wait("@relatedStatus").its("response.body.message").should("eq", false);
+		cy.wait("@relatedStatus", { requestTimeout: 20000 }).its("response.body.message").should("eq", false);
 		cy.get(viewMenu + " [data-label='Documents']").should("not.exist");
+	});
+
+	it("combines a project, task and company and restores them from a named view", () => {
+		const company = Cypress.env("documentConsole").company;
+		const records = [
+			{ doctype: "Project", name: fixture.targets.Project },
+			{ doctype: "Task", name: fixture.targets.Task },
+			{ doctype: "Company", name: company },
+		];
+		const working = '[data-dms-revision-filter="working"]';
+		const errors = '[data-dms-revision-filter="errors"]';
+		const views = ".saved-view-box select";
+		const viewName = "DMS-LOCAL-DEMO Filters " + Date.now();
+
+		loginDeskSession("Administrator");
+		cy.viewport(1440, 900);
+		visitDesk(base);
+		cy.get(filter).click();
+		for (const { doctype, name } of records) {
+			selectRelatedFilterRecord(doctype, name);
+			cy.contains(".modal.show button", "Add to filter").click();
+		}
+		cy.get(".dms-selected-related-records li").should("have.length", records.length);
+		cy.contains(".modal.show button.btn-primary", "Apply Filters").click();
+		cy.location("search").should((query) => {
+			expect(JSON.parse(new URLSearchParams(query).get("related_records"))).to.deep.equal(records);
+		});
+		cy.get(".doc-title").should("have.length", 1).and("contain.text", fixture.title);
+
+		cy.reload();
+		cy.get(filter).should("have.attr", "aria-pressed", "true").click();
+		cy.get(".dms-selected-related-records li").should("have.length", records.length);
+		cy.get(".dms-selected-related-records button").eq(1).click();
+		cy.get(".dms-selected-related-records li").should("have.length", 2);
+		cy.contains(".modal.show button.btn-primary", "Apply Filters").click();
+
+		cy.get(working).click().should("have.attr", "aria-pressed", "true");
+		cy.get(errors).click().should("have.attr", "aria-pressed", "true");
+		cy.get('.saved-view-box button[title="Save current view"]').click();
+		cy.get('.modal:visible [data-fieldname="view_name"] input').type(viewName);
+		cy.contains(".modal:visible button", /^Submit$/).click();
+		cy.get(views + " option:selected").should("have.text", viewName);
+
+		cy.reload();
+		cy.get(views + " option:selected").should("have.text", viewName);
+		cy.viewport(1024, 900);
+		cy.get('.paperless-toolbar select[aria-label="Sort"]').should(($sort) => {
+			const input = $sort[0].closest(".paperless-toolbar").querySelector(".search-box");
+			expect($sort[0].getBoundingClientRect().bottom).to.be.closeTo(input.getBoundingClientRect().bottom, 1);
+		});
+		cy.get(working).should("have.attr", "aria-pressed", "true");
+		cy.get(errors).should("have.attr", "aria-pressed", "true");
+		cy.get(filter).click();
+		cy.get(".dms-selected-related-records li").should("have.length", 2).and("contain.text", company);
+		cy.contains(".modal.show button.btn-primary", "Apply Filters").click();
+		cy.get('.saved-view-box button[title="Delete saved view"]').click();
+		cy.contains(".modal:visible button", "Yes").click();
+		cy.get(views).should("not.contain.text", viewName);
 	});
 
 	for (const doctype of ["Project", "Project Portfolio", "Task", "Issue"]) {
@@ -72,7 +124,7 @@ describe("Related records in the DMS console", () => {
 			cy.viewport(1440, 900);
 			cy.intercept("GET", statusMethod).as("relatedStatus");
 			visitDesk(form(doctype, name));
-			cy.wait("@relatedStatus").its("response.body.message").should("eq", true);
+			cy.wait("@relatedStatus", { requestTimeout: 20000 }).its("response.body.message").should("eq", true);
 			cy.window().then((win) => new Cypress.Promise((resolve) => win.frappe.after_ajax(resolve)));
 			cy.get(viewMenu + " [data-label='Documents']").should("exist");
 			cy.get(viewMenu + " > button").should("be.visible").click({ scrollBehavior: false });

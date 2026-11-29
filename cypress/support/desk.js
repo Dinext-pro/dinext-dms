@@ -59,6 +59,15 @@ export function selectUploadFiles(files, { dragDrop = false, confirm = "Upload" 
 	return confirmUpload(confirm);
 }
 
+export function selectRelatedFilterRecord(doctype, name) {
+	const modal = ".modal.show";
+	cy.window().should(win => {
+		expect(win.cur_dialog?.get_field("target_doctype")?.$wrapper.is(":visible")).to.eq(true);
+	});
+	selectDeskLink(modal + " [data-fieldname='target_doctype']", doctype);
+	return selectDeskLink(modal + " [data-fieldname='target_name']", name);
+}
+
 export function selectDeskLink(selector, value) {
 	cy.get(selector).find("input").clear().type(value, { parseSpecialCharSequences: false });
 	return cy.get(selector).find(".awesomplete [role='option']")

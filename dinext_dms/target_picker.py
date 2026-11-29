@@ -8,7 +8,7 @@ from frappe.desk import search
 from frappe.utils import cint
 
 from dinext_dms import constants as c
-from dinext_dms.access import check_target, roles
+from dinext_dms.access import check_target, company_allowed, roles
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.target_records import target_meta
 
@@ -95,6 +95,16 @@ def search_records(doctype, txt, searchfield, start, page_len, filters=None):
     filters = frappe.parse_json(filters) if filters else {}
     purpose = filters.get("purpose") if isinstance(filters, dict) else None
     user = frappe.session.user
+    if purpose == "filter":
+        if doctype == "Company":
+            needle = txt[:140].strip().casefold()
+            companies = [
+                (name,) for name in frappe.get_all("Company", pluck="name", order_by="name")
+                if needle in name.casefold() and company_allowed(name, user)
+            ]
+            offset = max(0, cint(start))
+            return companies[offset:offset + _page_length(page_len)]
+        purpose = "read"
 
     def can_choose(name):
         if purpose in {"read", "write"}:

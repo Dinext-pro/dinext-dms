@@ -93,7 +93,7 @@ describe("Upstream console with managed revisions", () => {
 			.its("response.statusCode").should("equal", 200);
 		cy.get(sidebar + " .btn-close-sidebar").click();
 		cy.get(".paperless-toolbar .search-box input").focus().type(prefix);
-		cy.get('.paperless-toolbar select[data-fieldname="scope"]').select("working");
+		cy.get('.paperless-toolbar [data-dms-revision-filter="working"]').click();
 		cy.get('.paperless-toolbar select[aria-label="Sort"]').select("title_asc");
 		waitForPage("@firstPage");
 		const titles = ".paperless-card .doc-title";

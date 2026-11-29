@@ -243,6 +243,76 @@ def matching_references(doctype, name):
     return references
 
 
+def parse_related_records(filters):
+    if "related_records" in filters:
+        rows = filters["related_records"]
+    else:
+        rows = []
+        if company := filters.get("company"):
+            rows.append({"doctype": "Company", "name": company})
+        doctype, name = filters.get("target_doctype"), filters.get("target_name")
+        if doctype or name:
+            rows.append({"doctype": doctype, "name": name})
+    if not isinstance(rows, list):
+        frappe.throw(_("Invalid document filters."))
+
+    records = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            frappe.throw(_("Invalid document filters."))
+        doctype, name = row.get("doctype"), row.get("name")
+        if any(not isinstance(value, str) or not value or len(value) > 140 for value in (doctype, name)):
+            frappe.throw(_("Invalid document filters."))
+        records[doctype, name] = {"doctype": doctype, "name": name}
+    return list(records.values())
+
+
+def related_records_allowed(records, user):
+    return all(
+        company_allowed(row["name"], user) if row["doctype"] == "Company"
+        else check_target(row["doctype"], row["name"], user=user) is not None
+        for row in records
+    )
+
+
+def _common_references(left, right):
+    # A link to the document applies to every revision. Exact links still restrict
+    # the result when one of the record types links only to specific revisions.
+    if None in left:
+        return list(dict.fromkeys(left + right)) if None in right else right
+    if None in right:
+        return left
+    return [revision for revision in left if revision in right]
+
+
+def related_constraints(records):
+    companies = []
+    groups = {}
+    for row in records:
+        doctype, name = row["doctype"], row["name"]
+        if doctype == "Company":
+            if not company_allowed(name, frappe.session.user):
+                frappe.throw(_("You do not have access to this context."), frappe.PermissionError)
+            companies.append(name)
+            continue
+        group = groups.setdefault(doctype, {})
+        for document, revisions in matching_references(doctype, name).items():
+            links = group.setdefault(document, [])
+            links.extend(revision for revision in revisions if revision not in links)
+
+    references = None
+    for group in groups.values():
+        if references is None:
+            references = group
+        else:
+            references = {
+                document: links
+                for document in references.keys() & group.keys()
+                if (links := _common_references(references[document], group[document]))
+            }
+    return companies, references
+
+
 def personal_revision_transitions(reference_names):
     from dinext_common.workflow_approval.api import MAX_BULK_DOCUMENTS, get_my_source_transitions
 
@@ -349,6 +419,7 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
 def list_documents(
     *,
     scope="effective",
+    processing_errors=False,
     my_approvals=False,
     include_action_revision=False,
     query="",
@@ -356,6 +427,7 @@ def list_documents(
     category=None,
     target_doctype=None,
     target_name=None,
+    related_records=(),
     start=0,
     sort_by="modified_desc",
     categories=(),
@@ -363,18 +435,18 @@ def list_documents(
     exact_revision=None,
     page_size=None,
 ):
-    from dinext_dms.storage import version_content
-
     page_size = page_size or PAGE_SIZE
     if scope not in SCOPES or sort_by not in SORT_OPTIONS:
         frappe.throw(_("Unknown document filter."))
-    if bool(target_doctype) != bool(target_name) or (scope == "related" and not target_doctype):
+    if bool(target_doctype) != bool(target_name) or (scope == "related" and not (target_doctype or related_records)):
         frappe.throw(_("Select a complete business context."))
     user = frappe.session.user
     if user != "Administrator" and not roles(user).intersection(c.ROLES):
         return {"items": [], "next": None}
 
-    references = matching_references(target_doctype, target_name) if target_doctype else None
+    companies, references = related_constraints(related_records)
+    if target_doctype:
+        references = matching_references(target_doctype, target_name)
     if exact_revision:
         if references is not None:
             linked = references.get(exact_revision.document, ())
@@ -384,6 +456,8 @@ def list_documents(
     filters = {c.OWNER_FIELD: c.PROVIDER}
     if company:
         filters[c.COMPANY] = company
+    elif companies:
+        filters[c.COMPANY] = ("in", companies)
     if category:
         filters["category"] = category
     elif categories:
@@ -453,26 +527,27 @@ def list_documents(
             selected = parent.get(revision_field)
             if include_working and not selected:
                 selected = parent.get(c.WORKING)
-            if exact_revision and scope == "working" and not my_approvals and selected != exact_revision.name:
-                continue
             if my_approvals:
                 selected = assigned[0].name if assigned else None
             options_ = references[name] if references is not None else [None]
             for revision_id in dict.fromkeys(pinned or selected for pinned in options_):
                 if not revision_id or (ordered_revision and ordered_revision != revision_id):
                     continue
+                if scope == "working" and revision_id != parent.get(c.WORKING):
+                    continue
                 if my_approvals and revision_id not in {row.name for row in assigned}:
                     continue
                 record = frappe.get_doc(c.REVISION, revision_id)
                 if record.document != parent.name or not revision_allowed(record, user, parent=parent):
                     continue
-                version = (
-                    version_content(parent.name, record.source_version_id)
-                    if scope == "processing_errors"
-                    else None
-                )
-                if version and "Failed" not in (version["ocr_status"], version["preview_status"]):
-                    continue
+                if processing_errors or scope == "processing_errors":
+                    status = frappe.db.get_value(
+                        c.VERSION,
+                        {"name": record.source_version_id, "document": name, "original_id": record.original_file},
+                        ["ocr_status", "preview_status"],
+                    )
+                    if not status or "Failed" not in status:
+                        continue
                 snippet = None
                 if needle:
                     from dinext_dms.document_fields import can_read_ocr

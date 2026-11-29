@@ -64,6 +64,115 @@
     outline-offset: 2px;
 }
 
+@media (min-width: 993px) {
+    .paperless-app[data-dms-search-layout] {
+        container: dms-toolbar / inline-size;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar {
+        --dms-toolbar-button: 34px;
+        column-gap: 6px;
+        row-gap: 0;
+        padding-inline: 8px;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar::after {
+        content: "";
+        flex: 0 0 100%;
+        order: 1;
+    }
+
+    .paperless-toolbar > .btn-refresh:has(> .fa-refresh),
+    .paperless-toolbar > .doc-count,
+    .paperless-toolbar > .view-toggles,
+    .paperless-toolbar > .dropdown,
+    .paperless-toolbar > .btn-upload {
+        order: 2;
+        margin-block-start: 6px;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box {
+        flex: 1 1 120px;
+        min-inline-size: 96px;
+        max-inline-size: 460px;
+    }
+
+    .paperless-toolbar .dms-toolbar-icon,
+    .paperless-toolbar .dms-search-toggle-host .dms-chat-launch,
+    .paperless-toolbar .saved-view-box .btn-refresh,
+    .paperless-toolbar .dms-related-filter > .btn-refresh:not([data-dms-related-filter]) {
+        flex: none;
+        inline-size: var(--dms-toolbar-button);
+        padding-inline: 0;
+    }
+
+    .paperless-toolbar .categories-dropdown-btn,
+    .paperless-toolbar .tags-dropdown-btn,
+    .paperless-app[data-dms-search-layout] .dms-related-filter > [data-dms-related-filter] {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding-inline: 8px;
+        max-inline-size: 142px;
+    }
+
+    .paperless-toolbar .categories-dropdown-btn > span,
+    .paperless-toolbar .tags-dropdown-btn > span,
+    .paperless-toolbar .dms-related-filter > [data-dms-related-filter] > span {
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .paperless-toolbar > .filter-box > select {
+        inline-size: 128px;
+        max-inline-size: 100%;
+        padding-inline: 8px 22px;
+        text-overflow: ellipsis;
+    }
+
+    .paperless-toolbar > .saved-view-box > select {
+        inline-size: 105px;
+    }
+}
+
+@container dms-toolbar (max-width: 1180px) {
+    .paperless-toolbar .dms-related-filter > [data-dms-related-filter] > span {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        clip-path: inset(50%);
+    }
+}
+
+@container dms-toolbar (max-width: 1070px) {
+    .paperless-toolbar .categories-dropdown-btn > span,
+    .paperless-toolbar .tags-dropdown-btn > span {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        clip-path: inset(50%);
+    }
+}
+
+@container dms-toolbar (max-width: 875px) {
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar {
+        --dms-toolbar-button: 30px;
+        column-gap: 4px;
+        padding-inline: 6px;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box {
+        flex-basis: 96px;
+    }
+
+    .paperless-toolbar > .filter-box > select,
+    .paperless-toolbar > .saved-view-box > select {
+        inline-size: 88px;
+    }
+}
+
 @media (max-width: 992px) {
     .paperless-app[data-dms-search-layout] {
         --dms-search-row-height: 54px;
@@ -387,6 +496,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.dms-selected-related-records li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
 }
 
 .managed-sidebar .dms-related-row {
