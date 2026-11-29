@@ -693,11 +693,11 @@
 			}
 		}
 
-		function showCard(document) {
+		function showCard(document, pinRevision = true) {
 			const page = Number(new URLSearchParams(window.location.search).get("page"));
 			if (Number.isInteger(page) && page > 0) document.search_page = page;
 			selected_doc.value = document;
-			setDocumentUrl(document.name, document.revision, document.search_page);
+			setDocumentUrl(document.name, pinRevision ? document.revision : null, document.search_page);
 		}
 
 		async function loadDocument(name, revisionName, title) {
@@ -725,7 +725,7 @@
 				if (result.standalone) {
 					standalone.value = result;
 					const document = result.standalone;
-					showCard(document);
+					showCard(document, Boolean(revisionName));
 					if (/\.(txt|md)$/i.test(document.original_file || "")) {
 						void load_text_preview(document.document_download);
 					}
@@ -735,7 +735,7 @@
 				revision.value = result.selected_revision;
 				const item = currentRevision.value;
 				if (!item) throw new Error("Revision unavailable");
-				showCard(present(item, result));
+				showCard(present(item, result), Boolean(revisionName));
 				void loadRevisionActions(item, selection);
 			} catch {
 				if (selection !== detailRequest) return;
@@ -933,7 +933,7 @@
 			trashMode.value = false;
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
-			const revisionName = params.get("revision") || (name === selected_doc.value?.name ? revision.value : null);
+			const revisionName = params.get("revision");
 			const show = ++showRequest;
 			const configured = loadSettings();
 			const loadedViews = fetchViews();

@@ -6,6 +6,19 @@ const card = ".paperless-sidebar";
 const layout = card + " .dms-card-layout";
 
 describe("Document navigation and metadata", () => {
+	it("keeps the document-only console URL after opening a pasted Document link and reloading", () => {
+		const {document, v1} = data();
+		const query = "?" + new URLSearchParams({ document });
+		loginDeskSession(reader);
+		visitDesk(form(document));
+		cy.location("pathname").should("eq", path);
+		cy.get(picker).should("have.value", v1);
+		cy.location("search").should("eq", query);
+		cy.reload();
+		cy.get(picker).should("have.value", v1);
+		cy.location("search").should("eq", query);
+	});
+
 	it("replaces the form URL opened from the list and Back returns to the list", () => {
 		const {document, v1, title} = data();
 		loginDeskSession(reader);
@@ -15,6 +28,7 @@ describe("Document navigation and metadata", () => {
 		cy.get('.list-row-container a[href$="/' + document + '"]').first().click();
 		cy.location("pathname").should("eq", path);
 		cy.get(picker).should("have.value", v1).find("option").should("have.length", 1);
+		cy.location("search").should("eq", "?" + new URLSearchParams({ document }));
 		cy.get(card + " h4").should("contain.text", title);
 		cy.get(card + " canvas", {timeout: 60000}).should("be.visible");
 		cy.go("back");
@@ -29,7 +43,9 @@ describe("Document navigation and metadata", () => {
 		cy.get(card + " h4").should("contain.text", draftTitle);
 		cy.reload();
 		cy.get(picker).should("have.value", v2);
+		cy.location("search").should("include", "revision=" + v2).and("include", "page=1");
 		cy.get(picker).select(v1);
+		cy.location("search").should("include", "revision=" + v1);
 		cy.get(commands + ' [data-action="download"]').should("have.attr", "href").and("include", v1);
 		loginDeskSession(reader);
 		visitDesk(form(document, v2));
