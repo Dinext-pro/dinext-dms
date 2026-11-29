@@ -8,6 +8,7 @@ TAG_LINK = "Dinext Document Tag"
 CATEGORY = "Document Category"
 REVISION = "Dinext Document Revision"
 REFERENCE = "Dinext Document Reference"
+DETACHED_ATTACHMENT = "Detached Attachment"
 
 ARCHIVE = "Archive"
 CONTROLLED = "Controlled"
@@ -53,6 +54,14 @@ REQUEST_REVIEW = "Request Document Review"
 APPROVE_ACTION = "Approve Document Revision"
 REJECT_ACTION = "Reject Document Revision"
 WITHDRAW_ACTION = "Withdraw Document Revision"
+
+INLINE_PREVIEW_TYPES = {
+    "pdf": "application/pdf",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "txt": "text/plain; charset=utf-8",
+}
 
 MAX_FILE_SIZE = 25 * 1024 * 1024
 MAX_ZIP_SIZE = 64 * 1024 * 1024

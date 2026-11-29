@@ -93,8 +93,13 @@ def search_records(doctype, txt, searchfield, start, page_len, filters=None):
     if not _can_choose() or not (meta := target_meta(doctype)):
         return []
     filters = frappe.parse_json(filters) if filters else {}
-    checker = check_target if isinstance(filters, dict) and filters.get("purpose") == "read" else check_link_target
+    purpose = filters.get("purpose") if isinstance(filters, dict) else None
     user = frappe.session.user
+
+    def can_choose(name):
+        if purpose in {"read", "write"}:
+            return check_target(doctype, name, user=user, permission=purpose)
+        return check_link_target(doctype, name, user=user)
     remaining = _page_length(page_len)
     skip = max(0, cint(start))
     txt = txt[:140].strip()
@@ -107,7 +112,7 @@ def search_records(doctype, txt, searchfield, start, page_len, filters=None):
         if name in seen:
             continue
         seen.add(name)
-        if not checker(doctype, name, user=user):
+        if not can_choose(name):
             continue
         if skip:
             skip -= 1

@@ -116,7 +116,7 @@ def _reference_allowed(row, parent, user):
 def _visible_references(parent, user):
     rows = frappe.get_all(
         c.REFERENCE,
-        filters={"document": parent.name},
+        filters={"document": parent.name, "relation": ("!=", c.DETACHED_ATTACHMENT)},
         fields=["name", "target_doctype", "target_name", "target_creation", "revision", "relation"],
         order_by="creation asc, name",
     )
@@ -152,27 +152,26 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         require_revision(pinned, parent=parent)
         if relation == "Evidence" and pinned.workflow_state not in {c.REGISTERED, c.APPROVED}:
             frappe.throw(_("Evidence must be registered or approved."))
-    key = fingerprint([document, target_doctype, target_name, str(target_creation(target)), revision, relation])
-    previous = frappe.db.get_value(c.REFERENCE, {"reference_key": key}, "name")
-    if previous:
+    return insert_reference(document, target, revision, relation, check_rule=True)
+
+
+def target_identity(target):
+    return {"target_doctype": target.doctype, "target_name": target.name, "target_creation": target_creation(target)}
+
+
+def insert_reference(document, target, revision=None, relation="Related", *, check_rule=False):
+    identity = target_identity(target)
+    key = fingerprint([document, target.doctype, target.name, str(identity["target_creation"]), revision, relation])
+    if previous := frappe.db.get_value(c.REFERENCE, {"reference_key": key}, "name"):
         return previous
-    if not check_link_target(
-        target_doctype, target_name, user=frappe.session.user, creation=target_creation(target)
+    if check_rule and not check_link_target(
+        target.doctype, target.name, user=frappe.session.user, creation=identity["target_creation"],
     ):
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
-    reference = frappe.get_doc(
-        {
-            "doctype": c.REFERENCE,
-            "document": document,
-            "target_doctype": target_doctype,
-            "target_name": target_name,
-            "target_creation": target_creation(target),
-            "revision": revision,
-            "relation": relation,
-            "reference_key": key,
-        }
-    ).insert(ignore_permissions=True)
-    return reference.name
+    return frappe.get_doc({
+        "doctype": c.REFERENCE, "document": document, **identity,
+        "revision": revision, "relation": relation, "reference_key": key,
+    }).insert(ignore_permissions=True).name
 
 
 def unlink(document, reference):
@@ -210,33 +209,46 @@ def options():
     }
 
 
+def target_references(target, *, include_detached=False):
+    filters = target_identity(target)
+    if not include_detached:
+        filters["relation"] = ("!=", c.DETACHED_ATTACHMENT)
+    return frappe.get_all(
+        c.REFERENCE, filters=filters, fields=["document", "revision", "relation"], order_by="creation asc, name",
+    )
+
+
+def primary_documents(target):
+    return frappe.get_all(
+        c.DOCUMENT, filters={
+            c.OWNER_FIELD: c.PROVIDER, c.TARGET_DOCTYPE: target.doctype, c.TARGET_NAME: target.name,
+            c.TARGET_CREATION: target_creation(target),
+        }, pluck="name",
+    )
+
+
 def matching_references(doctype, name):
-    target = check_target(doctype, name, user=frappe.session.user)
+    from frappe.desk.form.load import get_attachments
+
+    from dinext_dms.desk_attachments import file_context_links
+
+    user = frappe.session.user
+    target = check_target(doctype, name, user=user)
     if not target:
         frappe.throw(_("You do not have access to this context."), frappe.PermissionError)
-    rows = frappe.get_all(
-        c.REFERENCE,
-        filters={"target_doctype": doctype, "target_name": name, "target_creation": target_creation(target)},
-        fields=["document", "revision"],
-        order_by="creation asc",
-    )
     references = {}
-    for row in rows:
-        references.setdefault(row.document, [])
-        if row.revision not in references[row.document]:
-            references[row.document].append(row.revision)
-    primary = frappe.get_all(
-        c.DOCUMENT,
-        filters={
-            c.OWNER_FIELD: c.PROVIDER, c.TARGET_DOCTYPE: doctype, c.TARGET_NAME: name,
-            c.TARGET_CREATION: target_creation(target),
-        },
-        pluck="name",
-    )
-    for document in primary:
-        references.setdefault(document, [])
-        if None not in references[document]:
-            references[document].append(None)
+
+    def add(document, revision):
+        links = references.setdefault(document, [])
+        if revision not in links:
+            links.append(revision)
+
+    for row in target_references(target):
+        add(row.document, row.revision)
+    for document in primary_documents(target):
+        add(document, None)
+    for _file, document, revision in file_context_links(target, get_attachments(doctype, name), user):
+        add(document, revision)
     return references
 
 

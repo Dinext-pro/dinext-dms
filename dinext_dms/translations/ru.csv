@@ -632,5 +632,12 @@ Upload Document,Загрузка документа
 Upload & Save,Загрузить и сохранить
 Upload New Version,Загрузить новую версию
 File upload failed.,Не удалось загрузить файл.
+Add DMS Document,Добавить документ DMS
+Attach Existing Document,Прикрепить существующий документ
+Detach DMS Document,Открепить документ DMS
+Preview {0},Предпросмотр {0}
+Remove this document from Attachments?,Открепить документ?
+The attachment is unavailable.,Вложение недоступно.
+Detached Attachment,Откреплённое вложение
 Please select a file first.,Сначала выберите файл.
 Could not download the file. Use a direct link with a file name and check the upload size limit.,Не удалось скачать файл. Используйте прямую ссылку с именем файла и проверьте ограничение на размер загрузки.

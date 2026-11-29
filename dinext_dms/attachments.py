@@ -35,13 +35,6 @@ _PAGE_SIZE = 25
 _BATCH_LIMIT = 25
 _SCAN_SIZE = 100
 _FORMATS = sorted(extension[1:] for extension in ALLOWED_EXTENSIONS)
-_INLINE = {
-    "pdf": "application/pdf",
-    "png": "image/png",
-    "jpg": "image/jpeg",
-    "jpeg": "image/jpeg",
-    "txt": "text/plain; charset=utf-8",
-}
 _BASE_FILTERS = {"search", "record", "from_date", "to_date", "format"}
 _LINK_FILTERS = {"project": "Project", "company": "Company", "customer": "Customer", "supplier": "Supplier"}
 
@@ -239,7 +232,7 @@ def candidates(source_doctype, filters=None, start=0):
                     "can_select": supported
                     and not mapping
                     and can_link_target(target, user),
-                    "preview_inline": supported and fmt in _INLINE,
+                    "preview_inline": supported and fmt in c.INLINE_PREVIEW_TYPES,
                     **_visible_registration(mapping, user),
                 }
             )
@@ -281,7 +274,7 @@ def preview(file, selection):
     source, _target = _source(file, selection)
     filename, content = _read_source(source)
     extension = PurePath(filename).suffix.lower()[1:]
-    inline = _INLINE.get(extension)
+    inline = c.INLINE_PREVIEW_TYPES.get(extension)
     response = Response(content, content_type=inline or "application/octet-stream")
     disposition = "inline" if inline else "attachment"
     response.headers["Content-Disposition"] = (

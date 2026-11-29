@@ -58,7 +58,7 @@
    "label": "Relationship",
    "fieldtype": "Select",
    "read_only": 1,
-   "options": "Related\nEvidence",
+   "options": "Related\nEvidence\nDetached Attachment",
    "reqd": 1
   },
   {

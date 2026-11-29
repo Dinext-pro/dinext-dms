@@ -1,0 +1,17 @@
+.form-attachments .dms-attachment-row .data-pill > .flex {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.form-attachments .dms-attachment-row .data-pill .pill-label {
+	min-width: 0;
+	overflow: hidden;
+}
+
+.form-attachments .dms-attachment-row .data-pill .pill-label a {
+	display: block;
+}
+
+.form-attachments .dms-attachment-row .data-pill > :is(.preview-btn, .remove-btn) {
+	flex-shrink: 0;
+}

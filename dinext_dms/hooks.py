@@ -74,7 +74,11 @@ page_js = {
 }
 
 dinext_settings_workspace_children = ["Document Management"]
-app_include_js = ["/assets/dinext_dms/js/document_navigation.js"]
+app_include_js = [
+    "/assets/dinext_dms/js/document_navigation.js",
+    "/assets/dinext_dms/js/desk_attachments.js",
+]
+app_include_css = ["/assets/dinext_dms/css/desk_attachments.css"]
 override_whitelisted_methods = {
     "frappe.desk.form.load.getdoctype": "dinext_dms.document_desk.getdoctype",
     "frappe.desk.form.load.getdoc": "dinext_dms.document_desk.getdoc",

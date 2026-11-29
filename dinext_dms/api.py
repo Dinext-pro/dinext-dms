@@ -131,10 +131,16 @@ def unlink(document: str, reference: str):
 def read_revision(revision: str, representation: str = "original"):
     record = frappe.get_doc(c.REVISION, revision)
     require_revision(record)
-    if representation == "original":
+    if representation in ("original", "inline"):
         filename, content = read_original(record)
         content_type = "application/octet-stream"
         disposition = "attachment"
+        if representation == "inline":
+            extension = PurePath(filename).suffix.lstrip(".").lower()
+            if extension not in c.INLINE_PREVIEW_TYPES:
+                frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
+            content_type = c.INLINE_PREVIEW_TYPES[extension]
+            disposition = "inline"
     elif representation in ("preview", "thumbnail"):
         version = version_for(record.document, record.source_version_id)
         if version.file_checksum != record.original_sha256 or version.original_id != record.original_file:

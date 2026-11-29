@@ -2,6 +2,33 @@
 	const consoleRoute = "/app/document-management-console";
 	const aliases = new Set(["/app/documents", "/app/my-documents"]);
 	const sidebarSelector = '.standard-sidebar-item .item-anchor[href="/app/my-documents"]';
+	let fileLookup;
+
+	function redirectLinkedFile() {
+		const path = window.location.pathname;
+		const match = /^\/app\/file\/([^/]+)\/?$/.exec(path);
+		if (!match || /^new-file(?:-|$)/i.test(match[1])) {
+			fileLookup = null;
+			return;
+		}
+		if (fileLookup?.path === path) return;
+		let file;
+		try {
+			file = decodeURIComponent(match[1]);
+		} catch {
+			return;
+		}
+		const lookup = { path };
+		fileLookup = lookup;
+		frappe.call({
+			method: "dinext_dms.desk_attachments.resolve_file", args: { file }, type: "GET",
+		}).then(({ message: destination }) => {
+			if (!destination || fileLookup !== lookup || window.location.pathname !== path) return;
+			const params = new URLSearchParams({ document: destination.document });
+			if (destination.revision) params.set("revision", destination.revision);
+			window.location.replace(consoleRoute + "?" + params);
+		}).catch(() => {});
+	}
 
 	function redirectLegacyRoute() {
 		const path = window.location.pathname.replace(/\/$/, "");
@@ -22,7 +49,11 @@
 
 	redirectLegacyRoute();
 	$(() => {
-		frappe.router.on("change", redirectLegacyRoute);
+		frappe.router.on("change", () => {
+			redirectLegacyRoute();
+			redirectLinkedFile();
+		});
+		redirectLinkedFile();
 
 		function linkToConsole() {
 			for (const anchor of document.querySelectorAll(sidebarSelector)) {

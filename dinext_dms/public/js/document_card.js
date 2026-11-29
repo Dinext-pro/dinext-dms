@@ -70,7 +70,7 @@
 		return dialog;
 	}
 
-	function upload(settings, existing, afterSave) {
+	function upload(settings, existing, afterSave, context) {
 		const reference = existing && (existing.effective || existing.history[0]);
 		const fields = [
 			{ fieldtype: "Data", fieldname: "title", label: __("Title"), reqd: 1, default: reference?.title },
@@ -82,11 +82,12 @@
 				{ fieldtype: "Select", fieldname: "category", label: __("Category"),
 					options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1 },
 				{ fieldtype: "Select", fieldname: "company", label: __("Company"),
-					options: ["", ...settings.companies], reqd: 1 },
-				...frappe.dinext_dms.targetPicker.fields({
+					options: context?.company ? [context.company] : ["", ...settings.companies],
+					default: context?.company, read_only: Boolean(context?.company), reqd: 1 },
+				...(context ? [] : frappe.dinext_dms.targetPicker.fields({
 					typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
 					recordName: "primary_name", recordLabel: __("Primary Context"),
-				}),
+				})),
 			);
 		} else if (reference) {
 			fields.push({ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") });
@@ -144,7 +145,8 @@
 					} else {
 						Object.assign(metadata, {
 							category: values.category, company: values.company,
-							primary_doctype: values.primary_doctype || "", primary_name: values.primary_name || "",
+							primary_doctype: context?.doctype || values.primary_doctype || "",
+							primary_name: context?.name || values.primary_name || "",
 							management_mode: settings.categories.find(({ name }) => name === values.category).mode,
 						});
 					}

@@ -10,7 +10,7 @@ from frappe.model import get_permitted_fields
 from frappe.permissions import rights
 from frappe.utils import cint, evaluate_filters, get_filter
 
-from dinext_dms import console, constants as c
+from dinext_dms import console, constants as c, desk_attachments
 from dinext_dms.access import catalog_target_reads, document_allowed, is_managed_name, revision_allowed, roles
 from dinext_dms.link_permissions import _fallback
 
@@ -70,10 +70,20 @@ def getdoctype(doctype: str, with_parent: int | bool = False, cached_timestamp: 
     return result
 
 
+def _extend_docinfo():
+    info = frappe.response.get("docinfo")
+    if info and info.get("doctype") and info.get("name"):
+        payload = desk_attachments.context(info["doctype"], str(info["name"]), info.get("attachments") or ())
+        if payload:
+            info["dms_attachments"] = payload
+
+
 @frappe.whitelist()
 def getdoc(doctype: str, name: str | int):
     if doctype != c.DOCUMENT or not is_managed_name(name):
-        return _fallback(getdoc, load.getdoc)(doctype=doctype, name=name)
+        result = _fallback(getdoc, load.getdoc)(doctype=doctype, name=name)
+        _extend_docinfo()
+        return result
     try:
         record, info = form_document(name)
     except frappe.DoesNotExistError:
@@ -94,7 +104,9 @@ def get_docinfo(doctype: str | None = None, name: str | int | None = None, doc=N
         _, info = form_document(name)
         frappe.response["docinfo"] = info
         return
-    return _fallback(get_docinfo, load.get_docinfo)(doctype=doctype, name=name, doc=doc)
+    result = _fallback(get_docinfo, load.get_docinfo)(doctype=doctype, name=name, doc=doc)
+    _extend_docinfo()
+    return result
 
 
 def _fieldname(expression):
