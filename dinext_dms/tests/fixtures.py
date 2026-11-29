@@ -131,6 +131,47 @@ def seed_attachment_project(title="DMS Acceptance Attachment Source"):
     return name
 
 
+def seed_workflow_diagram_scenario(password=None):
+    """Create a pending revision with an optional branch for the Cypress workflow diagram."""
+    from dinext_dms.approvals import request_review
+    from dinext_dms.ingestion import ingest
+
+    seed(with_workflow=False)
+    if password:
+        update_password(REVIEWER_1, password)
+
+    run = frappe.generate_hash(length=12)
+    title = f"DMS Acceptance Workflow Diagram {run}"
+    project = seed_attachment_project(title)
+    for user in (REVIEWER_1, REVIEWER_2):
+        frappe.share.add("Project", project, user, read=1)
+    category = frappe.get_doc({
+        "doctype": c.CATEGORY,
+        "category_name": title,
+        "roles_with_access": [{"role": c.READER}],
+    }).insert().name
+    workflow = create_ui_escalation_workflow(category, name=title)
+
+    actor = frappe.session.user
+    try:
+        frappe.set_user(AUTHOR)
+        draft = ingest(
+            title=title,
+            document_number=f"DMS-DIAGRAM-{run}",
+            filename="workflow-diagram.txt",
+            content=b"Synthetic document for the DMS workflow diagram",
+            operation_id=frappe.generate_hash(length=25),
+            company=COMPANY,
+            category=category,
+            primary_doctype="Project",
+            primary_name=project,
+        )
+        revision = request_review(draft.name, frappe.generate_hash(length=25), expected_workflow=workflow)
+        return {"document": revision.document, "revision": revision.name, "reviewer": REVIEWER_1}
+    finally:
+        frappe.set_user(actor)
+
+
 def seed_revision_workflow_scenarios(password=None):
     """Create isolated pending revisions for the approval and acknowledgment Cypress scenarios."""
     from dinext_common.workflow_approval.api import vote

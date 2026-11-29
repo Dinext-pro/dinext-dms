@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   install:
-    name: Clean v15 install and restore
+    name: Cypress acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -62,7 +62,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq jq mariadb-client libmariadb-dev libmariadb-dev-compat \
             libxml2-dev libxslt1-dev libffi-dev libjpeg-dev zlib1g-dev redis-tools \
-            ghostscript tesseract-ocr tesseract-ocr-rus
+            ghostscript tesseract-ocr tesseract-ocr-rus xvfb xauth libgtk-3-0t64 \
+            libgbm1 libnss3 libasound2t64 libxss1 libxtst6 libatk-bridge2.0-0t64 libnotify4
           python -m pip install frappe-bench==5.31.0
           npm install --global yarn@1.22.22
           MYSQL_PWD="$DINEXT_DMS_DB_ROOT_PASSWORD" mariadb -h 127.0.0.1 -u root \
@@ -75,6 +76,8 @@ jobs:
         run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench"
       - name: Verify DMS tests and recovery
         run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench"
+      - name: Verify the DMS workflow diagram in Cypress
+        run: bash .github/ci/verify-cypress.sh "$RUNNER_TEMP/dinext-dms-bench"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
