@@ -388,6 +388,16 @@ def open_document(document: str, revision: str | None = None, sidebar: int = 0):
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
 
 
+def _workflow_diagram_available(source):
+    try:
+        from dinext_common.workflow_approval.diagram import aggregate_available
+    except ModuleNotFoundError as error:
+        if error.name != "dinext_common.workflow_approval.diagram":
+            raise
+        return False
+    return aggregate_available(source)
+
+
 @frappe.whitelist(methods=["GET"])
 def get_revision_fields(document: str, revision: str | None = None):
     from dinext_dms.access import is_managed_name
@@ -397,8 +407,13 @@ def get_revision_fields(document: str, revision: str | None = None):
     if is_managed_name(document):
         if not revision:
             frappe.throw(_("Select a revision."))
-        return managed_payload(frappe.get_doc(c.DOCUMENT, document), frappe.get_doc(c.REVISION, revision))
-    return standalone_payload(get_standalone_document(document), revision)
+        source = frappe.get_doc(c.REVISION, revision)
+        fields = managed_payload(frappe.get_doc(c.DOCUMENT, document), source)
+    else:
+        source = get_standalone_document(document)
+        fields = standalone_payload(source, revision)
+    fields["workflow_diagram_available"] = _workflow_diagram_available(source)
+    return fields
 
 
 @frappe.whitelist(methods=["GET"])

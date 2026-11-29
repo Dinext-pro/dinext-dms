@@ -905,6 +905,22 @@
 		const utilityActions = computed(() => availableActions.value.filter(action => !edgeKeys.has(action.key)));
 		const edgeActions = computed(() => availableActions.value.filter(action => edgeKeys.has(action.key)));
 		const workflowActions = computed(() => card.workflowActions(detail.value, currentRevision.value, afterSave));
+		const workflowForm = {
+			get doc() {
+				const revision = currentRevision.value;
+				const selected = revision || standalone.value?.standalone;
+				if (!selected) return null;
+				return {
+					doctype: revision ? "Dinext Document Revision" : "Document",
+					name: selected.name,
+					__onload: { dinext_workflow_diagram_available: Boolean(cardFields.value?.workflow_diagram_available) },
+				};
+			},
+		};
+		const workflowHelpAvailable = computed(() => frappe.dinext?.workflowDiagramAvailable?.(workflowForm)
+			&& Boolean(frappe.dinext.openWorkflowDiagram));
+		const workflowHelpIcon = frappe.utils.icon("help", "sm");
+		const openWorkflowHelp = () => frappe.dinext.openWorkflowDiagram(workflowForm);
 
 		async function runAction(run) {
 			busy.value = true;
@@ -1484,7 +1500,8 @@
 					</div>
 					<template v-else>${card.actionTemplate}</template>
 				`, { editSession, savingEdit, showEditWarning, cardLayout, saveEdits, endEdit,
-					currentRevision, workflowActions, utilityActions, edgeActions, busy, runAction }),
+					currentRevision, workflowActions, utilityActions, edgeActions, busy, runAction,
+					workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),
 			},
 		};
 	}

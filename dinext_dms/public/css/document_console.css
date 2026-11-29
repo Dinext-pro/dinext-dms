@@ -583,6 +583,12 @@
     padding: 4px 10px;
 }
 
+.managed-sidebar .sidebar-footer .dms-sidebar-workflow .dinext-workflow-transition {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
 .managed-sidebar .sidebar-footer .dms-sidebar-workflow .dropdown-menu {
     max-width: min(300px, 75vw);
     max-height: min(240px, 45vh);
