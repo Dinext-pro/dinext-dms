@@ -1258,7 +1258,7 @@
 								if (entry?.isIntersecting && offset === nextOffset.value && !moreError.value) {
 									void loadMore();
 								}
-							}, { root: footer.parentElement, rootMargin: "0px 0px 200px" });
+							}, { root: footer.parentElement, rootMargin: "0px 0px 600px" });
 							observer.observe(footer);
 							onCleanup(() => observer.disconnect());
 						}, { flush: "post" });
