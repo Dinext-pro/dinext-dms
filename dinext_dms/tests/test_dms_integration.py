@@ -217,6 +217,22 @@ class TestDocumentUseCases(FrappeTestCase):
             "roles_with_access": [{"role": c.READER}],
         }).insert().name
 
+    def test_sidebar_escalation_is_an_optional_approval_branch(self):
+        from dinext_dms.tests.fixtures import create_ui_escalation_workflow
+
+        name = create_ui_escalation_workflow(
+            self._workflow_test_category(), name=f"DMS UI Escalation {self.request_id()}"
+        )
+        workflow = frappe.get_doc("Workflow", name)
+        self.assertEqual(
+            {row.state for row in workflow.states if row.is_optional_state},
+            {c.DRAFT, c.REJECTED, c.WITHDRAWN, "DMS Escalated Review"},
+        )
+        self.assertIn(
+            (c.PENDING, "DMS Escalate Review", "DMS Escalated Review"),
+            {(row.state, row.action, row.next_state) for row in workflow.transitions},
+        )
+
     def test_submit_permission_does_not_expose_a_draft_to_an_unassigned_approver(self):
         record = self.make_revision(controlled=True)
         frappe.set_user(REVIEWER_1)

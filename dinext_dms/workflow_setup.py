@@ -49,6 +49,7 @@ def create_approval_workflow(name="Dinext Document Review", category=None, minim
                     "state": state,
                     "doc_status": "1" if state == c.APPROVED else "0",
                     "allow_edit": c.EDITOR if state == c.DRAFT else c.APPROVER,
+                    "is_optional_state": int(state in {c.DRAFT, c.REJECTED, c.WITHDRAWN}),
                 }
                 for state in states
             ],
@@ -129,6 +130,7 @@ def configure_acknowledgment_route():
                     "doc_status": "1",
                     "send_email": int(state == c.ACK_PENDING),
                     "allow_edit": c.EDITOR if state == c.ACK_READY else c.ACKNOWLEDGER,
+                    "is_optional_state": int(state == c.ACK_READY),
                 }
                 for state in states
             ],

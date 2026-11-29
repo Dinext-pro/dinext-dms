@@ -4,7 +4,7 @@ import frappe
 from frappe.utils.password import update_password
 
 from dinext_dms import constants as c
-from dinext_dms.workflow_setup import create_controlled_workflow
+from dinext_dms.workflow_setup import _action, create_controlled_workflow, next_selection_order
 
 COMPANY = "DMS Acceptance Company"
 ARCHIVE_CATEGORY = "DMS Acceptance Archive"
@@ -77,6 +77,37 @@ def seed(password=None, *, with_workflow=True):
             name="DMS Acceptance All", category=CONTROLLED_CATEGORY, selection_order=next_selection_order(c.REVISION)
         )
     return {"company": COMPANY, "archive": ARCHIVE_CATEGORY, "controlled": CONTROLLED_CATEGORY}
+
+
+def create_ui_escalation_workflow(category, *, name="DMS Upstream UI Escalation (revision lifecycle)"):
+    """Create the sidebar escalation scenario for a synthetic document category."""
+    if not frappe.conf.allow_tests:
+        frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
+    frappe.only_for("System Manager")
+    if frappe.db.exists("Workflow", name):
+        return name
+
+    state = "DMS Escalated Review"
+    action = "DMS Escalate Review"
+    if not frappe.db.exists("Workflow State", state):
+        frappe.get_doc(doctype="Workflow State", workflow_state_name=state, style="Warning").insert()
+    if not frappe.db.exists("Workflow Action Master", action):
+        frappe.get_doc(doctype="Workflow Action Master", workflow_action_name=action).insert()
+
+    create_controlled_workflow(name, category=category, selection_order=next_selection_order())
+    route = frappe.get_doc("Workflow", name)
+    route.append("states", {
+        "state": state,
+        "doc_status": "0",
+        "allow_edit": c.APPROVER,
+        "is_optional_state": 1,
+    })
+    route.append("transitions", _action(c.PENDING, action, state, c.APPROVER))
+    route.append("transitions", _action(
+        state, c.APPROVE_ACTION, c.APPROVED, c.APPROVER, custom_parallel_approval_policy="All"
+    ))
+    route.save()
+    return name
 
 
 def seed_attachment_project(title="DMS Acceptance Attachment Source"):
