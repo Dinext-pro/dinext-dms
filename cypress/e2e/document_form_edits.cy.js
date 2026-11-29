@@ -19,11 +19,11 @@ describe("Editing managed documents in Desk", () => {
 		visitDesk(consoleUrl(id, revision));
 		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
 		cy.get("@reviewDate").then((date) => cy.get('.dms-card-layout [data-fieldname="review_date"]').should("contain.text", date));
-		cy.get(drawer + ' [data-action="register"]').click();
-		cy.get("#dms-console-revision option:checked").should("contain.text","Registered");
+		cy.get(drawer + ' [data-action="submit"]').click();
+		cy.get("#dms-console-revision option:checked").should("contain.text","Submitted");
 		visitDesk(form(id, revision));
-		cy.get(picker + " option:checked").should("contain.text", "Registered");
-		cy.get(commands + ' [data-action="register"]').should("not.exist");
+		cy.get(picker + " option:checked").should("contain.text", "Submitted");
+		cy.get(commands + ' [data-action="submit"]').should("not.exist");
 		cy.get(commands + ' [data-action="new-revision"]').click();
 		cy.get('.modal.show input[data-fieldname="reuse_original"]').check();
 		cy.get(".modal.show .modal-footer").contains("button", "Save Draft").click();

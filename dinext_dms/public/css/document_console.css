@@ -418,6 +418,11 @@
     padding: 8px 12px;
 }
 
+.managed-sidebar .sidebar-footer .dms-routing-error {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+}
+
 .managed-sidebar .sidebar-footer .dms-sidebar-workflow,
 .managed-sidebar .sidebar-footer .dms-sidebar-utilities {
     display: flex;

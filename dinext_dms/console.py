@@ -70,6 +70,8 @@ def _filters(value):
     query = filters.get("query", "")
     company = filters.get("company") or None
     scope = filters.get("scope") or "effective"
+    if scope == "archive":
+        scope = "effective"
     my_approvals = filters.get("my_approvals", False)
     view_mode = filters.get("view_mode") or "grid"
     sort_by = filters.get("sort_by") or "modified_desc"
@@ -327,7 +329,6 @@ def _semantic_page(selected, tag_options):
             **catalog.revision_view(record),
             "company": parent.get(c.COMPANY),
             "category": parent.category,
-            "mode": parent.get(c.MANAGEMENT_MODE),
         })
 
     catalog.add_page_actions(items, parents)

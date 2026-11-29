@@ -848,8 +848,8 @@
 			busy.value = true;
 			try {
 				await run();
-			} catch {
-				showError();
+			} catch (error) {
+				if (!error?.responseJSON) showError();
 			} finally {
 				busy.value = false;
 			}
@@ -989,12 +989,13 @@
 			const revisionName = params.get("revision");
 			const relatedLink = params.has("target_doctype") || params.has("target_name");
 			if (relatedLink) {
+				const scope = params.get("scope") || "related";
 				viewName.value = "";
 				restoringFilters = true;
 				Object.assign(filters, defaultFilters, {
 					search: params.get("query") || "", categories: [], tags: [],
 					target_doctype: params.get("target_doctype") || "", target_name: params.get("target_name") || "",
-					scope: params.get("scope") || "related",
+					scope: scope === "archive" ? "effective" : scope,
 				});
 				restoringFilters = false;
 				sort_by.value = "modified_desc";
@@ -1045,7 +1046,6 @@
 			workflow: __("Workflow"),
 			addReference: __("Add Reference"),
 			effectiveDocuments: __("Effective Documents"),
-			archive: __("Archive"),
 			workingRevisions: __("Working Revisions"),
 			processingErrors: __("Processing Errors"),
 			company: __("Company"),
@@ -1098,7 +1098,6 @@
 					<div class="filter-box">
 						<select :value="filters.scope" @change="selectFilter('scope', $event)" data-fieldname="scope" :aria-label="text.documentView">
 							<option value="effective">{{ text.effectiveDocuments }}</option>
-							<option value="archive">{{ text.archive }}</option>
 							<option value="working">{{ text.workingRevisions }}</option>
 							<option v-if="filters.target_doctype" value="related">{{ text.allLinkedDocuments }}</option>
 							<option value="processing_errors">{{ text.processingErrors }}</option>
@@ -1393,7 +1392,7 @@
 					</div>
 					<template v-else>${card.actionTemplate}</template>
 				`, { editSession, savingEdit, showEditWarning, cardLayout, saveEdits, endEdit,
-					workflowActions, availableActions, busy, runAction }),
+					currentRevision, workflowActions, availableActions, busy, runAction }),
 			},
 		};
 	}

@@ -47,7 +47,7 @@ def configure():
                 "fieldtype": "Check",
                 "default": "0",
                 "no_copy": 1,
-                "insert_after": c.CATEGORY_MODE,
+                "insert_after": "roles_with_access",
             }],
             DOCTYPE: [
                 dict(private, fieldname=REVISION_FIELD, label="Dinext Revision", fieldtype="Link",
@@ -88,12 +88,9 @@ def _eligible_revision(parent, user, revision_name=None):
     except frappe.DoesNotExistError:
         frappe.clear_last_message()
         return None
-    states = {c.ARCHIVE: c.REGISTERED, c.CONTROLLED: c.APPROVED}
-    if (
-        not revision.sealed_at
-        or revision.management_mode != parent.get(c.MANAGEMENT_MODE)
-        or revision.workflow_state != states.get(revision.management_mode)
-    ):
+    from dinext_dms.revisions import is_published_revision
+
+    if not revision.sealed_at or not is_published_revision(revision):
         return None
     with permission_user(user):
         return revision if revision_allowed(revision, user, parent=parent) else None

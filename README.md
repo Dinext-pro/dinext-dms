@@ -75,6 +75,17 @@ bench --site "$target" execute dinext_dms.integrity.verify_recovery
 
 Compare the sealed revision count to the source and confirm that `issues` is empty. Verify access, original SHA-256 values and the approval history before resuming writes and starting workers.
 
+## Upgrade the revision lifecycle
+
+On an existing site, keep the original Workflow definitions available to running processes. Pause the site's writers and take a database backup before applying the route cutover. The first command reports category coverage and route differences. Apply the change only after that check succeeds.
+
+```bash
+bench --site <site> execute dinext_dms.route_cutover.run
+bench --site <site> execute dinext_dms.route_cutover.run --kwargs '{"apply": true}'
+```
+
+The command installs successor definitions for future approvals and preserves the definitions used by active tasks. Verify the revision identities and approved snapshots after updating the DMS metadata. On a fresh site, enable the supplied approval Workflow and set its activation conditions to require approval for a category, company or other revision fields. The Role Permission Manager controls direct Submit on `Dinext Document Revision`.
+
 ## Tests
 
 Run `bench --site <site> run-tests --app dinext_dms` with tests enabled for the acceptance environment. The Cypress scenarios use synthetic accounts created by `dinext_dms.tests.fixtures.seed` and read their password from the environment.

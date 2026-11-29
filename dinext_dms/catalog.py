@@ -7,7 +7,7 @@ from frappe import _
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
-    allowed_category_mode,
+    category_allowed,
     can_create_document,
     can_import_attachments,
     can_use_documents,
@@ -21,8 +21,10 @@ from dinext_dms.access import (
     roles,
     target_company,
 )
+from dinext_dms.approvals import draft_lifecycle_actions
 from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
+from dinext_dms.revisions import is_published_revision
 from dinext_dms.target_records import target_creation
 
 DOCUMENT_ID = re.compile(r"DOC-[0-9]{4}-[0-9]{4,}", re.IGNORECASE | re.ASCII)
@@ -74,17 +76,7 @@ def detail(name):
             effective = summary
         if row == parent.get(c.WORKING):
             working = summary
-            summary["can_submit"] = (
-                item.management_mode == c.CONTROLLED
-                and item.workflow_state == c.DRAFT
-                and (item.owner == user or user == "Administrator")
-                and document_allowed(parent, user, "edit")
-            )
-            summary["can_register"] = (
-                item.management_mode == c.ARCHIVE
-                and item.workflow_state == c.DRAFT
-                and document_allowed(parent, user, "register")
-            )
+            summary.update(draft_lifecycle_actions(parent, item))
             summary["can_discard"] = item.workflow_state == c.DRAFT and document_allowed(parent, user, "edit")
     if not effective and not working and not history:
         frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
@@ -96,7 +88,6 @@ def detail(name):
             if parent.get(c.TARGET_DOCTYPE)
             else None
         ),
-        "mode": parent.get(c.MANAGEMENT_MODE),
         "company": parent.get(c.COMPANY),
         "category": parent.category,
         "effective": effective,
@@ -150,8 +141,8 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         if pinned.document != document:
             frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
         require_revision(pinned, parent=parent)
-        if relation == "Evidence" and pinned.workflow_state not in {c.REGISTERED, c.APPROVED}:
-            frappe.throw(_("Evidence must be registered or approved."))
+        if relation == "Evidence" and not is_published_revision(pinned):
+            frappe.throw(_("Evidence must refer to a published revision."))
     return insert_reference(document, target, revision, relation, check_rule=True)
 
 
@@ -193,10 +184,10 @@ def options():
     user_roles = roles(user)
     categories = []
     for name in frappe.get_all(
-        c.CATEGORY, filters={c.CATEGORY_MODE: ["in", c.MODES]}, pluck="name", order_by="name"
+        c.CATEGORY, pluck="name", order_by="name"
     ):
-        if mode := allowed_category_mode(name, user, user_roles):
-            categories.append({"name": name, "mode": mode})
+        if category_allowed(name, user, user_roles):
+            categories.append({"name": name})
     return {
         "can_create": can_create_document(user),
         "can_import_attachments": can_import_attachments(user),
@@ -272,7 +263,7 @@ def can_take_sidebar_action(transition, user_roles, *, include_start=False):
     return (
         c.APPROVER in user_roles
         and transition["action"] != c.REQUEST_REVIEW
-        and next_state not in {c.DRAFT, c.REGISTERED, c.WITHDRAWN}
+        and next_state not in {c.DRAFT, c.REGISTERED, c.SUBMITTED, c.WITHDRAWN}
     )
 
 
@@ -390,10 +381,7 @@ def list_documents(
             if None not in linked and exact_revision.name not in linked:
                 return {"items": [], "next": None}
         references = {exact_revision.document: [exact_revision.name]}
-    filters = {
-        c.OWNER_FIELD: c.PROVIDER,
-        c.MANAGEMENT_MODE: c.ARCHIVE if scope == "archive" else ("in", c.MODES),
-    }
+    filters = {c.OWNER_FIELD: c.PROVIDER}
     if company:
         filters[c.COMPANY] = company
     if category:
@@ -415,7 +403,7 @@ def list_documents(
                 assigned_by_document.setdefault(row.document, []).append(row)
         assigned_names = assigned_by_document.keys()
         document_names = assigned_names if document_names is None else document_names & assigned_names
-        if not document_names or scope == "archive":
+        if not document_names:
             return {"items": [], "next": None}
 
     needle = "" if exact_revision else str(query or "").strip()[:180]
@@ -514,7 +502,6 @@ def list_documents(
                         **({"snippet": snippet} if snippet is not None else {}),
                         "company": parent.get(c.COMPANY),
                         "category": parent.category,
-                        "mode": parent.get(c.MANAGEMENT_MODE),
                     }
                 )
         cursor += len(rows)

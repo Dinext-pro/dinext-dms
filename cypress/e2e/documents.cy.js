@@ -84,11 +84,11 @@ describe("Dinext document actions in the native console", () => {
 		cy.contains("One or more saved filters are unavailable.").should("not.exist");
 	});
 
-	it("registers a document in the archive and finds it from the console", () => {
+	it("submits a document directly and finds it from the console", () => {
 		const title = "Archive console " + Date.now();
 		newDraft(title, archive, fixture.project);
-		cy.get(sidebar).find('button[aria-label="Register"]').click();
-		cy.get(revision).should("contain", "Effective Revision").and("contain", "Revision 1 · Registered");
+		cy.get(sidebar).find('button[data-action="submit"]').click();
+		cy.get(revision).should("contain", "Effective Revision").and("contain", "Revision 1 · Submitted");
 		cy.get(sidebar).find('a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {
 			cy.request(url).its("body").should("eq", "Synthetic console document " + title);
 		});
@@ -114,7 +114,7 @@ describe("Dinext document actions in the native console", () => {
 	it("uses a linked file as the original and keeps it when the picker is cancelled", () => {
 		const contents = "DMS-LOCAL-DEMO linked working revision " + Date.now();
 		newDraft("DMS-LOCAL-DEMO linked file " + Date.now(), archive, fixture.project);
-		cy.get(sidebar).find('button[aria-label="Register"]').click();
+		cy.get(sidebar).find('button[data-action="submit"]').click();
 		cy.get(revision).should("contain", "Effective Revision");
 		cy.get(sidebar).find('[data-action="new-revision"]').click();
 

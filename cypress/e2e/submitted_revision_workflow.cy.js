@@ -32,6 +32,24 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("vote");
 	});
 
+	it("submits directly with Frappe Submit and starts acknowledgment on that revision", () => {
+		const { directDocument, directRevision } = fixture();
+		open(editor, directDocument, directRevision);
+		cy.intercept("POST", "**/api/method/dinext_dms.api.submit_revision").as("submitRevision");
+		cy.get('.paperless-sidebar button[data-action="submit"]').should("be.visible").click();
+		cy.wait("@submitRevision").then(({ response }) => {
+			expect(response.statusCode).to.equal(200);
+			expect(response.body.message.state).to.equal("Submitted");
+		});
+		cy.get(`${picker} option:checked`).should("contain.text", "Submitted").and("contain.text", "Effective Revision");
+		action("Request Document Acknowledgment");
+		open(reviewers[0], directDocument, directRevision);
+		action("Acknowledge Document Revision");
+		open(reviewers[1], directDocument, directRevision);
+		action("Acknowledge Document Revision");
+		cy.get(`${picker} option:checked`).should("contain.text", "Acknowledgment Completed");
+	});
+
 	it("publishes after both votes and requires a comment for rework", () => {
 		const { decision, decisionDocument, rework, reworkDocument } = fixture();
 		open(reviewers[0], decisionDocument, decision);
@@ -63,6 +81,13 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		cy.get('.paperless-sidebar [data-action="cancel-edit"]').click();
 		cy.get(requestReview).should("be.visible").click();
 		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Pending Approval");
+		cy.get(picker).invoke("val").then((successor) => {
+			for (const reviewer of reviewers) {
+				open(reviewer, reworkDocument, successor);
+				action("Approve");
+			}
+			cy.get(`${picker} option:checked`).should("contain.text", "Approved").and("contain.text", "Effective Revision");
+		});
 	});
 
 	it("starts acknowledgment manually and chooses an assigned historical revision", () => {

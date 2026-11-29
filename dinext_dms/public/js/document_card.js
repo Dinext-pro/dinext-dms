@@ -147,7 +147,6 @@
 							category: values.category, company: values.company,
 							primary_doctype: context?.doctype || values.primary_doctype || "",
 							primary_name: context?.name || values.primary_name || "",
-							management_mode: settings.categories.find(({ name }) => name === values.category).mode,
 						});
 					}
 					if (!original) metadata.reuse_revision = reference.name;
@@ -273,15 +272,33 @@
 	function actions(settings, detail, revision, afterSave) {
 		const result = [];
 		const add = (key, label, icon, run) => result.push({ key, label, icon, run });
-		const mutate = (name) => async () => {
-			const key = `${revision.name}:${name}`;
+		const mutate = (name, routeArgs = null) => async () => {
+			const key = `${revision.name}:${name}:${routeArgs?.expected_workflow || ""}`;
 			if (!operationIds.has(key)) operationIds.set(key, crypto.randomUUID());
-			await api(name, { revision: revision.name, operation_id: operationIds.get(key) }, "POST");
+			try {
+				await api(name, {
+					revision: revision.name, operation_id: operationIds.get(key), ...routeArgs,
+				}, "POST");
+			} catch (error) {
+				if (routeArgs) {
+					try {
+						await afterSave(detail.name, revision.name);
+					} catch {
+						// Frappe already displays the original server error.
+					}
+				}
+				throw error;
+			}
 			operationIds.delete(key);
 			await afterSave(detail.name, revision.name);
 		};
-		if (revision.can_register) add("register", __("Register"), "fa-archive", mutate("register_archive_revision"));
-		if (revision.can_submit) add("review", __("Request Review"), "fa-paper-plane-o", mutate("request_review"));
+		if (revision.can_submit) {
+			add("submit", __("Submit", null, "Dinext DMS Revision"), "fa-check", mutate("submit_revision", {}));
+		}
+		if (revision.can_request_review) {
+			add("review", __("Request Review"), "fa-paper-plane-o",
+				mutate("request_review", { expected_workflow: revision.review_workflow }));
+		}
 		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-upload", () => upload(settings, detail, afterSave));
 		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail, afterSave));
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
@@ -351,6 +368,9 @@
 	}
 
 	const actionTemplate = `
+		<div v-if="currentRevision?.routing_error" class="dms-routing-error text-danger" role="status">
+			{{ currentRevision.routing_error }}
+		</div>
 		<div v-if="workflowActions.length" class="dms-sidebar-workflow">
 			<div v-if="workflowActions.length > 2" class="dropup actions-btn-group">
 				<button type="button" class="btn btn-default dropdown-toggle"

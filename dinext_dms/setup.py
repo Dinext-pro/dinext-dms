@@ -47,11 +47,9 @@ def configure():
                 "Dinext Document Mode",
                 "Select",
                 options="\nArchive\nControlled",
-                read_only=0,
-                hidden=0,
             ),
             _field(FIELD_RULES, "Document Field Rules", "Table", options=FIELD_RULE,
-                   insert_after=c.CATEGORY_MODE, hidden=0, read_only=0),
+                   insert_after="roles_with_access", hidden=0, read_only=0),
         ],
     }
     create_custom_fields(fields, update=True)

@@ -349,9 +349,9 @@
 				row.insertCell().textContent = sourceLabel(item);
 			}
 			const fields = node("div", "dinext-attachments-destinations");
-			const company = selectField(fields, "company", __("Archive Company"), __("Select a company"),
+			const company = selectField(fields, "company", __("Company"), __("Select a company"),
 				this.settings.companies.map((name) => [name, name]));
-			const category = selectField(fields, "category", __("Archive Category"), __("Select a category"),
+			const category = selectField(fields, "category", __("Category"), __("Select a category"),
 				this.settings.categories.map((name) => [name, name]));
 			const error = node("p", "dinext-attachments-error");
 			error.setAttribute("role", "alert");
@@ -410,7 +410,7 @@
 
 		showResults(selected, items) {
 			const states = {
-				added: [__("Added to Archive"), "green"],
+				added: [__("Added"), "green"],
 				skipped: [__("Skipped"), "gray"],
 				error: [__("Registration Failed"), "red"],
 			};
@@ -424,7 +424,7 @@
 				row.insertCell().append(node("span", "dinext-attachments-name", original.filename));
 				const status = row.insertCell();
 				status.append(pill(...states[result?.status || "error"]));
-				if (result?.message && result.status !== "added") {
+				if (result?.message) {
 					status.append(node("div", "text-muted", result.message));
 				}
 				const actions = node("div", "dinext-attachments-actions");

@@ -20,7 +20,7 @@ from dinext_dms.revisions import (
     assert_working,
     lock_revision,
     read_original,
-    register_archive,
+    submit_revision as publish_draft,
 )
 
 
@@ -84,7 +84,6 @@ def ingest(
         document=document,
         company=company,
         category=category,
-        management_mode=management_mode,
         primary_doctype=primary_doctype,
         primary_name=primary_name,
         field_values=field_values,
@@ -94,13 +93,18 @@ def ingest(
 
 
 @frappe.whitelist(methods=["POST"])
-def request_review(revision: str, operation_id: str):
-    return catalog.revision_view(approvals.request_review(revision, operation_id))
+def request_review(revision: str, operation_id: str, expected_workflow: str | None = None):
+    return catalog.revision_view(approvals.request_review(revision, operation_id, expected_workflow))
+
+
+@frappe.whitelist(methods=["POST"])
+def submit_revision(revision: str, operation_id: str):
+    return catalog.revision_view(publish_draft(revision, operation_id))
 
 
 @frappe.whitelist(methods=["POST"])
 def register_archive_revision(revision: str, operation_id: str):
-    return catalog.revision_view(register_archive(revision, operation_id))
+    return submit_revision(revision, operation_id)
 
 
 @frappe.whitelist(methods=["POST"])

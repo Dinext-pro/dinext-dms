@@ -3,7 +3,7 @@
 import frappe
 
 from dinext_dms import constants as c
-from dinext_dms.revisions import verify_snapshot
+from dinext_dms.revisions import is_published_revision, verify_snapshot
 
 
 def verify_recovery():
@@ -16,7 +16,15 @@ def verify_recovery():
         parent = frappe.get_doc(c.DOCUMENT, name)
         for field in (c.EFFECTIVE, c.WORKING):
             pointer = parent.get(field)
-            if pointer and frappe.db.get_value(c.REVISION, pointer, "document") != name:
+            if not pointer:
+                continue
+            revision = frappe.db.get_value(
+                c.REVISION, pointer, ["document", "workflow_state", "docstatus", "sealed_at"], as_dict=True
+            )
+            if (
+                not revision or revision.document != name
+                or (field == c.EFFECTIVE and (not revision.sealed_at or not is_published_revision(revision)))
+            ):
                 issues.append({"document": name, "revision": pointer, "check": field})
 
         for revision in frappe.get_all(
@@ -28,7 +36,11 @@ def verify_recovery():
                 verify_snapshot(parent, record)
             except (OSError, frappe.ValidationError, frappe.DoesNotExistError):
                 issues.append({"revision": revision, "check": "content"})
-            if record.management_mode == c.CONTROLLED:
+            # Finalization clears the request flag but preserves the approval operation key.
+            # Older Controlled revisions can also have approval history without an operation key.
+            if record.workflow_state != c.SUBMITTED and (
+                record.review_requested or record.review_key or record.management_mode == c.CONTROLLED
+            ):
                 filters = {"reference_doctype": c.REVISION, "reference_name": revision}
                 for source in ("Workflow Process", "Workflow Task"):
                     if not frappe.db.exists(source, filters):

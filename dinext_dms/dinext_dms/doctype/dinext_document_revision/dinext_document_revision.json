@@ -78,7 +78,7 @@
    "fieldtype": "Select",
    "read_only": 1,
    "options": "Archive\nControlled",
-   "reqd": 1
+   "hidden": 1
   },
   {
    "fieldname": "company",

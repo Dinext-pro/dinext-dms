@@ -127,7 +127,7 @@ def _managed_rows(filters):
             candidates[field] = (operator, value)
     parents = frappe.get_all(c.DOCUMENT, filters=candidates, fields=[
         "name", "category", "creation", "expiry_date", "review_date", "is_deleted",
-        c.OWNER_FIELD, c.MANAGEMENT_MODE, c.COMPANY, c.TARGET_DOCTYPE, c.TARGET_NAME,
+        c.OWNER_FIELD, c.COMPANY, c.TARGET_DOCTYPE, c.TARGET_NAME,
         c.TARGET_CREATION, c.EFFECTIVE, c.WORKING,
     ])
     if not parents:

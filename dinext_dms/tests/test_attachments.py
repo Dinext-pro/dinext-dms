@@ -124,7 +124,7 @@ class TestAttachmentRegistration(FrappeTestCase):
         self.assertEqual(Path(original.get_full_path()).read_bytes(), self.content)
         self.assertEqual((original.is_private, original.attached_to_name), (1, self.project))
         revision = frappe.get_doc(c.REVISION, result["revision"])
-        self.assertEqual(revision.workflow_state, c.REGISTERED)
+        self.assertEqual(revision.workflow_state, c.SUBMITTED)
         self.assertNotEqual(revision.original_file, original.name)
         self.assertEqual(
             catalog.detail(result["document"])["primary_context"],

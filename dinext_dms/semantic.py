@@ -15,7 +15,7 @@ from document_management.frappe_document_management.rag.chunking import chunk_pa
 from dinext_dms import catalog, constants as c
 from dinext_dms.access import document_allowed, revision_allowed
 from dinext_dms.document_fields import can_read_ocr
-from dinext_dms.revisions import revision_text
+from dinext_dms.revisions import is_published_revision, revision_text
 from dinext_dms.rag_config import configured, embed, get_config
 from dinext_dms.storage import version_content
 
@@ -93,8 +93,7 @@ def binding(document, revision, *, effective):
 
 
 def _is_effective(parent, record):
-    return (parent.get(c.EFFECTIVE) == record.name and record.sealed_at
-            and record.workflow_state in {c.APPROVED, c.REGISTERED})
+    return parent.get(c.EFFECTIVE) == record.name and bool(record.sealed_at) and is_published_revision(record)
 
 
 def readable(source):

@@ -17,7 +17,7 @@ from werkzeug.wrappers import Response
 
 from document_management.frappe_document_management.utils import archive_portability as archive
 from dinext_dms import constants as c
-from dinext_dms.access import allowed_category_mode, require_document, require_revision, roles
+from dinext_dms.access import category_allowed, require_document, require_revision, roles
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ingest, resolve_destination, validate_upload, validated_operation
 from dinext_dms.lifecycle import document_dates
@@ -195,6 +195,8 @@ def _inspect(zf):
             field_values = item.get("document_fields") or {}
             if not isinstance(field_values, dict):
                 _invalid()
+            field_values = {key: value for key, value in field_values.items()
+                            if key not in {c.MANAGEMENT_MODE, "management_mode"}}
             version = {"version": number, "filename": original["filename"], "sha256": original["checksum"],
                        "size": original["size"], "title": _text(item.get("title") or title)}
             if field_values:
@@ -411,12 +413,8 @@ def confirm_import(package_id, mappings, operation_key):
             operation_id = fingerprint([operation, index])
             duplicate = frappe.db.get_value(c.REVISION, {"ingest_key": validated_operation("ingest", operation_id)},
                                             "name", for_update=True)
-            if dest["category"]:
-                dest["management_mode"] = allowed_category_mode(dest["category"], actor, roles(actor))
-                if not dest["management_mode"]:
-                    _denied()
-            else:
-                dest["management_mode"] = None
+            if dest["category"] and not category_allowed(dest["category"], actor, roles(actor)):
+                _denied()
             if not duplicate:
                 resolve_destination(**dest)
             _selected_content(zf, source, version)

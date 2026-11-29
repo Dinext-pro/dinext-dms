@@ -280,7 +280,7 @@ def snapshot_values(proposed, fieldnames):
 
 
 def creation_payload(category=None, company=None, document=None, reuse_original=False):
-    from dinext_dms.access import can_create_document, allowed_category_mode, company_allowed, roles
+    from dinext_dms.access import can_create_document, category_allowed, company_allowed, roles
     from dinext_dms.revisions import snapshot_fields
 
     user = frappe.session.user
@@ -293,7 +293,7 @@ def creation_payload(category=None, company=None, document=None, reuse_original=
         if not cint(reuse_original):
             previous.pop("ocr_content", None)
     else:
-        if not (can_create_document(user) and allowed_category_mode(category, user, roles(user)) and company_allowed(company, user)):
+        if not (can_create_document(user) and category_allowed(category, user, roles(user)) and company_allowed(company, user)):
             frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
         parent = frappe.new_doc(c.DOCUMENT)
         parent.category = category

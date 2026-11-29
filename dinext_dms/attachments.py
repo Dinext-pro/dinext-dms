@@ -18,6 +18,7 @@ from werkzeug.wrappers import Response
 from dinext_dms import catalog
 from dinext_dms import constants as c
 from dinext_dms.access import can_import_attachments, check_target, document_allowed, revision_allowed
+from dinext_dms.approvals import draft_lifecycle_actions
 from dinext_dms.attachment_sources import (
     find_registration,
     local_attachment,
@@ -28,7 +29,7 @@ from dinext_dms.attachment_sources import (
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ALLOWED_EXTENSIONS, ingest, validate_upload
 from dinext_dms.link_rules import can_link_target
-from dinext_dms.revisions import register_archive
+from dinext_dms.revisions import is_published_revision, submit_revision
 from dinext_dms.target_records import target_creation, target_meta
 
 _PAGE_SIZE = 25
@@ -71,7 +72,7 @@ def options(source_doctype=None):
     return {
         "extra_filters": _source_filters(source_doctype) if source_doctype else [],
         "companies": available["companies"],
-        "categories": [row["name"] for row in available["categories"] if row["mode"] == c.ARCHIVE],
+        "categories": [row["name"] for row in available["categories"]],
         "formats": _FORMATS,
         "batch_limit": _BATCH_LIMIT,
     }
@@ -312,16 +313,19 @@ def _register_one(source_doctype, entry, company, category):
         title=title,
         company=company,
         category=category,
-        management_mode=c.ARCHIVE,
         primary_doctype=target.doctype,
         primary_name=target.name,
         source_evidence=source_evidence(source, hashlib.sha256(content).hexdigest()),
         source_attachment_key=source_key(source),
     )
-    revision = register_archive(draft.name, request_id)
+    parent = frappe.get_doc(c.DOCUMENT, draft.document, for_update=True)
+    revision = draft
+    if draft_lifecycle_actions(parent, draft)["can_submit"]:
+        revision = submit_revision(draft.name, request_id)
+    published = is_published_revision(revision)
     return {
         "status": "added",
-        "message": _("Registered in the archive."),
+        "message": _("Revision submitted.") if published else _("Working revision created."),
         "document": revision.document,
         "revision": revision.name,
     }
@@ -346,7 +350,7 @@ def register_selected(source_doctype, entries, company, category):
     if not target_meta(source_doctype):
         raise frappe.ValidationError(_("Choose an installed source document type."))
     if company not in available["companies"] or category not in available["categories"]:
-        raise frappe.PermissionError(_("Choose a company and archive category you can register in."))
+        raise frappe.PermissionError(_("Choose a company and category you can register in."))
     try:
         entries = frappe.parse_json(entries)
     except ValueError:
@@ -373,7 +377,7 @@ def register_selected(source_doctype, entries, company, category):
             result = {"status": "error", "message": str(error)}
         except frappe.ValidationError:
             frappe.db.rollback()
-            result = {"status": "error", "message": _("Check the file and archive registration settings.")}
+            result = {"status": "error", "message": _("Check the file and attachment registration settings.")}
         except Exception:
             frappe.db.rollback()
             frappe.logger("dinext_dms").exception("Attachment registration failed")

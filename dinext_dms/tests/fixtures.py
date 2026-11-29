@@ -32,13 +32,12 @@ def seed(password=None, *, with_workflow=True):
                 "default_currency": "USD",
             }
         ).insert()
-    for name, mode in ((ARCHIVE_CATEGORY, c.ARCHIVE), (CONTROLLED_CATEGORY, c.CONTROLLED)):
+    for name in (ARCHIVE_CATEGORY, CONTROLLED_CATEGORY):
         if not frappe.db.exists(c.CATEGORY, name):
             frappe.get_doc(
                 {
                     "doctype": c.CATEGORY,
                     "category_name": name,
-                    c.CATEGORY_MODE: mode,
                     "roles_with_access": [{"role": c.READER}],
                 }
             ).insert()
@@ -108,7 +107,7 @@ def seed_revision_workflow_scenarios(password=None):
     from dinext_dms.approvals import request_review
     from dinext_dms.ingestion import ingest
 
-    seed(password, with_workflow=False)
+    seed(password)
     for user in (REVIEWER_1, REVIEWER_2):
         if c.ACKNOWLEDGER not in frappe.get_roles(user):
             frappe.get_doc("User", user).add_roles(c.ACKNOWLEDGER)
@@ -129,7 +128,6 @@ def seed_revision_workflow_scenarios(password=None):
             document=document,
             company=None if document else COMPANY,
             category=None if document else CONTROLLED_CATEGORY,
-            management_mode=None if document else c.CONTROLLED,
             primary_doctype=None if document else "Project",
             primary_name=None if document else project,
         )
@@ -146,12 +144,30 @@ def seed_revision_workflow_scenarios(password=None):
     try:
         decision = draft("decision")
         rework = draft("rework")
+        frappe.set_user(AUTHOR)
+        direct = ingest(
+            title=f"DMS-LOCAL-DEMO Direct Submit {run}",
+            document_number=f"DMS-direct-{run}",
+            operation_id=frappe.generate_hash(length=25),
+            filename="direct.txt",
+            content=f"Synthetic direct submission {run}".encode(),
+            company=COMPANY,
+            category=ARCHIVE_CATEGORY,
+            primary_doctype="Project",
+            primary_name=project,
+        )
         first = draft("ack-v1")
         approve(first)
         second = draft("ack-v2", first.document)
         approve(second)
+        delegate_first = draft("delegate")
+        approve(delegate_first)
+        delegate = draft("delegate-v2", delegate_first.document)
         return {
+            "delegateTitle": delegate_first.title, "delegateRevision": delegate.name,
+            "delegateReviewerLabel": frappe.db.get_value("User", REVIEWER_1, "full_name"),
             "project": project, "decision": decision.name, "decisionDocument": decision.document,
+            "directDocument": direct.document, "directRevision": direct.name,
             "rework": rework.name, "reworkDocument": rework.document,
             "document": first.document, "v1": first.name, "v2": second.name, "title": second.title,
         }

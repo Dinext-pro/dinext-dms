@@ -40,13 +40,12 @@ def assert_working(parent, revision):
 
 def snapshot(parent, *, title, number, original_sha256, fields=None):
     metadata = {
-        "schema": 1,
+        "schema": 2,
         "document": parent.name,
         "title": title,
         "document_number": number,
         "category": parent.category,
         "company": parent.get(c.COMPANY),
-        "management_mode": parent.get(c.MANAGEMENT_MODE),
         "primary_doctype": parent.get(c.TARGET_DOCTYPE) or "",
         "primary_name": parent.get(c.TARGET_NAME) or "",
         "primary_creation": str(parent.get(c.TARGET_CREATION) or ""),
@@ -92,6 +91,8 @@ def verify_snapshot(parent, revision):
         original_sha256=revision.original_sha256,
         fields=snapshot_fields(revision),
     )
+    if frappe.parse_json(revision.metadata_snapshot).get("schema") == 1:
+        expected.update(schema=1, management_mode=parent.get(c.MANAGEMENT_MODE))
     if revision.metadata_snapshot != canonical_json(expected) or revision.content_fingerprint != fingerprint(
         expected
     ):
@@ -99,18 +100,26 @@ def verify_snapshot(parent, revision):
     read_original(revision)
 
 
+def is_published_revision(revision):
+    if revision.workflow_state == c.SUBMITTED:
+        return revision.docstatus == 1
+    if revision.workflow_state == c.REGISTERED:
+        return revision.docstatus == 0
+    return revision.workflow_state == c.APPROVED and revision.docstatus in (0, 1)
+
+
 def validate_revision(revision):
     old = revision.get_doc_before_save()
     finalizing = bool(frappe.flags.in_dinext_workflow_finalization and old and old.review_requested)
-    submitting = bool(old and not old.docstatus and revision.docstatus == 1)
-    if not (_WRITE.get() or finalizing or submitting):
+    if not (_WRITE.get() or finalizing):
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     if not old:
-        if revision.workflow_state != c.DRAFT or revision.sealed_at:
+        if revision.workflow_state != c.DRAFT or revision.sealed_at or revision.docstatus:
             frappe.throw(_("A new revision must start as a draft."))
         return
 
     protected = (
+        "owner",
         "document",
         "source_version_id",
         "original_file",
@@ -148,7 +157,7 @@ def validate_revision(revision):
         revision.workflow_state != old.workflow_state or revision.review_requested
     ):
         frappe.throw(_("This revision already has a final decision."))
-    if finalizing and revision.workflow_state in {c.DRAFT, c.REGISTERED}:
+    if finalizing and revision.workflow_state in {c.DRAFT, c.REGISTERED, c.SUBMITTED}:
         frappe.throw(_("The workflow must create a successor when rework is required."))
     if revision.workflow_state in c.TERMINAL:
         revision.review_requested = 0
@@ -158,7 +167,6 @@ def publish_revision(revision):
     old = revision.get_doc_before_save()
     if not old or old.workflow_state == revision.workflow_state:
         return
-    mode = revision.management_mode
     if revision.workflow_state not in c.TERMINAL:
         return
     discarded = _WRITE.get() and old.workflow_state == c.DRAFT and revision.workflow_state == c.WITHDRAWN
@@ -167,13 +175,13 @@ def publish_revision(revision):
     parent = frappe.get_doc(c.DOCUMENT, revision.document, for_update=True)
     assert_working(parent, revision)
     updates = {c.WORKING: None}
-    if revision.workflow_state in {c.APPROVED, c.REGISTERED}:
-        if revision.workflow_state == c.APPROVED and not (
-            mode == c.CONTROLLED and frappe.flags.in_dinext_workflow_finalization
-        ):
+    if revision.workflow_state == c.REGISTERED:
+        frappe.throw(_("New revisions must be submitted to publish them."))
+    if revision.workflow_state in {c.APPROVED, c.SUBMITTED}:
+        if revision.workflow_state == c.APPROVED and not frappe.flags.in_dinext_workflow_finalization:
             frappe.throw(_("Only the final Dinext approval can publish this revision."))
-        if revision.workflow_state == c.REGISTERED and not (mode == c.ARCHIVE and _WRITE.get()):
-            frappe.throw(_("Only archive registration can publish this revision."))
+        if revision.workflow_state == c.SUBMITTED and not (revision.docstatus == 1 and _WRITE.get()):
+            frappe.throw(_("Submit the working revision to publish it."))
         verify_snapshot(parent, revision)
         updates.update(
             {
@@ -197,25 +205,61 @@ def _enqueue_index_update(revision_name):
         frappe.logger("dinext_dms").exception("Could not queue an effective revision index update")
 
 
-def register_archive(revision, request_id):
+def prepare_direct_submit(parent, record):
+    from dinext_dms.approvals import ApprovalRouteChanged, approval_route
+
+    require_revision(record, parent=parent)
+    assert_working(parent, record)
+    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+        frappe.throw(_("Only a working draft can be submitted."))
+    record.check_permission("write")
+    record.check_permission("submit")
+    if approval_route(parent, record, validate=False):
+        frappe.throw(_("This revision requires approval. Reload the document to start review."), ApprovalRouteChanged)
+    verify_snapshot(parent, record)
+
+
+def submit_revision(revision, request_id):
     from dinext_dms.ingestion import validated_operation
 
     parent, record = lock_revision(revision)
-    require_document(parent, "register")
     require_revision(record, parent=parent)
-    key = validated_operation("register", request_id)
-    if record.register_key == key:
+    key = validated_operation("submit", request_id)
+    if record.register_key == key and record.workflow_state == c.SUBMITTED and record.docstatus == 1:
         return record
-    assert_working(parent, record)
-    if record.management_mode != c.ARCHIVE or record.workflow_state != c.DRAFT or record.sealed_at:
-        frappe.throw(_("Only an archive draft can be registered."))
-    verify_snapshot(parent, record)
+    prepare_direct_submit(parent, record)
     record.register_key = key
-    record.workflow_state = c.REGISTERED
+    record.workflow_state = c.SUBMITTED
     record.sealed_at = now_datetime()
     with allow_revision_write():
-        record.save(ignore_permissions=True)
+        record.submit()
     return record
+
+
+@contextmanager
+def standard_submit(revision):
+    """Check native Submit before Frappe takes its revision row lock."""
+    if revision.docstatus != 1 or _WRITE.get() or frappe.flags.in_dinext_workflow_finalization or revision.is_new():
+        yield
+        return
+    parent, source = lock_revision(revision.name)
+    if source.docstatus == 1:
+        yield
+        return
+    prepare_direct_submit(parent, source)
+    if revision.workflow_state not in {c.DRAFT, c.SUBMITTED} or any(
+        revision.get(field) != source.get(field)
+        for field in ("review_requested", "sealed_at", "review_key", "register_key")
+    ):
+        frappe.throw(_("Submit the unchanged working draft."))
+    revision.workflow_state = c.SUBMITTED
+    revision.sealed_at = now_datetime()
+    with allow_revision_write():
+        yield
+
+
+def register_archive(revision, request_id):
+    return submit_revision(revision, request_id)
 
 
 def require_workflow_editor(parent, revision):

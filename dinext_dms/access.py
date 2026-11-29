@@ -155,28 +155,25 @@ def can_create_document(user):
     )
 
 
-def allowed_category_mode(name, user, user_roles):
+def category_allowed(name, user, user_roles):
     if not name or not user or user == "Guest":
-        return None
+        return False
     try:
         category = frappe.get_cached_doc(c.CATEGORY, name)
     except frappe.DoesNotExistError:
         frappe.clear_last_message()
-        return None
-    mode = category.get(c.CATEGORY_MODE)
-    if mode not in c.MODES:
-        return None
+        return False
     if user == "Administrator":
-        return mode
+        return True
     allowed_roles = {row.role for row in category.get("roles_with_access") or () if row.role}
     if allowed_roles and not allowed_roles.intersection(user_roles):
-        return None
+        return False
     if cint(category.get("only_me")) and category.get("owner") != user:
-        return None
+        return False
     allowed_departments = {row.department for row in category.get("departments_with_access") or () if row.department}
     if allowed_departments and not allowed_departments.intersection(get_user_departments(user)):
-        return None
-    return mode
+        return False
+    return True
 
 
 def _document_access_matches(document, user, user_roles):
@@ -203,7 +200,7 @@ def guest_card_grant(document, publisher):
 def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     if (
         not user or user == "Guest" or document.get(c.OWNER_FIELD) != c.PROVIDER
-        or document.get(c.MANAGEMENT_MODE) not in c.MODES or (document.is_deleted and not allow_deleted)
+        or (document.is_deleted and not allow_deleted)
     ):
         return False
     user_roles = roles(user)
@@ -219,7 +216,7 @@ def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     required = ("read",) + (("write",) if purpose == "edit" else ("create",) if purpose == "create" else ())
     if any(not document_role_permission(user, right, document) for right in required):
         return False
-    if allowed_category_mode(document.category, user, user_roles) != document.get(c.MANAGEMENT_MODE):
+    if not category_allowed(document.category, user, user_roles):
         return False
     guest_grant = purpose == "read" and _GUEST_CARD_GRANT.get() == (document.name, user)
     if user != "Administrator" and not guest_grant and not _document_access_matches(document, user, user_roles):
@@ -262,12 +259,18 @@ def _revision_policy(revision, user, *, parent=None):
     parent = parent or _revision_parent(revision.document)
     if not parent or not document_allowed(parent, user):
         return False
-    if revision.workflow_state in {c.APPROVED, c.REGISTERED}:
+    from dinext_dms.revisions import is_published_revision
+
+    if is_published_revision(revision):
         return True
     if user == "Administrator" or document_allowed(parent, user, "edit"):
         return True
-    if revision.management_mode == c.ARCHIVE:
-        return revision.workflow_state == c.DRAFT and document_allowed(parent, user, "register")
+    if revision.workflow_state == c.DRAFT and not revision.review_requested:
+        if parent.get(c.WORKING) != revision.name:
+            return False
+        is_owner = revision.owner == user
+        rights = permissions.get_role_permissions(c.REVISION, user=user, is_owner=is_owner)
+        return bool(rights.get("submit") or (is_owner and rights.get("if_owner", {}).get("submit")))
     if revision.review_requested and revision.sealed_at and document_allowed(parent, user, "approve"):
         from dinext_dms.approvals import active_candidate
 
@@ -311,13 +314,15 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
         # Authorize against the persisted source state; revision validation still checks the transition.
         source = doc if doc.is_new() else frappe.get_doc(c.REVISION, doc.name)
         parent = _revision_parent(source.document)
+        if source.workflow_state == c.DRAFT and not source.review_requested:
+            return _revision_policy(source, user, parent=parent)
         return _revision_policy(source, user, parent=parent) and (
             document_allowed(parent, user, "edit")
             or document_allowed(parent, user, "approve")
             or (
                 # Frappe checks submit permission also for a 1 → 1 update.
                 source.docstatus == 1
-                and source.workflow_state == c.APPROVED
+                and source.workflow_state in {c.SUBMITTED, c.APPROVED}
                 and c.ACKNOWLEDGER in roles(user)
             )
         )

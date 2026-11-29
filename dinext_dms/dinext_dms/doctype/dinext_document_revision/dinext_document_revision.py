@@ -4,7 +4,7 @@ from frappe.model.document import Document
 
 from dinext_dms import constants as c
 from dinext_dms.access import permission_user
-from dinext_dms.revisions import publish_revision, validate_revision
+from dinext_dms.revisions import publish_revision, standard_submit, validate_revision
 
 
 class DinextDocumentRevision(Document):
@@ -16,6 +16,10 @@ class DinextDocumentRevision(Document):
             return frappe.has_permission(
                 self.doctype, permtype, self, debug=debug, user=user, ignore_share_permissions=True
             )
+
+    def save(self, *args, **kwargs):
+        with standard_submit(self):
+            return super().save(*args, **kwargs)
 
     def validate(self):
         validate_revision(self)

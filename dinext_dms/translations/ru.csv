@@ -61,6 +61,8 @@ Processing Errors,Ошибки обработки
 Reference Type,Тип связанной карточки
 Register,Зарегистрировать
 Registered,Зарегистрирована
+Submit,Провести,Dinext DMS Revision
+Submitted,Проведена
 Reject Document Revision,Отклонить редакцию
 Related,Связанный документ
 Related Documents,Связанные документы
@@ -86,7 +88,7 @@ Seal the revision before taking a final decision.,Перед итоговым р
 Sealed On,Зафиксирована
 Search documents,Поиск документов
 Select a complete business context.,Выберите тип и конкретную карточку.
-Select a document mode and a complete primary context.,Выберите режим документа и укажите основную карточку целиком.
+Select a complete primary context.,Укажите тип и название основной карточки.
 Select an original file.,Выберите файл оригинала.
 Select an original or reuse a revision of this document.,Загрузите оригинал или выберите существующую редакцию этого документа.
 The Office document package is unsupported.,Этот пакет Office не поддерживается.
@@ -189,9 +191,7 @@ Choose an attachment from the list.,Выберите вложение из сп�
 You can no longer register this attachment.,Вложение больше нельзя зарегистрировать.
 This attachment is already registered.,Это вложение уже зарегистрировано.
 Registered in the archive.,Зарегистрировано в архиве.
-Choose a company and archive category you can register in.,Выберите компанию и архивную категорию с правом регистрации.
 Select between 1 and {0} different attachments.,Выберите от одного до {0} разных вложений.
-Check the file and archive registration settings.,Проверьте файл и параметры регистрации в архиве.
 Registration could not be completed. Try again.,Не удалось зарегистрировать вложение. Повторите попытку.
 The original must be a local attachment.,Можно использовать только вложения с этого сайта.
 Document Management Console,Консоль управления документами
@@ -537,7 +537,7 @@ Search index rebuild queued,Перестроение поискового инд
 Search is temporarily unavailable.,Поиск временно недоступен.
 Search result is unavailable.,Результат поиска недоступен.
 Searching...,Поиск…
-Select an accessible folder ingestion category with a document mode.,Для импорта выберите доступную владельцу категорию с режимом ведения документов.
+Select an accessible folder ingestion category.,"Выберите для импорта категорию, доступную владельцу."
 Select an enabled Dinext DMS editor with access to the ingestion category and a default company.,"Выберите активного редактора Dinext DMS, которому доступны категория импорта и компания по умолчанию."
 Select an enabled folder ingestion owner.,Для импорта из папки выберите активного пользователя.
 Select the effective revision to change its title or number.,"Чтобы изменить название или номер, выберите действующую редакцию."
@@ -641,3 +641,9 @@ The attachment is unavailable.,Вложение недоступно.
 Detached Attachment,Откреплённое вложение
 Please select a file first.,Сначала выберите файл.
 Could not download the file. Use a direct link with a file name and check the upload size limit.,Не удалось скачать файл. Используйте прямую ссылку с именем файла и проверьте ограничение на размер загрузки.
+Added,Добавлено
+Revision submitted.,Редакция проведена.
+Working revision created.,Создана рабочая редакция.
+Choose a company and category you can register in.,Выберите доступные вам компанию и категорию документов.
+Check the file and attachment registration settings.,Проверьте файл и настройки регистрации вложений.
+Evidence must refer to a published revision.,Подтверждающая связь должна указывать на опубликованную редакцию.

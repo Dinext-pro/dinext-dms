@@ -29,13 +29,14 @@ from dinext_dms.workflow_setup import (
     configure_acknowledgment_route,
     configure_approval_route,
     create_controlled_workflow,
+    next_selection_order,
 )
 
 
 class TestDocumentUseCases(FrappeTestCase):
     def setUp(self):
         frappe.set_user("Administrator")
-        seed(with_workflow=False)
+        seed()
         frappe.db.savepoint("dms_case")
 
     def tearDown(self):
@@ -54,6 +55,7 @@ class TestDocumentUseCases(FrappeTestCase):
         number="A-100",
         controlled=False,
         operation=None,
+        category=None,
     ):
         frappe.set_user(AUTHOR)
         return ingest(
@@ -64,22 +66,23 @@ class TestDocumentUseCases(FrappeTestCase):
             content=content,
             document=document,
             company=COMPANY if not document else None,
-            category=(CONTROLLED_CATEGORY if controlled else ARCHIVE_CATEGORY) if not document else None,
-            management_mode=(c.CONTROLLED if controlled else c.ARCHIVE) if not document else None,
+            category=(category or (CONTROLLED_CATEGORY if controlled else ARCHIVE_CATEGORY)) if not document else None,
         )
 
     def request_id(self):
         return frappe.generate_hash(length=25)
 
-    def test_archive_registration_access_and_replay(self):
+    def test_direct_submission_access_and_replay(self):
         operation = self.request_id()
         draft = self.make_revision(operation=operation)
         self.assertEqual(self.make_revision(operation=operation).name, draft.name)
         with self.assertRaises(frappe.ValidationError):
             self.make_revision(operation=operation, number="different")
-        registered = register_archive(draft.name, self.request_id())
-        self.assertEqual(registered.workflow_state, c.REGISTERED)
-        self.assertEqual(registered.docstatus, 0)
+        submission = self.request_id()
+        published = api.submit_revision(draft.name, submission)
+        self.assertEqual(api.submit_revision(draft.name, submission)["name"], draft.name)
+        self.assertEqual(published["state"], c.SUBMITTED)
+        self.assertEqual(frappe.db.get_value(c.REVISION, draft.name, "docstatus"), 1)
         self.assertEqual(catalog.detail(draft.document)["effective"]["name"], draft.name)
         self.assertFalse(
             frappe.db.exists("Workflow Task", {"reference_doctype": c.REVISION, "reference_name": draft.name})
@@ -175,28 +178,26 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, first.document, c.EFFECTIVE), first.name)
 
     def test_legacy_route_finishes_beside_a_new_route(self):
-        base = frappe.get_doc("Workflow", DEFAULT_APPROVAL)
+        category = self._workflow_test_category()
         legacy = create_controlled_workflow(
-            f"DMS Legacy {self.request_id()}", CONTROLLED_CATEGORY,
-            selection_order=max(1, int(base.custom_selection_order) - 1),
+            f"DMS Legacy {self.request_id()}", category, selection_order=next_selection_order(),
         )
         state_name = frappe.db.get_value("Workflow Document State", {"parent": legacy, "state": c.APPROVED})
         frappe.db.set_value("Workflow Document State", state_name, "doc_status", "0")
         frappe.clear_document_cache("Workflow", legacy)
-        frappe.db.set_value("Workflow", base.name, "is_active", 0)
-        first = self.make_revision(controlled=True)
+        first = self.make_revision(category=category, controlled=True)
         with patch("dinext_dms.approvals._require_route"):
             approvals.request_review(first.name, self.request_id())
         self.assertTrue(frappe.db.exists("Workflow Task", {"reference_name": first.name, "workflow": legacy}))
         self._vote(first.name, REVIEWER_1)
 
         frappe.set_user("Administrator")
-        frappe.db.set_value("Workflow", base.name, "is_active", 1)
-        order = frappe.db.get_value("Workflow", legacy, "custom_selection_order")
-        configure_approval_route()
-        self.assertEqual(frappe.db.get_value("Workflow", legacy, "custom_selection_order"), order)
-        self.assertEqual(frappe.db.get_value("Workflow", legacy, "is_active"), 0)
-        second = self.make_revision(controlled=True)
+        frappe.db.set_value("Workflow", legacy, "is_active", 0, update_modified=False)
+        frappe.clear_document_cache("Workflow", legacy)
+        create_controlled_workflow(
+            f"DMS With Submit {self.request_id()}", category, selection_order=next_selection_order(),
+        )
+        second = self.make_revision(category=category, controlled=True)
         approvals.request_review(second.name, self.request_id())
         self._vote(second.name, REVIEWER_1)
         self._vote(first.name, REVIEWER_2)
@@ -206,6 +207,47 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual((first.workflow_state, first.docstatus), (c.APPROVED, 0))
         self.assertEqual((second.workflow_state, second.docstatus), (c.APPROVED, 1))
         self.assertFalse(first.get(c.ACK_STATE))
+
+    def _workflow_test_category(self):
+        return frappe.get_doc({
+            "doctype": c.CATEGORY,
+            "category_name": f"DMS-LOCAL-DEMO Lifecycle {self.request_id()}",
+            "roles_with_access": [{"role": c.READER}],
+        }).insert().name
+
+    def test_selects_workflow_by_category_and_company_and_rechecks_at_submit(self):
+        category = self._workflow_test_category()
+        first = create_controlled_workflow(
+            f"DMS First {self.request_id()}", category, selection_order=next_selection_order(),
+        )
+        second = create_controlled_workflow(
+            f"DMS Second {self.request_id()}", category, selection_order=next_selection_order(),
+        )
+        condition = frappe.db.get_value("Workflow", first, "custom_activation_condition")
+        frappe.db.set_value("Workflow", first, "custom_activation_condition", condition + f" and doc.company == {COMPANY!r}")
+        draft = self.make_revision(category=category, controlled=True)
+        self.assertEqual(catalog.detail(draft.document)["working"]["review_workflow"], first)
+
+        frappe.set_user("Administrator")
+        with self.assertRaises(approvals.ApprovalRouteChanged):
+            api.submit_revision(draft.name, self.request_id())
+        with self.assertRaises(approvals.ApprovalRouteChanged):
+            frappe.get_doc(c.REVISION, draft.name).submit()
+        frappe.db.set_value("Workflow", first, "custom_activation_condition", condition + " and doc.company == 'Elsewhere'")
+        frappe.set_user(AUTHOR)
+        with self.assertRaises(approvals.ApprovalRouteChanged):
+            approvals.request_review(draft.name, self.request_id(), expected_workflow=first)
+        self.assertEqual(catalog.detail(draft.document)["working"]["review_workflow"], second)
+
+        frappe.set_user("Administrator")
+        frappe.db.set_value("Workflow", first, "custom_activation_condition", condition + " and (1 / 0)")
+        with self.assertRaises(frappe.ValidationError):
+            api.submit_revision(draft.name, self.request_id())
+        self.assertEqual(frappe.db.get_value(c.REVISION, draft.name, "workflow_state"), c.DRAFT)
+        self.assertFalse(frappe.db.get_value(c.DOCUMENT, draft.document, c.EFFECTIVE))
+        self.assertFalse(frappe.db.exists(
+            "Workflow Task", {"reference_doctype": c.REVISION, "reference_name": draft.name},
+        ))
 
     def test_install_defaults_preserve_changed_settings(self):
         frappe.db.set_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "custom_group_send_times", "09:30")
@@ -250,7 +292,10 @@ class TestDocumentUseCases(FrappeTestCase):
         self._start_acknowledgment(second.name)
         frappe.set_user("Administrator")
 
-        workflow = frappe.get_doc("Workflow", DEFAULT_ACKNOWLEDGMENT)
+        workflow = frappe.get_doc("Workflow", frappe.db.get_value("Workflow Task", {
+            "reference_name": revision.name, "workflow_state": c.ACK_PENDING,
+            "approver": REVIEWER_1,
+        }, "workflow"))
         slots = {}
         utc = timezone.utc
         for reviewer, hour in ((REVIEWER_1, 0), (REVIEWER_2, 14)):

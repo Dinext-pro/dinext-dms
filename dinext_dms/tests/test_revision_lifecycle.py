@@ -1,0 +1,69 @@
+from contextlib import ExitStack
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import frappe
+
+from dinext_dms import approvals, constants as c, revisions
+from dinext_dms.identity import canonical_json, fingerprint
+
+
+class TestRevisionLifecycle(TestCase):
+    def test_published_states_include_legacy_decisions(self):
+        accepted = {(c.SUBMITTED, 1), (c.APPROVED, 1), (c.APPROVED, 0), (c.REGISTERED, 0)}
+        for state in (c.DRAFT, c.PENDING, *c.TERMINAL):
+            for status in (0, 1, 2):
+                with self.subTest(state=state, status=status):
+                    record = frappe._dict(workflow_state=state, docstatus=status)
+                    self.assertEqual(revisions.is_published_revision(record), (state, status) in accepted)
+
+    def test_both_snapshot_schemas_verify_without_rewriting(self):
+        parent = frappe._dict(name="document", category="category")
+        parent[c.MANAGEMENT_MODE] = c.ARCHIVE
+        record = frappe._dict(title="Original", document_number="1", original_sha256="hash")
+        metadata = revisions.snapshot(parent, title="Original", number="1", original_sha256="hash")
+        self.assertEqual(metadata["schema"], 2)
+        self.assertNotIn("management_mode", metadata)
+        historical = dict(metadata, schema=1, management_mode=c.ARCHIVE)
+        with patch.object(revisions, "read_original") as original:
+            for data in (metadata, historical):
+                record.metadata_snapshot = canonical_json(data)
+                record.content_fingerprint = fingerprint(data)
+                revisions.verify_snapshot(parent, record)
+                self.assertEqual(record.metadata_snapshot, canonical_json(data))
+                self.assertEqual(record.content_fingerprint, fingerprint(data))
+            self.assertEqual(original.call_count, 2)
+
+    def test_route_error_keeps_both_actions_disabled(self):
+        record = frappe._dict(docstatus=0, workflow_state=c.DRAFT)
+        with (
+            patch.object(approvals, "approval_route", side_effect=frappe.ValidationError("Broken condition")),
+            patch.object(frappe, "clear_last_message"),
+        ):
+            actions = approvals.draft_lifecycle_actions(Mock(), record)
+        self.assertFalse(actions["can_submit"])
+        self.assertFalse(actions["can_request_review"])
+        self.assertEqual(actions["routing_error"], "Broken condition")
+
+    def test_submit_checks_native_permissions_and_route_before_publication(self):
+        parent = frappe._dict(name="document")
+        parent[c.WORKING] = "revision"
+        record = frappe._dict(name="revision", document="document", docstatus=0, workflow_state=c.DRAFT)
+        record.check_permission = Mock()
+
+        def fail(message, exc=frappe.ValidationError):
+            raise exc(message)
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(revisions, "lock_revision", return_value=(parent, record)))
+            stack.enter_context(patch.object(revisions, "require_revision"))
+            stack.enter_context(patch("dinext_dms.ingestion.validated_operation", return_value="operation"))
+            stack.enter_context(patch.object(approvals, "approval_route", return_value=Mock()))
+            stack.enter_context(patch.object(frappe, "throw", side_effect=fail))
+            stack.enter_context(patch.object(revisions, "_", side_effect=lambda text: text))
+            with self.assertRaises(approvals.ApprovalRouteChanged):
+                revisions.submit_revision("revision", "request-id")
+        self.assertEqual([call.args for call in record.check_permission.call_args_list], [("write",), ("submit",)])
+        self.assertFalse(record.sealed_at)
+        self.assertFalse(record.register_key)
+        self.assertEqual(record.workflow_state, c.DRAFT)

@@ -9,24 +9,8 @@ DEFAULT_APPROVAL = "Dinext Document Revision Approval"
 DEFAULT_ACKNOWLEDGMENT = "Dinext Document Revision Acknowledgment"
 
 
-def _is_legacy_approval(route):
-    return route.workflow_state_field == "workflow_state" and any(
-        row.state == c.APPROVED and int(row.doc_status or 0) == 0 for row in route.states
-    )
-
-
 def configure_approval_route():
-    for workflow in frappe.get_all("Workflow", filters={"document_type": c.REVISION, "is_active": 1}):
-        route = frappe.get_doc("Workflow", workflow.name)
-        if _is_legacy_approval(route):
-            # Running processes and adopted legacy tasks resolve their Workflow by name.
-            # Do not revise the definition timestamp: votes refer to that definition.
-            frappe.db.set_value("Workflow", route.name, "is_active", 0, update_modified=False)
-            frappe.clear_document_cache("Workflow", route.name)
-    name = DEFAULT_APPROVAL
-    if frappe.db.exists("Workflow", name) and _is_legacy_approval(frappe.get_doc("Workflow", name)):
-        name += " with Submit"
-    create_controlled_workflow(name, selection_order=next_selection_order())
+    create_approval_workflow(DEFAULT_APPROVAL, selection_order=next_selection_order())
 
 
 def next_selection_order():
@@ -36,7 +20,7 @@ def next_selection_order():
     return max([0, *(int(value or 0) for value in orders)]) + 10
 
 
-def create_controlled_workflow(name="Dinext Document Review", category=None, minimum=0, *, selection_order=10):
+def create_approval_workflow(name="Dinext Document Review", category=None, minimum=0, *, selection_order=10):
     frappe.only_for("System Manager")
     if frappe.db.exists("Workflow", name):
         return name
@@ -45,7 +29,7 @@ def create_controlled_workflow(name="Dinext Document Review", category=None, min
     actions = (c.REQUEST_REVIEW, c.APPROVE_ACTION, c.REJECT_ACTION, c.WITHDRAW_ACTION)
     _ensure_workflow_records(states, actions)
 
-    condition = "doc.docstatus == 0 and doc.review_requested == 1 and doc.management_mode == 'Controlled'"
+    condition = "doc.docstatus == 0 and doc.review_requested == 1"
     if category:
         if not frappe.db.exists(c.CATEGORY, category):
             frappe.throw(_("Create the document category first."))
@@ -56,7 +40,7 @@ def create_controlled_workflow(name="Dinext Document Review", category=None, min
             "doctype": "Workflow",
             "workflow_name": name,
             "document_type": c.REVISION,
-            "is_active": 1,
+            "is_active": int(bool(category)),
             "workflow_state_field": "workflow_state",
             "custom_activation_condition": condition,
             "custom_selection_order": selection_order,
@@ -96,6 +80,10 @@ def create_controlled_workflow(name="Dinext Document Review", category=None, min
     return route.name
 
 
+# Keep the established installer API for callers with category-specific routes.
+create_controlled_workflow = create_approval_workflow
+
+
 def configure_acknowledgment_route():
     if not frappe.db.exists("Email Template", c.ACK_DIGEST):
         frappe.get_doc(
@@ -125,7 +113,7 @@ def configure_acknowledgment_route():
             "is_active": 1,
             "workflow_state_field": c.ACK_STATE,
             "custom_activation_condition": (
-                "doc.docstatus == 1 and doc.workflow_state == 'Approved' "
+                "doc.docstatus == 1 and doc.workflow_state in ('Approved', 'Submitted') "
                 f"and doc.{c.ACK_STATE} != {c.ACK_COMPLETED!r}"
             ),
             "custom_selection_order": next_selection_order(),

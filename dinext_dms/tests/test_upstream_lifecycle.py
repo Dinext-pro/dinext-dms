@@ -100,7 +100,7 @@ class TestFolderDestination(TestCase):
         def ingest(**values):
             name = records.setdefault(values["operation_id"], f"DOC-{len(records) + 1}")
             self.assertEqual(values["company"], "Example Company")
-            self.assertEqual(values["management_mode"], "Archive")
+            self.assertNotIn("management_mode", values)
             self.assertEqual(values["category"], "Contracts")
             return frappe._dict(document=name)
 
@@ -112,7 +112,7 @@ class TestFolderDestination(TestCase):
             }),
             patch.object(frappe, "session", frappe._dict(user="owner@example.test")),
             patch.object(lifecycle, "roles", return_value={"Dinext DMS Editor"}),
-            patch.object(lifecycle, "allowed_category_mode", return_value="Archive"),
+            patch.object(lifecycle, "category_allowed", return_value=True),
             patch.object(lifecycle, "company_allowed", return_value=True),
             patch.object(lifecycle, "get_default_company", return_value="Example Company"),
             patch.object(lifecycle, "ingest", side_effect=ingest),
@@ -135,7 +135,7 @@ class TestFolderDestination(TestCase):
             patch.object(frappe, "throw", side_effect=deny),
             patch.object(lifecycle, "_", side_effect=str),
             patch.object(lifecycle, "roles", return_value={"Dinext DMS Editor"}),
-            patch.object(lifecycle, "allowed_category_mode", return_value="Archive"),
+            patch.object(lifecycle, "category_allowed", return_value=True),
             patch.object(lifecycle, "get_default_company", return_value="Other Company"),
             patch.object(lifecycle, "company_allowed", return_value=False),
             patch.object(lifecycle, "ingest", side_effect=AssertionError("unexpected import")),

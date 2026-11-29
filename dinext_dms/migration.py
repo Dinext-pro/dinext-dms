@@ -9,6 +9,7 @@ from frappe.core.doctype.file.file import has_permission as legacy_file_has_perm
 
 from dinext_dms import constants as c
 from dinext_dms.access import check_target, document_allowed, require_document, roles
+from dinext_dms.approvals import draft_lifecycle_actions
 from dinext_dms.attachment_sources import (
     find_registration,
     local_attachment,
@@ -18,7 +19,7 @@ from dinext_dms.attachment_sources import (
 )
 from dinext_dms.ingestion import ingest, validate_upload
 from dinext_dms.link_rules import can_link_target
-from dinext_dms.revisions import register_archive
+from dinext_dms.revisions import is_published_revision, submit_revision
 from dinext_dms.target_records import target_creation
 
 
@@ -42,13 +43,11 @@ def _read_original(file):
 def _migration_mapping(source, company, category, target, digest):
     mapping = find_registration(source)
     if mapping and (
-        mapping.management_mode != c.ARCHIVE
-        or mapping.category != category
+        mapping.category != category
         or mapping.company != company
         or mapping.primary_doctype != target.doctype
         or mapping.primary_name != target.name
         or str(mapping.primary_creation) != str(target_creation(target))
-        or mapping.workflow_state not in (c.DRAFT, c.REGISTERED)
     ):
         raise frappe.ValidationError(
             "This attachment already has a migration record for another destination."
@@ -66,7 +65,6 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             "doctype": c.DOCUMENT,
             "owner": actor,
             c.OWNER_FIELD: c.PROVIDER,
-            c.MANAGEMENT_MODE: c.ARCHIVE,
             c.COMPANY: company,
             "category": category,
             c.TARGET_DOCTYPE: target.doctype,
@@ -91,7 +89,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
         "target_doctype": target.doctype,
         "target_name": target.name,
     }
-    if mapping and mapping.workflow_state == c.REGISTERED:
+    if mapping and is_published_revision(mapping):
         return {
             **result,
             "status": "already_registered",
@@ -111,14 +109,17 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
             title=Path(filename).stem[:140].strip() or filename[:140],
             company=company,
             category=category,
-            management_mode=c.ARCHIVE,
             primary_doctype=target.doctype,
             primary_name=target.name,
             source_evidence=evidence,
             source_attachment_key=source_key(source),
         )
-    registered = register_archive(mapping.name, request_id)
-    return {**result, "status": "registered", "document": registered.document, "revision": registered.name}
+    parent = frappe.get_doc(c.DOCUMENT, mapping.document, for_update=True)
+    record = frappe.get_doc(c.REVISION, mapping.name, for_update=True)
+    if draft_lifecycle_actions(parent, record)["can_submit"]:
+        record = submit_revision(record.name, request_id)
+    status = "registered" if is_published_revision(record) else "draft"
+    return {**result, "status": status, "document": record.document, "revision": record.name}
 
 
 def migrate_selected(file_names, category, company, dry_run=True):

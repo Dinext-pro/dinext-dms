@@ -8,7 +8,7 @@ from document_management.search.query import TextQuery, build_natural_query, fol
 from filelock import FileLock
 
 from dinext_dms import constants as c
-from dinext_dms.revisions import revision_text
+from dinext_dms.revisions import is_published_revision, revision_text
 
 INDEX_GENERATION = "2"
 INDEX_FIELDS = {"title": 4.0, "title_normalized": 4.0, "content": 1.0, "content_normalized": 1.0}
@@ -22,6 +22,7 @@ REVISION_FIELDS = (
     "original_sha256",
     "sealed_at",
     "workflow_state",
+    "docstatus",
 )
 
 
@@ -67,7 +68,7 @@ def index_revision(revision_name):
     import tantivy
 
     revision = frappe.db.get_value(c.REVISION, revision_name, REVISION_FIELDS, as_dict=True)
-    if not revision or not revision.sealed_at or revision.workflow_state not in {c.APPROVED, c.REGISTERED}:
+    if not revision or not revision.sealed_at or not is_published_revision(revision):
         return False
 
     path = _index_path()

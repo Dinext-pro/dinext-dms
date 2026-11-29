@@ -11,7 +11,7 @@ from frappe import _
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
-    allowed_category_mode,
+    category_allowed,
     company_allowed,
     document_allowed,
     permission_user,
@@ -68,9 +68,8 @@ def can_receive_reminder(document, owner):
 def ingest_folder_file(path, category, source=None):
     """Called by the native folder worker after switching to the configured owner."""
     owner = frappe.session.user
-    mode = allowed_category_mode(category, owner, roles(owner))
-    if not mode:
-        frappe.throw(_("Select an accessible folder ingestion category with a document mode."))
+    if not category_allowed(category, owner, roles(owner)):
+        frappe.throw(_("Select an accessible folder ingestion category."))
     company = get_default_company(owner)
     if not company_allowed(company, owner):
         frappe.throw(_("Set an allowed default company for the folder ingestion owner."))
@@ -86,6 +85,5 @@ def ingest_folder_file(path, category, source=None):
         title=path.stem,
         company=company,
         category=category,
-        management_mode=mode,
     )
     return {"docname": revision.document}

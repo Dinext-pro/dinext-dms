@@ -45,7 +45,7 @@
    "label": "Document Mode",
    "fieldtype": "Select",
    "options": "Archive\nControlled",
-   "reqd": 1
+   "hidden": 1
   },
   {
    "fieldname": "custom_company",

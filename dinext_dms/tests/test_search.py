@@ -37,7 +37,7 @@ class TestEffectiveSearch(TestCase):
             document="DOC-1",
             title=title,
             document_number="DNX-001",
-            workflow_state=c.APPROVED,
+            docstatus=1, workflow_state=c.APPROVED,
             sealed_at="2026-11-18",
             source_version_id=source,
             original_sha256=source,

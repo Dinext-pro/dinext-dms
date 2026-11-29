@@ -87,7 +87,7 @@ def _plain_text(text, label, *, required=False):
 
 
 def resolve_destination(
-    *, title, document, company, category, management_mode, primary_doctype, primary_name, allow_working=False
+    *, title, document, company, category, primary_doctype, primary_name, allow_working=False
 ):
     if document:
         parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
@@ -97,7 +97,6 @@ def resolve_destination(
             for value, current in (
                 (company, parent.get(c.COMPANY)),
                 (category, parent.category),
-                (management_mode, parent.get(c.MANAGEMENT_MODE)),
                 (primary_doctype, parent.get(c.TARGET_DOCTYPE)),
                 (primary_name, parent.get(c.TARGET_NAME)),
             )
@@ -106,8 +105,8 @@ def resolve_destination(
         if parent.get(c.WORKING) and not allow_working:
             frappe.throw(_("Finish or discard the working revision before creating another."))
     else:
-        if management_mode not in c.MODES or bool(primary_doctype) != bool(primary_name):
-            frappe.throw(_("Select a document mode and a complete primary context."))
+        if bool(primary_doctype) != bool(primary_name):
+            frappe.throw(_("Select a complete primary context."))
         target = None
         if primary_doctype:
             target = check_link_target(primary_doctype, primary_name, user=frappe.session.user)
@@ -119,7 +118,6 @@ def resolve_destination(
                 "status": c.DRAFT,
                 "category": category,
                 c.OWNER_FIELD: c.PROVIDER,
-                c.MANAGEMENT_MODE: management_mode,
                 c.COMPANY: company,
                 c.TARGET_DOCTYPE: primary_doctype,
                 c.TARGET_NAME: primary_name,
@@ -163,7 +161,7 @@ def ingest(
         document,
         company,
         category,
-        management_mode,
+        None,
         primary_doctype,
         primary_name,
         filename,
@@ -190,12 +188,16 @@ def ingest(
         previous = frappe.get_doc(c.REVISION, duplicate)
         require_document(frappe.get_doc(c.DOCUMENT, previous.document), "edit" if document else "create")
         require_revision(previous)
-        if previous.ingest_fingerprint != parameters:
+        # Pre-cutover requests included mode in this slot. Match historical retries without
+        # accepting changed content, destination or metadata.
+        legacy_details = details.copy()
+        legacy_details[3] = previous.get("management_mode")
+        if previous.ingest_fingerprint not in {parameters, fingerprint(legacy_details)}:
             frappe.throw(_("This request ID was already used for different document details."))
         return previous
 
     parent = resolve_destination(
-        title=title, document=document, company=company, category=category, management_mode=management_mode,
+        title=title, document=document, company=company, category=category,
         primary_doctype=primary_doctype, primary_name=primary_name,
     )
     fields = prepare_ingest(parent, title, number, field_values, carry_ocr=carry_ocr)
@@ -224,7 +226,6 @@ def ingest(
             "content_fingerprint": fingerprint(metadata),
             "category": parent.category,
             "company": parent.get(c.COMPANY),
-            "management_mode": parent.get(c.MANAGEMENT_MODE),
             "primary_doctype": parent.get(c.TARGET_DOCTYPE),
             "primary_name": parent.get(c.TARGET_NAME),
             "primary_creation": parent.get(c.TARGET_CREATION),

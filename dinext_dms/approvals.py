@@ -29,7 +29,10 @@ def lock_dependencies(doctype, name):
 
 def _condition_for_user(transition, revision, user):
     with permission_user(user):
-        return is_transition_condition_satisfied(transition, revision)
+        try:
+            return is_transition_condition_satisfied(transition, revision)
+        except Exception as exc:
+            frappe.throw(_("Cannot evaluate the approval condition for action {0}: {1}").format(transition.action, exc))
 
 
 def _matches_transition(transition, revision, user):
@@ -52,10 +55,59 @@ def active_candidate(revision, user):
     )
 
 
-def request_review(revision, request_id):
-    from dinext_common.workflow_approval import api
+class ApprovalRouteChanged(frappe.ValidationError):
+    pass
+
+
+def draft_lifecycle_actions(parent, record):
+    actions = {"can_submit": False, "can_request_review": False, "review_workflow": None}
+    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+        return actions
+    can_start = (
+        frappe.session.user in (record.owner, "Administrator")
+        and document_allowed(parent, frappe.session.user, "edit")
+    )
+    try:
+        route = approval_route(parent, record, validate=can_start)
+    except frappe.ValidationError as exc:
+        frappe.clear_last_message()
+        actions["routing_error"] = str(exc)
+        return actions
+    if route:
+        actions["review_workflow"] = route.name
+        actions["can_request_review"] = can_start
+    else:
+        # An importer can pass the object just inserted with ignore_permissions.
+        # Evaluate actual session rights independently of those transient flags.
+        actions["can_submit"] = all(
+            frappe.has_permission(c.REVISION, right, doc=record, ignore_share_permissions=True)
+            for right in ("write", "submit")
+        )
+    return actions
+
+
+def approval_route(parent, record, *, review_key=None, sealed_at=None, validate=True):
     from dinext_common.workflow_approval.lifecycle import is_engine_enabled
     from dinext_common.workflow_approval.scenarios import service
+
+    if not service.is_ready():
+        frappe.throw(_("Dinext approvals are unavailable on this site."))
+    probe = frappe.get_doc(record.as_dict())
+    probe.review_requested = 1
+    probe.sealed_at = sealed_at or now_datetime()
+    # Operation IDs are assigned on start. Probe their populated shape on a read as well.
+    probe.review_key = review_key or validated_operation("review", "route-preview")
+    route = service.select_workflow(probe)
+    if route:
+        if not is_engine_enabled():
+            frappe.throw(_("Dinext approvals are unavailable on this site."))
+        if validate:
+            _require_route(probe, parent, route)
+    return route
+
+
+def request_review(revision, request_id, expected_workflow=None):
+    from dinext_common.workflow_approval import api
 
     parent, record = lock_revision(revision)
     require_workflow_editor(parent, record)
@@ -64,16 +116,16 @@ def request_review(revision, request_id):
     if record.review_key == key:
         return record
     assert_working(parent, record)
-    if record.management_mode != c.CONTROLLED or record.workflow_state != c.DRAFT or record.sealed_at:
-        frappe.throw(_("Only a controlled draft can be submitted."))
-    if not is_engine_enabled() or not service.is_ready():
-        frappe.throw(_("Dinext approvals are unavailable on this site."))
+    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+        frappe.throw(_("Only a working draft can be sent for review."))
+    sealed_at = now_datetime()
+    route = approval_route(parent, record, review_key=key, sealed_at=sealed_at)
+    if not route or (expected_workflow is not None and expected_workflow != route.name):
+        frappe.throw(_("The approval route has changed. Reload the document before continuing."), ApprovalRouteChanged)
     verify_snapshot(parent, record)
     record.review_requested = 1
-    record.sealed_at = now_datetime()
+    record.sealed_at = sealed_at
     record.review_key = key
-    route = service.select_workflow(record)
-    _require_route(record, parent, route)
     with allow_revision_write():
         record.save(ignore_permissions=True)
     result = api.apply_workflow(
@@ -112,7 +164,7 @@ def _require_route(record, parent, route):
     if len(start) != 1:
         frappe.throw(_("Configure one Request Document Review action for the revision author."))
     for row in route.transitions:
-        if row.state in c.TERMINAL or row.next_state == c.REGISTERED:
+        if row.state in c.TERMINAL or row.next_state in {c.REGISTERED, c.SUBMITTED}:
             frappe.throw(_("A final revision cannot be reopened by its approval route."))
         if row.state != c.DRAFT:
             expected_role = c.EDITOR if row.next_state == c.WITHDRAWN else c.APPROVER
@@ -165,7 +217,7 @@ def validate_vote(source, next_state):
         validate_acknowledgment(source, parent, next_state)
         return
     assert_working(parent, source)
-    if source.management_mode != c.CONTROLLED or not source.review_requested or not source.sealed_at:
+    if not source.review_requested or not source.sealed_at:
         frappe.throw(_("This revision is not awaiting an approval decision."))
     if source.workflow_state == c.DRAFT:
         require_workflow_editor(parent, source)
@@ -173,7 +225,7 @@ def validate_vote(source, next_state):
         require_workflow_editor(parent, source)
     elif not document_allowed(parent, frappe.session.user, "approve"):
         frappe.throw(_("You do not have access to approve this revision."), frappe.PermissionError)
-    if next_state == c.REGISTERED or next_state == c.DRAFT:
+    if next_state in {c.REGISTERED, c.SUBMITTED, c.DRAFT}:
         frappe.throw(_("Create a new revision after returning this document for rework."))
     if next_state not in c.TERMINAL and source.workflow_state != c.DRAFT:
         from dinext_common.workflow_approval.scenarios.service import get_context
@@ -194,7 +246,7 @@ def validate_acknowledgment(source, parent, next_state):
     user = frappe.session.user
     context = get_context(source)
     if (
-        source.workflow_state != c.APPROVED
+        source.workflow_state not in {c.SUBMITTED, c.APPROVED}
         or context["state_field"] != c.ACK_STATE
         or not revision_allowed(source, user, parent=parent)
     ):

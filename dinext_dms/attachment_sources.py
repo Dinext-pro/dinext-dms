@@ -15,7 +15,7 @@ REGISTRATION_FIELDS = (
     "name",
     "document",
     "workflow_state",
-    "management_mode",
+    "docstatus",
     "category",
     "company",
     "primary_doctype",
