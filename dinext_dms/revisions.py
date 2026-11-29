@@ -235,11 +235,13 @@ def submit_revision(revision, request_id):
     if record.register_key == key and record.workflow_state == c.SUBMITTED and record.docstatus == 1:
         return record
     prepare_direct_submit(parent, record)
-    record.register_key = key
     record.workflow_state = c.SUBMITTED
     record.sealed_at = now_datetime()
     with allow_revision_write():
         record.submit()
+    # Frappe checks the caller's field permissions during Submit. The key belongs to the server.
+    frappe.db.set_value(c.REVISION, record.name, "register_key", key, update_modified=False)
+    record.register_key = key
     return record
 
 
