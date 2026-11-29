@@ -12,7 +12,7 @@
 	}
 
 	async function prepare() {
-		await frappe.require("form.bundle.js");
+		// Desk already loaded the form bundle and its sidebar extensions.
 		await Promise.all([
 			loadScript("/assets/dinext_dms/js/native_features.js"),
 			frappe.require(["/assets/dinext_dms/css/document_console.css", "/assets/dinext_dms/js/target_picker.js",

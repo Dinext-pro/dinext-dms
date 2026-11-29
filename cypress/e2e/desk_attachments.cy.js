@@ -87,11 +87,58 @@ describe("DMS documents in the standard attachment sidebar", () => {
 		cy.get("#dms-console-revision").should("have.value", sample.revision);
 	});
 
+	it("keeps DMS and ordinary attachment actions after returning from the console", () => {
+		const sample = data();
+		const project = "/app/project/" + encodeURIComponent(sample.project);
+		const menu = sidebar + ' button[aria-label="Add DMS Document"]';
+		showProject("Administrator");
+		cy.get(menu).should("be.visible");
+		cy.get(row(sample.document)).find("a").click();
+		cy.location("pathname").should("eq", consolePath);
+		cy.get("#dms-console-revision").should("have.value", sample.revision);
+
+		cy.go("back");
+		cy.location("pathname").should("eq", project);
+		cy.get(row(sample.document)).should("be.visible").find('[aria-label="Detach DMS Document"]').should("be.visible");
+		cy.get(row(sample.indirect)).should("be.visible");
+		cy.get(menu).click();
+		cy.contains(sidebar + " .dropdown-menu.show button", "New DMS Document").should("be.visible");
+		cy.contains(sidebar + " .dropdown-menu.show button", "Attach Existing Document").should("be.visible");
+		cy.get(menu).click();
+
+		cy.get(row(sample.document)).find("button.preview-btn").click();
+		cy.get(".modal.show iframe.resizable-preview").should("be.visible")
+			.and("have.attr", "src").and("include", "revision=" + sample.revision);
+		cy.contains(".modal.show button", /^Close$/).click();
+		cy.contains(sidebar + " .attachment-row", sample.ordinaryName).find(".preview-btn").click();
+		cy.get(".modal.show code.hljs").should("contain.text", sample.ordinaryContent);
+		cy.contains(".modal.show button", /^Close$/).click();
+
+		cy.go("forward");
+		cy.location("pathname").should("eq", consolePath);
+		cy.get("#dms-console-revision").should("have.value", sample.revision);
+		cy.go("back");
+		cy.location("pathname").should("eq", project);
+		cy.get(row(sample.document)).should("have.length", 1);
+		cy.get(menu).should("have.length", 1).and("be.visible");
+	});
+
 	it("creates, detaches and reattaches a new DMS document on the current form", () => {
 		const sample = data();
 		const path = "/app/note/" + encodeURIComponent(sample.note);
 		loginDeskSession(editor);
 		visitDesk(path);
+		cy.get(sidebar).should("be.visible");
+		cy.get("body").then(($body) => {
+			// Frappe may report the optional Kanban lookup when Note metadata is first loaded.
+			const warning = $body.find(".modal.show").filter((_, modal) =>
+				modal.textContent.includes("does not have doctype access via role permission for document Kanban Board"));
+			if (warning.length) {
+				cy.window().should((win) => expect(win.cur_dialog?.$wrapper[0]).to.equal(warning[0]));
+				cy.wrap(warning.find(".btn-modal-close")).click();
+				cy.wrap(warning).should("not.be.visible");
+			}
+		});
 		chooseAttachmentAction("New DMS Document");
 		cy.get('.modal.show input[data-fieldname="title"]').type("DMS-LOCAL-DEMO sidebar upload " + Date.now());
 		cy.get('.modal.show select[data-fieldname="category"]').select(sample.category);
