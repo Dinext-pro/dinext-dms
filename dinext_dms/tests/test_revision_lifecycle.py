@@ -67,3 +67,24 @@ class TestRevisionLifecycle(TestCase):
         self.assertFalse(record.sealed_at)
         self.assertFalse(record.register_key)
         self.assertEqual(record.workflow_state, c.DRAFT)
+
+
+    def test_missing_submit_permission_prevents_changing_a_readable_working_revision(self):
+        parent = frappe._dict(name="document")
+        parent[c.WORKING] = "revision"
+        record = frappe._dict(name="revision", document="document", docstatus=0, workflow_state=c.DRAFT)
+
+        def check(permtype):
+            if permtype == "submit":
+                raise frappe.PermissionError("Submit is required")
+
+        record.check_permission = Mock(side_effect=check)
+        with (
+            patch.object(revisions, "require_revision") as access,
+            patch.object(approvals, "approval_route") as choose,
+            self.assertRaises(frappe.PermissionError),
+        ):
+            revisions.prepare_direct_submit(parent, record)
+        access.assert_called_once_with(record, parent=parent)
+        choose.assert_not_called()
+        self.assertEqual((record.docstatus, record.workflow_state, record.sealed_at), (0, c.DRAFT, None))
