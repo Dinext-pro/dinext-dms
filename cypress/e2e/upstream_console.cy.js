@@ -1,4 +1,4 @@
-import { login, selectDeskLink, visitDesk } from "../support/desk";
+import { login, selectDeskLink, selectUploadFiles, visitDesk } from "../support/desk";
 
 const page = "/app/document-management-console";
 const sample = Cypress.env("documentConsole") || {};
@@ -72,11 +72,12 @@ describe("Upstream console with managed revisions", () => {
 			cy.get('[data-fieldname="company"] select').select(company);
 			selectDeskLink('[data-fieldname="primary_doctype"]', "Project");
 			selectDeskLink('[data-fieldname="primary_name"]', project);
-			cy.get('input[type="file"][multiple]').selectFile(names.slice().reverse().map((name) => ({
-				contents: Cypress.Buffer.from(name), fileName: name + ".txt", mimeType: "text/plain",
-			})));
-			cy.contains("button", "Save Draft").click();
+			cy.contains('[data-fieldname="choose_original"] button', /^Upload$/).click();
 		});
+		selectUploadFiles(names.slice().reverse().map((name) => ({
+			contents: Cypress.Buffer.from(name), fileName: name + ".txt", mimeType: "text/plain",
+		})));
+		cy.contains(".modal:visible button", /^Save Draft$/).click();
 		cy.get("@saveFile.all", { timeout: 180000 }).should((requests) => {
 			expect(requests).to.have.length(26);
 			expect(requests.every(({ response }) => response?.statusCode === 200)).to.equal(true);

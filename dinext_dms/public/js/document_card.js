@@ -91,11 +91,38 @@
 		} else if (reference) {
 			fields.push({ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") });
 		}
-		fields.push({ fieldtype: "HTML", fieldname: "original" });
+		const selectOriginal = async () => {
+			const buttons = dialog.get_primary_btn().add(dialog.fields_dict.choose_original.$input);
+			buttons.prop("disabled", true);
+			try {
+				const files = await frappe.dinext_dms.pickFiles({
+					multiple: !existing, restrictions: settings.upload_limits.managed,
+				});
+				if (!files.length) return;
+				selectedFiles = files;
+				const batch = files.length > 1;
+				dialog.set_df_property("title", "reqd", !batch);
+				for (const name of ["title", "document_number"]) dialog.set_df_property(name, "hidden", batch);
+				if (!batch && !dialog.get_value("title")) {
+					dialog.set_value("title", files[0].name.replace(/\.[^.]+$/, ""));
+				}
+				status.textContent = batch ? __("Each file will become a separate draft named after the file.") : files[0].name;
+			} catch {
+				showError();
+			} finally {
+				buttons.prop("disabled", false);
+			}
+		};
+		fields.push(
+			{ fieldtype: "Button", fieldname: "choose_original", label: __("Upload"), click: selectOriginal,
+				depends_on: "eval:!doc.reuse_original" },
+			{ fieldtype: "HTML", fieldname: "original", depends_on: "eval:!doc.reuse_original" },
+		);
 		const requests = new Map();
+		let selectedFiles = [];
 		let dialog;
 		const saveFiles = async (values, fieldValues = {}) => {
-				const files = values.reuse_original && reference ? [null] : Array.from(file.files);
+				const files = values.reuse_original && reference ? [null] : selectedFiles;
 				if (!files.length) {
 					frappe.msgprint(__("Select an original file."));
 					return false;
@@ -154,7 +181,7 @@
 		};
 		dialog = showDialog(existing ? __("New Revision") : __("New Document"), fields, __("Save Draft"),
 			async values => {
-				if (!file.files.length && !values.reuse_original) return saveFiles(values);
+				if (!selectedFiles.length && !values.reuse_original) return saveFiles(values);
 				const destination = existing
 					? { document: existing.name, reuse_original: Number(Boolean(values.reuse_original)) }
 					: { category: values.category, company: values.company };
@@ -168,27 +195,7 @@
 				return false;
 			}
 		);
-		const label = document.createElement("label");
-		label.className = "control-label";
-		label.textContent = existing ? __("Original File") : __("Original files");
-		const file = document.createElement("input");
-		file.type = "file";
-		file.multiple = !existing;
-		file.className = "form-control input-with-feedback";
-		file.accept = ".pdf,.docx,.xlsx,.pptx,.jpg,.jpeg,.png,.tif,.tiff,.txt";
-		const status = document.createElement("p");
-		status.setAttribute("role", "status");
-		file.addEventListener("change", () => {
-			const batch = file.files.length > 1;
-			dialog.set_df_property("title", "reqd", !batch);
-			for (const name of ["title", "document_number"]) dialog.set_df_property(name, "hidden", batch);
-			if (!batch && file.files[0] && !dialog.get_value("title")) {
-				dialog.set_value("title", file.files[0].name.replace(/\.[^.]+$/, ""));
-			}
-			status.textContent = batch ? __("Each file will become a separate draft named after the file.") : "";
-		});
-		label.append(file);
-		dialog.fields_dict.original.$wrapper.get(0).append(label, status);
+		const status = dialog.fields_dict.original.$wrapper.attr("role", "status").get(0);
 		dialog.show();
 	}
 
@@ -373,9 +380,9 @@
 		</div>
 	`;
 
-	async function createFromDesk() {
+	function createFromDesk(mode = "1") {
 		const url = new URL(documentUrl(), window.location.origin);
-		url.searchParams.set("create", "1");
+		url.searchParams.set("create", mode);
 		window.location.assign(url.href);
 	}
 

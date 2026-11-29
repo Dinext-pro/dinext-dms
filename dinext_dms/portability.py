@@ -25,7 +25,6 @@ from dinext_dms.revisions import read_original
 from dinext_dms.storage import read_blob, version_for
 
 
-_MAX_ZIP = 64 * 1024 * 1024
 _MAX_TOTAL = 128 * 1024 * 1024
 _MAX_VERSIONS = 100
 _LIFETIME = 3600
@@ -231,7 +230,7 @@ def preview_import():
         with path.open("wb") as target:
             while chunk := upload.stream.read(1024 * 1024):
                 size += len(chunk)
-                if size > _MAX_ZIP:
+                if size > c.MAX_ZIP_SIZE:
                     _invalid()
                 target.write(chunk)
         with _open_archive(path) as zf:
@@ -328,7 +327,7 @@ def export_package(selection, include_previews=0):
     with _new_package("export") as (key, path, meta):
         with ZipFile(path, "w", ZIP_DEFLATED) as zf:
             meta["revisions"] = _export_versions(zf, rows, include_previews in (1, "1"))
-        if path.stat().st_size > _MAX_ZIP:
+        if path.stat().st_size > c.MAX_ZIP_SIZE:
             frappe.throw(_("The generated document archive is too large."))
     return {"package_id": key, "expires_at": _expires(meta),
             "download_url": "/api/method/dinext_dms.portability.download_package?package_id=" + key}

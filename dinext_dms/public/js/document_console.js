@@ -16,7 +16,8 @@
 		await Promise.all([
 			loadScript("/assets/dinext_dms/js/native_features.js"),
 			frappe.require(["/assets/dinext_dms/css/document_console.css", "/assets/dinext_dms/js/target_picker.js",
-				"/assets/dinext_dms/js/document_card.js", "/assets/dinext_dms/js/document_layout.js"]),
+				"/assets/dinext_dms/js/document_card.js", "/assets/dinext_dms/js/document_layout.js",
+				"/assets/dinext_dms/js/file_picker.js"]),
 		]);
 	}
 
@@ -1079,6 +1080,9 @@
 
 		return {
 			share_methods: card.shareMethods,
+			pick_files: (options) => frappe.dinext_dms.pickFiles({
+				...options, restrictions: settings.value.upload_limits.native,
+			}),
 			load_documents: loadFromConsole,
 			sort_disabled: computed(() => trashMode.value || Boolean(semanticMode.value && semanticAvailable.value && filters.search.trim())),
 			show_search_help: () => frappe.msgprint({

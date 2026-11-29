@@ -1,4 +1,4 @@
-import { login, selectDeskLink, visitDesk } from "../support/desk";
+import { confirmUpload, login, selectDeskLink, selectUploadFiles, uploadModal, visitDesk } from "../support/desk";
 
 const api = "/api/method/dinext_dms.api.";
 const consolePath = "/app/document-management-console";
@@ -24,13 +24,14 @@ function newDraft(title, category, project) {
 				expect(win.cur_dialog.get_value("primary_name")).to.equal(project);
 			});
 		}
-		cy.get('input[type="file"]').selectFile({
-			contents: Cypress.Buffer.from("Synthetic console document " + title),
-			fileName: "acceptance.txt",
-			mimeType: "text/plain",
-		});
-		cy.contains("button", "Save Draft").click();
+		cy.contains('[data-fieldname="choose_original"] button', /^Upload$/).click();
 	});
+	selectUploadFiles({
+		contents: Cypress.Buffer.from("Synthetic console document " + title),
+		fileName: "acceptance.txt",
+		mimeType: "text/plain",
+	}, { dragDrop: true });
+	cy.contains(".modal:visible button", /^Save Draft$/).click();
 	cy.wait("@saveDraft").its("response.statusCode").should("eq", 200);
 	cy.get(revision).should("contain", "Working Revision");
 }
@@ -107,6 +108,42 @@ describe("Dinext document actions in the native console", () => {
 			cy.contains(".paperless-card .doc-title", title).click();
 			cy.get(revision).should("contain", "Effective Revision");
 			cy.location("search").should("contain", "document=" + id);
+		});
+	});
+
+	it("uses a linked file as the original and keeps it when the picker is cancelled", () => {
+		const contents = "DMS-LOCAL-DEMO linked working revision " + Date.now();
+		newDraft("DMS-LOCAL-DEMO linked file " + Date.now(), archive, fixture.project);
+		cy.get(sidebar).find('button[aria-label="Register"]').click();
+		cy.get(revision).should("contain", "Effective Revision");
+		cy.get(sidebar).find('[data-action="new-revision"]').click();
+
+		const name = "dms-linked-original.txt";
+		cy.intercept("GET", "**/assets/" + name, {
+			headers: { "Content-Type": "text/plain" }, body: contents,
+		}).as("linkedFile");
+		const choose = '.modal:visible [data-fieldname="choose_original"] button';
+		cy.get(choose).click();
+		cy.contains(".file-uploader button", /^Link$/).click();
+		cy.location("origin").then((origin) => {
+			cy.get('.modal:visible [data-fieldname="file_url"] input').type(origin + "/assets/" + name);
+		});
+		cy.contains(".modal:visible .modal-footer button.btn-primary", /^Add$/).click();
+		cy.wait("@linkedFile").its("response.statusCode").should("eq", 200);
+		cy.get(".file-preview-container").should("contain.text", name);
+		confirmUpload();
+
+		const original = '.modal:visible [data-fieldname="original"]';
+		cy.get(original).should("contain.text", name);
+		cy.get(choose).click();
+		cy.window().its("cur_dialog.title").should("eq", "Upload");
+		cy.get(uploadModal).find(".btn-modal-close").click();
+		cy.get(".modal:has(.file-uploader)").should("not.exist");
+		cy.get(original).should("contain.text", name);
+		cy.contains(".modal:visible button", /^Save Draft$/).click();
+		cy.get(revision).should("contain", "Revision 2 · Draft");
+		cy.get(sidebar).find('a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {
+			cy.request(url).its("body").should("eq", contents);
 		});
 	});
 

@@ -45,6 +45,20 @@ export function expandDesktopSearch() {
 	return cy.get(".paperless-toolbar").should("have.attr", "data-dms-search-open", "true");
 }
 
+export const uploadModal = ".modal.show:visible:has(.file-uploader)";
+
+export function confirmUpload(label = "Upload") {
+	cy.get(uploadModal).find(".file-preview-container > :first-child").should("be.visible");
+	cy.get(uploadModal).contains(".modal-footer button.btn-primary", label).click();
+	return cy.get(".modal:has(.file-uploader)").should("not.exist");
+}
+
+export function selectUploadFiles(files, { dragDrop = false, confirm = "Upload" } = {}) {
+	const source = dragDrop ? ".file-upload-area" : 'input[type="file"]';
+	cy.get(uploadModal).find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
+	return confirmUpload(confirm);
+}
+
 export function selectDeskLink(selector, value) {
 	cy.get(selector).find("input").clear().type(value, { parseSpecialCharSequences: false });
 	return cy.get(selector).find(".awesomplete [role='option']")

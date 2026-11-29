@@ -5,8 +5,12 @@ import re
 from pathlib import PurePath
 
 import frappe
+from document_management.frappe_document_management.page.document_management_console.document_management_console import (
+    SUPPORTED_EXTENSIONS as NATIVE_FILE_EXTENSIONS,
+)
 from document_management.frappe_document_management.utils.document_provider import provider_write
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 from frappe.utils import cint
 
 from dinext_dms import catalog
@@ -22,6 +26,7 @@ from dinext_dms.access import (
     roles,
 )
 from dinext_dms.identity import fingerprint
+from dinext_dms.ingestion import ALLOWED_EXTENSIONS
 
 TAG = "Document Tag"
 VIEW = "Document Saved View"
@@ -196,6 +201,11 @@ def _add_filter_actions(settings, doctype, key):
 def options():
     settings = _filter_options()
     settings["chat_available"] = settings["can_save_view"] and rag_config.configured()
+    settings["upload_limits"] = {
+        "managed": {"allowed_file_types": sorted(ALLOWED_EXTENSIONS), "max_file_size": c.MAX_FILE_SIZE},
+        "native": {"allowed_file_types": sorted(NATIVE_FILE_EXTENSIONS), "max_file_size": get_max_file_size()},
+        "zip": {"allowed_file_types": [".zip"], "max_file_size": c.MAX_ZIP_SIZE},
+    }
     if settings["can_save_view"]:
         _add_filter_actions(settings, c.CATEGORY, "categories")
         _add_filter_actions(settings, TAG, "tags")

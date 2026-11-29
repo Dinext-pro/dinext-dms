@@ -96,9 +96,10 @@ class TestYandexProvider(TestCase):
              patch.object(console.catalog, "options", return_value={}), \
              patch.object(console, "_tag_options", return_value=[]), \
              patch.object(console, "_add_filter_actions"):
-            self.assertEqual(console.options(), {
-                "tags": [], "can_save_view": True, "chat_available": True,
-            })
+            settings = console.options()
+            self.assertEqual(settings["tags"], [])
+            self.assertIs(settings["can_save_view"], True)
+            self.assertIs(settings["chat_available"], True)
             self.settings.enable_semantic_search = 0
             self.assertIs(console.options()["chat_available"], False)
             self.settings.enable_semantic_search = 1

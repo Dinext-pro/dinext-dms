@@ -1,4 +1,4 @@
-import { login, selectDeskLink, visitDesk } from "../support/desk";
+import { login, selectDeskLink, selectUploadFiles, visitDesk } from "../support/desk";
 
 const base = "/app/document-management-console";
 const fixtures = Cypress.env("dmsNativeTools") || {};
@@ -29,10 +29,9 @@ describe("Native document tools in Dinext DMS", () => {
 				.then((archive) => Cypress.Buffer.from(archive, "binary"));
 		}).then((archive) => {
 			tools("import");
-			cy.get("input[aria-label='ZIP archive']").selectFile({
+			selectUploadFiles({
 				contents: archive, fileName: "synthetic-documents.zip", mimeType: "application/zip",
-			});
-			cy.contains("button", "Preview ZIP").click();
+			}, { confirm: "Preview ZIP" });
 			cy.contains(".modal-title", "Map ZIP documents").should("be.visible");
 			cy.get(".modal.show [data-fieldname='category'] select").select(sample.category);
 			cy.get(".modal.show [data-fieldname='company'] select").select(sample.company);

@@ -55,3 +55,4 @@ REJECT_ACTION = "Reject Document Revision"
 WITHDRAW_ACTION = "Withdraw Document Revision"
 
 MAX_FILE_SIZE = 25 * 1024 * 1024
+MAX_ZIP_SIZE = 64 * 1024 * 1024

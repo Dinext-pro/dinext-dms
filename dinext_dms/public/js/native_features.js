@@ -113,28 +113,23 @@
 			dialog.show();
 		}
 
-		function importZip() {
-			const dialog = showDialog(__("Import ZIP"), [{ fieldtype: "HTML", fieldname: "input" }],
-				__("Preview ZIP"), async () => {
-					if (!file.files[0]) {
-						frappe.msgprint(__("Select a ZIP archive."));
-						return false;
-					}
-					const body = new FormData();
-					body.set("file", file.files[0]);
-					const response = await fetch("/api/method/dinext_dms.portability.preview_import", {
-						method: "POST", headers: { "X-Frappe-CSRF-Token": frappe.csrf_token }, body,
-					});
-					if (!response.ok) throw new Error("Invalid archive");
-					mapPackage((await response.json()).message);
+		async function importZip() {
+			try {
+				const [file] = await frappe.dinext_dms.pickFiles({
+					restrictions: settings().upload_limits.zip, camera: false,
+					title: __("Import ZIP"), action: __("Preview ZIP"),
 				});
-			const file = document.createElement("input");
-			file.type = "file";
-			file.accept = ".zip,application/zip";
-			file.className = "form-control";
-			file.setAttribute("aria-label", __("ZIP archive"));
-			dialog.fields_dict.input.$wrapper.get(0).append(file);
-			dialog.show();
+				if (!file) return;
+				const body = new FormData();
+				body.set("file", file);
+				const response = await fetch("/api/method/dinext_dms.portability.preview_import", {
+					method: "POST", headers: { "X-Frappe-CSRF-Token": frappe.csrf_token }, body,
+				});
+				if (!response.ok) throw new Error();
+				mapPackage((await response.json()).message);
+			} catch {
+				frappe.msgprint(__("Invalid document archive or version selection."));
+			}
 		}
 
 		function trashActions(row) {

@@ -1,4 +1,4 @@
-import { loginDeskSession, visitDesk } from "../support/desk";
+import { loginDeskSession, selectUploadFiles, visitDesk } from "../support/desk";
 
 const path = "/app/document-management-console";
 const editor = "dms-editor@example.test";
@@ -49,7 +49,8 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		cy.get(`${picker} option:checked`).should("contain.text", "Rejected");
 		open(editor, reworkDocument, rework);
 		cy.get('.paperless-sidebar button[data-action="new-revision"]').click();
-		cy.get(".modal:visible input[type='file']").selectFile({
+		cy.contains('.modal:visible [data-fieldname="choose_original"] button', /^Upload$/).click();
+		selectUploadFiles({
 			contents: Cypress.Buffer.from("Synthetic replacement after rework"),
 			fileName: "reworked.txt",
 		});
