@@ -123,35 +123,53 @@ describe("Collapsible DMS search toolbar", () => {
 		checkExpanded(true);
 	});
 
-	it("keeps all desktop filters in the search row with the preview open", () => {
+	it("keeps filters on the desktop search row and starts the next row with Saved Views", () => {
 		const working = "[data-dms-revision-filter='working']";
 		const errors = "[data-dms-revision-filter='errors']";
 		const filters = [
 			"[data-dms-tool='chat']", categoryButton, "[data-dms-related-filter]", tagButton,
-			"[data-dms-my-tasks]", working, errors, ".saved-view-box select",
-			"[data-dms-tool='semantic']", "select[aria-label='Sort']",
+			"[data-dms-my-tasks]", working, errors, "[data-dms-tool='semantic']",
+		];
+		const controls = [
+			".saved-view-box", "select[aria-label='Sort']", ":scope > button:has(> .fa-refresh)",
+			".doc-count", ".view-toggles", "button[aria-label='Document Tools']", ".btn-upload",
 		];
 		cy.viewport(1440, 900);
 		login("Administrator");
 		setChatAvailable(true);
 		openDocument();
 
-		for (const [width, theme] of [[1440, "light"], [1024, "dark"], [1280, "light"]]) {
-			cy.viewport(width, 900);
-			cy.window().then((win) => win.frappe.ui.set_theme(theme));
-			checkExpanded(false);
+		function checkRows(expanded) {
 			cy.get(toolbar).should(($bar) => {
 				const bar = $bar[0];
-				const input = bar.querySelector(".search-box").getBoundingClientRect();
+				const rect = selector => bar.querySelector(selector).getBoundingClientRect();
+				const input = rect(".search-box");
+				const saved = rect(".saved-view-box");
+				const center = ({ top, height }) => top + height / 2;
 				for (const selector of filters) {
-					const rect = bar.querySelector(selector).getBoundingClientRect();
-					expect(rect.width, selector + " width").to.be.greaterThan(0);
-					expect(rect.top + rect.height / 2, selector + " center").to.be.closeTo(input.top + input.height / 2, 1);
-					expect(rect.right, selector + " stays inside toolbar").to.be.at.most(bar.getBoundingClientRect().right);
+					expect(center(rect(selector)), selector + " with search").to.be.closeTo(center(input), 1);
+					expect(rect(selector).right).to.be.at.most(bar.getBoundingClientRect().right);
 				}
+				expect(saved.top).to.be.at.least(input.bottom);
+				expect(saved.left).to.be.closeTo(input.left, 1);
+				for (const selector of controls) {
+					expect(center(rect(selector)), selector + " with Saved Views").to.be.closeTo(center(saved), 1);
+				}
+				expect(bar.querySelector(".saved-view-box").inert).to.eq(!expanded);
 				expect(bar.querySelector("[data-dms-my-tasks]").nextElementSibling).to.eq(bar.querySelector(working));
 				expect(bar.querySelector(working).nextElementSibling).to.eq(bar.querySelector(errors));
 			});
+		}
+
+		for (const [width, theme] of [[1440, "light"], [1024, "dark"], [1280, "light"]]) {
+			cy.viewport(width, 900);
+			cy.window().then((win) => win.frappe.ui.set_theme(theme));
+			cy.get(toolbar).trigger("pointerleave");
+			checkExpanded(false);
+			checkRows(false);
+			hoverSearch();
+			checkExpanded(true);
+			checkRows(true);
 		}
 	});
 

@@ -599,7 +599,8 @@
 			const picked = [...filters.related_records];
 			const fields = frappe.dinext_dms.targetPicker.fields({
 				typeName: "target_doctype", typeLabel: __("Reference Type"),
-				recordName: "target_name", recordLabel: __("Related Record"), purpose: "filter",
+				recordName: "target_name", recordLabel: __("Related Record"),
+				purpose: trashMode.value ? "trash_filter" : "filter",
 			});
 			const dialog = showDialog(__("Related Records"), [
 				...fields,
@@ -1236,6 +1237,12 @@
 							:aria-label="text.processingErrors" :title="text.processingErrors" @click="toggleProcessingErrors">
 							<i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
 						</button>
+						<button v-if="!trashMode" type="button" class="btn-refresh dms-toolbar-icon"
+							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
+							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
+							:disabled="!semanticAvailable" @click="toggleSemantic">
+							<i class="fa fa-search-plus" aria-hidden="true"></i>
+						</button>
 						<div class="filter-box saved-view-box">
 							<select :value="viewName" @change="applyView" :aria-label="text.savedViews">
 								<option value="">{{ text.savedViews }}</option>
@@ -1248,12 +1255,6 @@
 								<i class="fa fa-trash"></i>
 							</button>
 						</div>
-						<button v-if="!trashMode" type="button" class="btn-refresh dms-toolbar-icon"
-							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
-							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
-							:disabled="!semanticAvailable" @click="toggleSemantic">
-							<i class="fa fa-search-plus" aria-hidden="true"></i>
-						</button>
 					</template>
 				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals,
 					toggleWorkingRevisions, toggleProcessingErrors, trashMode, semanticMode, semanticAvailable,

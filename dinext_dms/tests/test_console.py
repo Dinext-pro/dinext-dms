@@ -3,11 +3,14 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils.file_manager import save_file
 
 from dinext_dms import access, catalog, chat, console
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
+from dinext_dms.target_picker import search_types
+from dinext_dms.trash import move_to_trash
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed, seed_attachment_project
 
 
@@ -124,6 +127,42 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(revisions(scope="processing_errors"), [effective.name])
         frappe.set_user(READER)
         self.assertEqual(revisions(scope="working", processing_errors=True), [])
+
+    def test_related_type_picker_matches_files_and_the_active_catalog(self):
+        def suggestions(needle, purpose="filter"):
+            return search_types("DocType", needle, "name", 0, 50, {"purpose": purpose})
+
+        self.assertIn(("Integration Request",), suggestions("Integration Request", "link"))
+        self.assertNotIn(("Integration Request",), suggestions("Integration Request"))
+
+        category = frappe.get_doc({
+            "doctype": c.CATEGORY,
+            "category_name": "DMS related type " + frappe.generate_hash(length=12),
+            "roles_with_access": [{"role": c.EDITOR}],
+        }).insert()
+        note = frappe.get_doc({
+            "doctype": "Note", "title": "DMS-LOCAL-DEMO type picker " + frappe.generate_hash(length=12),
+        }).insert()
+        source = save_file("related.txt", b"DMS type picker", "Note", note.name, is_private=1)
+        frappe.set_user(READER)
+        reader_before = suggestions("Note")
+        frappe.set_user("Administrator")
+        revision = ingest(
+            title="DMS type picker draft", filename="draft.txt", content=b"DMS type picker",
+            company=COMPANY, category=category.name, operation_id=frappe.generate_hash(length=20),
+        )
+        catalog.link(revision.document, "File", source.name)
+        self.assertIn(("Note",), suggestions("Note"))
+        self.assertIn(("Company",), suggestions("Company"))
+        self.assertEqual(console.list_documents({
+            "scope": "related", "related_records": [{"doctype": "Note", "name": note.name}],
+        })["items"][0]["name"], revision.name)
+        frappe.set_user(READER)
+        self.assertEqual(suggestions("Note"), reader_before)
+
+        frappe.set_user("Administrator")
+        move_to_trash(revision.document)
+        self.assertIn(("Note",), suggestions("Note", "trash_filter"))
 
     def test_related_records_match_across_types_and_recheck_saved_filter_access(self):
         project = seed_attachment_project("DMS filter first " + frappe.generate_hash(length=10))

@@ -1,16 +1,83 @@
 """Frappe Link queries for selecting records from DMS dialogs."""
 
-from itertools import chain
+from collections import defaultdict
+from itertools import chain, islice
 
 import frappe
 from frappe import share
 from frappe.desk import search
 from frappe.utils import cint
 
+from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms.access import check_target, company_allowed, roles
+from dinext_dms.access import can_use_documents, check_target, company_allowed, roles
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.target_records import target_meta
+
+_RELATED_FILTERS = {"filter", "trash_filter"}
+
+
+def _purpose(filters):
+    filters = frappe.parse_json(filters) if filters else {}
+    purpose = filters.get("purpose") if isinstance(filters, dict) else None
+    return purpose if isinstance(purpose, str) else None
+
+
+def _related_targets(trashed):
+    targets = defaultdict(set)
+    for company, doctype, name in frappe.get_all(
+        c.DOCUMENT, filters={c.OWNER_FIELD: c.PROVIDER, "is_deleted": int(trashed)},
+        fields=[c.COMPANY, c.TARGET_DOCTYPE, c.TARGET_NAME], distinct=True, as_list=True,
+    ):
+        if company:
+            targets["Company"].add(company)
+        if doctype and name:
+            targets[doctype].add(name)
+
+    document = frappe.qb.DocType(c.DOCUMENT)
+    reference = frappe.qb.DocType(c.REFERENCE)
+    for doctype, name in (
+        frappe.qb.from_(reference)
+        .join(document).on(reference.document == document.name)
+        .select(reference.target_doctype, reference.target_name)
+        .distinct()
+        .where(
+            (document[c.OWNER_FIELD] == c.PROVIDER) & (document.is_deleted == int(trashed))
+            & (reference.relation != c.DETACHED_ATTACHMENT)
+        )
+        .run()
+    ):
+        if doctype and name:
+            targets[doctype].add(name)
+
+    # A link to a File also makes the record that holds the attachment searchable.
+    file_contexts = [["attached_to_doctype", "in", [c.DOCUMENT, c.REVISION, c.VERSION, "Document Version"]]]
+    if files := targets.get("File"):
+        file_contexts.append(["name", "in", sorted(files)])
+    for doctype, name in frappe.get_all(
+        "File", filters={"is_folder": 0, "attached_to_name": ("is", "set")},
+        or_filters=file_contexts, fields=["attached_to_doctype", "attached_to_name"], distinct=True, as_list=True,
+    ):
+        if doctype and name:
+            targets[doctype].add(name)
+    return targets
+
+
+def _has_related_match(doctype, name, *, trashed):
+    criteria = {"scope": "related", "related_records": [{"doctype": doctype, "name": name}]}
+    # Permission diagnostics from speculative catalog reads are not picker messages.
+    messages = frappe.local.message_log
+    frappe.clear_messages()
+    try:
+        if trashed:
+            from dinext_dms.trash import list_trashed
+
+            return bool(list_trashed(filters=criteria)["items"])
+        return bool(catalog.list_documents(**criteria, page_size=1)["items"])
+    except (frappe.DoesNotExistError, frappe.PermissionError):
+        return False
+    finally:
+        frappe.local.message_log = messages
 
 
 def _can_choose():
@@ -29,9 +96,23 @@ def search_types(doctype, txt, searchfield, start, page_len, filters=None):
         return []
     start = max(0, cint(start))
     needle = txt[:140].casefold()
-    names = frappe.get_all("DocType", filters={"istable": 0}, pluck="name", order_by="name asc")
-    matches = [(name,) for name in names if needle in name.casefold() or needle in frappe._(name).casefold()]
-    return matches[start:start + _page_length(page_len)]
+    purpose = _purpose(filters)
+    related = None
+    trashed = purpose == "trash_filter"
+    if purpose in _RELATED_FILTERS:
+        if not can_use_documents(frappe.session.user):
+            return []
+        related = _related_targets(trashed)
+    names = sorted(related) if related is not None else frappe.get_all(
+        "DocType", filters={"istable": 0}, pluck="name", order_by="name asc",
+    )
+    matching = (name for name in names if needle in name.casefold() or needle in frappe._(name).casefold())
+    if related is not None:
+        matching = (
+            doctype for doctype in matching
+            if any(_has_related_match(doctype, name, trashed=trashed) for name in sorted(related[doctype]))
+        )
+    return [(name,) for name in islice(matching, start, start + _page_length(page_len))]
 
 
 def _candidates(meta, txt, start, limit):
@@ -92,10 +173,9 @@ def _shared_matches(meta, txt, user):
 def search_records(doctype, txt, searchfield, start, page_len, filters=None):
     if not _can_choose() or not (meta := target_meta(doctype)):
         return []
-    filters = frappe.parse_json(filters) if filters else {}
-    purpose = filters.get("purpose") if isinstance(filters, dict) else None
+    purpose = _purpose(filters)
     user = frappe.session.user
-    if purpose == "filter":
+    if purpose in _RELATED_FILTERS:
         if doctype == "Company":
             needle = txt[:140].strip().casefold()
             companies = [

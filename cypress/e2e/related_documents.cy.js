@@ -75,6 +75,16 @@ describe("Related records in the DMS console", () => {
 		cy.viewport(1440, 900);
 		visitDesk(base);
 		cy.get(filter).click();
+		cy.window().its("cur_dialog.display").should("eq", true);
+		cy.intercept("POST", "**/api/method/frappe.desk.search.search_link", (request) => {
+			const args = typeof request.body === "string"
+				? Object.fromEntries(new URLSearchParams(request.body)) : request.body;
+			if (args.query === "dinext_dms.target_picker.search_types" && args.txt === "Integration Request") {
+				request.alias = "unlinkedType";
+			}
+		});
+		cy.get('.modal.show input[data-fieldname="target_doctype"]').type("Integration Request");
+		cy.wait("@unlinkedType").its("response.body.message").should("deep.eq", []);
 		for (const { doctype, name } of records) {
 			selectRelatedFilterRecord(doctype, name);
 			cy.contains(".modal.show button", "Add to filter").click();
@@ -104,8 +114,12 @@ describe("Related records in the DMS console", () => {
 		cy.get(views + " option:selected").should("have.text", viewName);
 		cy.viewport(1024, 900);
 		cy.get('.paperless-toolbar select[aria-label="Sort"]').should(($sort) => {
-			const input = $sort[0].closest(".paperless-toolbar").querySelector(".search-box");
-			expect($sort[0].getBoundingClientRect().bottom).to.be.closeTo(input.getBoundingClientRect().bottom, 1);
+			const bar = $sort[0].closest(".paperless-toolbar");
+			const input = bar.querySelector(".search-box").getBoundingClientRect();
+			const saved = bar.querySelector(".saved-view-box select").getBoundingClientRect();
+			expect(saved.top).to.be.at.least(input.bottom);
+			expect($sort[0].getBoundingClientRect().bottom).to.be.closeTo(saved.bottom, 1);
+			expect(bar.querySelector(".tags-dropdown-btn").getBoundingClientRect().bottom).to.be.closeTo(input.bottom, 1);
 		});
 		cy.get(working).should("have.attr", "aria-pressed", "true");
 		cy.get(errors).should("have.attr", "aria-pressed", "true");
