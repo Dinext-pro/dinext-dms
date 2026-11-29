@@ -2,6 +2,8 @@
 	const doctype = "Document";
 	const preview = "dms_preview";
 	const structures = new Set(["Tab Break", "Section Break", "Column Break"]);
+	const dedicatedDetails = new Set(["party_type", "party_name", "tags"]);
+	const canInlineEdit = (payload) => payload?.editable.some(key => !dedicatedDetails.has(key));
 	const preparedScripts = new WeakSet();
 
 	async function metadata() {
@@ -13,7 +15,8 @@
 		const readable = new Set(payload.fields);
 		const writable = new Set(payload.editable);
 		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype]);
-		const fields = definitions.filter(df => structures.has(df.fieldtype) || readable.has(df.fieldname)).map(df => {
+		const fields = definitions.filter(df => structures.has(df.fieldtype) || (readable.has(df.fieldname)
+			&& (!withPreview || !dedicatedDetails.has(df.fieldname)))).map(df => {
 			const rule = payload.rules[df.fieldname];
 			const field = { ...df, parent: doctype };
 			if (rule?.show) field.hidden = 0;
@@ -34,10 +37,17 @@
 			{ fieldtype: "Tab Break", fieldname: preview, label: __("Preview"), parent: doctype },
 			{ fieldtype: "HTML", fieldname: "dms_preview_slot", parent: doctype, options: "<div></div>" },
 		];
-		if (fields[0] && fields[0].fieldtype !== "Tab Break") {
-			start.push({ fieldtype: "Tab Break", fieldname: "dms_details", label: __("Details"), parent: doctype });
-		}
-		return start.concat(fields);
+		const details = fields.find(df => df.fieldname === "tab_details" && !Number(df.hidden));
+		const fallback = { fieldtype: "Tab Break", fieldname: "dms_details", label: __("Details"), parent: doctype };
+		if (!details || fields[0]?.fieldtype !== "Tab Break") start.push(fallback);
+		const consoleFields = start.concat(fields);
+		const detailsIndex = consoleFields.indexOf(details || fallback);
+		const nextTab = consoleFields.findIndex((df, index) => index > detailsIndex && df.fieldtype === "Tab Break");
+		consoleFields.splice(nextTab === -1 ? consoleFields.length : nextTab, 0,
+			{ fieldtype: "Section Break", fieldname: "dms_details_section", parent: doctype },
+			{ fieldtype: "HTML", fieldname: "dms_details_slot", parent: doctype, options: "<div></div>" },
+		);
+		return consoleFields;
 	}
 
 	class DocumentLayout extends frappe.ui.form.Layout {
@@ -295,6 +305,7 @@
 		}
 
 		return {
+			detailsHost: layout.fields_dict.dms_details_slot?.$wrapper.get(0),
 			changes,
 			hasChanges: () => Object.keys(changes(false)).length > 0,
 			destroy() {
@@ -340,5 +351,5 @@
 	}
 
 	frappe.provide("frappe.dinext_dms");
-	frappe.dinext_dms.documentLayout = { metadata, mount, edit };
+	frappe.dinext_dms.documentLayout = { metadata, mount, edit, canInlineEdit };
 })();

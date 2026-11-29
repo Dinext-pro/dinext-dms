@@ -514,6 +514,23 @@
     overflow-wrap: anywhere;
 }
 
+.managed-sidebar .dms-sidebar-details {
+    display: grid;
+    gap: var(--margin-md);
+}
+
+.managed-sidebar .dms-sidebar-tag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--margin-xs);
+}
+
+.dms-reference-entry {
+    gap: var(--margin-xs);
+    margin-block: var(--margin-xs);
+    overflow-wrap: anywhere;
+}
+
 .dms-tag-picker > ul.dropdown-menu {
     /* Keep the open list above the dialog footer in the normal layout. */
     position: static !important;
@@ -552,6 +569,12 @@
 .managed-sidebar .sidebar-footer .dms-sidebar-utilities {
     justify-content: flex-end;
     margin-inline-start: auto;
+}
+
+.managed-sidebar .sidebar-footer .dms-sidebar-edge-actions {
+    display: flex;
+    flex: none;
+    gap: 6px;
 }
 
 .managed-sidebar .sidebar-footer .btn {

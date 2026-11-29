@@ -21,6 +21,7 @@ INTERNAL_FIELDS = {
     c.TAGS_FIELD, c.MANAGEMENT_MODE, "is_deleted", "deleted_at", "deleted_by",
 }
 UNSUPPORTED_TYPES = {"Password", "Attach", "Attach Image"}
+STANDALONE_DETAILS_FIELDS = {"party_type", "party_name", "tags"}
 
 
 def supported_field(df):
@@ -85,7 +86,8 @@ def _fields(parent, rules, right, *, managed=True):
     return {
         df.fieldname: df
         for df in parent.meta.fields
-        if df.fieldname in permitted and supported_field(df) and _visible(df, rules.get(df.fieldname))
+        if df.fieldname in permitted and supported_field(df)
+        and (not managed and df.fieldname in STANDALONE_DETAILS_FIELDS or _visible(df, rules.get(df.fieldname)))
         and (right == "read" or (
             not df.read_only and not df.get("disabled") and (df.fieldname not in READ_ONLY or not managed)
             and (df.fieldname not in ACCESS_FIELDS or _manage_access(parent, frappe.session.user))

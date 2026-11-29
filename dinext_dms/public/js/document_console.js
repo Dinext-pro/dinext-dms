@@ -385,7 +385,7 @@
 		open_native_upload, load_text_preview }) {
 		const { computed, ref } = Vue;
 		const card = frappe.dinext_dms.documentCard;
-		const { request, api, consoleRequest, documentUrl, present, showDialog, showError, upload } = card;
+		const { request, consoleRequest, documentUrl, present, showDialog, showError, upload } = card;
 		const defaultFilters = {
 			scope: "effective", processing_errors: false, my_approvals: false, related_records: [],
 		};
@@ -733,7 +733,7 @@
 
 		function showEdit() {
 			const selected = selected_doc.value;
-			if (editSession.value || !selected || !cardFields.value?.editable.length) return;
+			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingRevisionSearch = null;
 			openedSearchRevision = null;
 			editSession.value = { document: selected.name, revision: selected.revision, payload: cardFields.value };
@@ -880,25 +880,30 @@
 			await Promise.all([loadDocument(name, revisionName), fetchDocuments()]);
 		}
 
-		function removeReference(reference) {
-			const name = detail.value?.name;
-			if (!name || !reference.can_remove || !canLeaveEditor()) return;
-			frappe.confirm(__("Remove the link to {0}?", [reference.name]), () => runAction(async () => {
-				await api("unlink", { document: name, reference: reference.id }, "POST");
-				if (detail.value?.name === name) await afterSave(name, revision.value);
-				else await fetchDocuments();
-			}));
+		function openReference({ doctype, name }) {
+			if (canLeaveEditor()) frappe.set_route("Form", doctype, name);
 		}
 
+		const sidebarDetails = computed(() => {
+			if (detail.value) return detail.value;
+			if (standalone.value && cardFields.value) return card.standaloneDetails(settings.value, cardFields.value);
+			return null;
+		});
+		const relatedRecords = computed(() => card.relatedRecords(sidebarDetails.value));
 		const revisionLabel = (item) => card.revisionLabel(item, detail.value);
 		const availableActions = computed(() => {
-			const actions = card.documentActions(settings.value, detail.value,
-				currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
-			if (cardFields.value?.editable.length) {
+			const actions = standalone.value && sidebarDetails.value
+				? card.standaloneActions(settings.value, standalone.value.standalone, cardFields.value, sidebarDetails.value, afterSave)
+				: card.documentActions(settings.value, detail.value,
+					currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
+			if (layoutAPI.canInlineEdit(cardFields.value)) {
 				actions.unshift({ key: "edit", label: __("Edit"), icon: "fa-pencil", run: showEdit });
 			}
 			return actions;
 		});
+		const edgeKeys = new Set(["external-links", "archive-export", "download", "trash"]);
+		const utilityActions = computed(() => availableActions.value.filter(action => !edgeKeys.has(action.key)));
+		const edgeActions = computed(() => availableActions.value.filter(action => edgeKeys.has(action.key)));
 		const workflowActions = computed(() => card.workflowActions(detail.value, currentRevision.value, afterSave));
 
 		async function runAction(run) {
@@ -1130,7 +1135,6 @@
 			leaveTrash: __("Return to Documents"),
 			moveToTrash: __("Move to Trash"),
 			workflow: __("Workflow"),
-			addReference: __("Add Reference"),
 			workingRevisions: __("Working Revisions"),
 			processingErrors: __("Processing Errors"),
 			myApprovals: __("My Tasks"),
@@ -1147,6 +1151,7 @@
 			resizeSidebar: __("Resize document sidebar"),
 			noPreview: __("PDF preview is unavailable."),
 			relatedRecords: __("Related Records"),
+			tags: __("Tags"),
 			relatedRecord: __("Related Record"),
 			clearRelatedFilter: __("Clear related record filter"),
 			primaryContext: __("Primary Context"),
@@ -1374,6 +1379,29 @@
 							</Teleport>
 						</div>
 						<div ref="fieldsHost" class="dms-card-layout" :inert="savingEdit" :aria-busy="savingEdit"></div>
+						<Teleport v-if="detailsHost && sidebarDetails" :to="detailsHost">
+							<div class="dms-sidebar-details">
+								<section class="dms-sidebar-relations">
+									<h6>{{ text.relatedRecords }}</h6>
+									<div v-for="record in relatedRecords" :key="record.id || record.doctype + ':' + record.name" class="dms-related-row">
+										<a href="#" @click.prevent="openReference(record)">{{ __(record.doctype) }}: {{ record.name }}</a>
+										<small v-if="record.relation === 'Primary Context'" class="text-muted">{{ text.primaryContext }}</small>
+										<small v-if="record.relation === 'Evidence'" class="text-muted">{{ text.evidence }}</small>
+									</div>
+									<span v-if="!relatedRecords.length" class="text-muted">—</span>
+								</section>
+								<section class="dms-sidebar-tags">
+									<h6>{{ text.tags }}</h6>
+									<div v-if="sidebarDetails.tags.length" class="dms-sidebar-tag-list">
+										<span v-for="tag in sidebarDetails.tags" :key="tag.name" class="keyword-badge"
+											:class="{ 'tag-colored': tag.color }" :style="tag.color ? { '--tag-color': tag.color } : null">
+											{{ tag.name }}
+										</span>
+									</div>
+									<span v-else class="text-muted">—</span>
+								</section>
+							</div>
+						</Teleport>
 						<p v-if="openingDocument" class="text-muted dms-no-preview" role="status" data-dms-opening>
 							<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ __("Loading...") }}
 						</p>
@@ -1382,11 +1410,13 @@
 					setup() {
 						const anchor = ref(null);
 						const fieldsHost = ref(null);
+						const detailsHost = Vue.shallowRef(null);
 						const headerTarget = Vue.shallowRef(null);
 						let mounted;
 						let building = 0;
 
 						function destroyLayout() {
+							detailsHost.value = null;
 							if (cardLayout.value === mounted) cardLayout.value = null;
 							mounted?.destroy();
 							mounted = null;
@@ -1404,6 +1434,7 @@
 									versions: versionItems.value, openVersion: selectRevision,
 								});
 								cardLayout.value = mounted;
+								detailsHost.value = mounted.detailsHost;
 							} catch {
 								if (current === building) detailError.value = __("Document fields could not be loaded.");
 							}
@@ -1429,7 +1460,8 @@
 							Vue.watchEffect(() => heading?.setAttribute("title", selected_doc.value?.document_name || ""));
 						});
 						Vue.onUnmounted(() => headerTarget.value?.remove());
-						return { __, text, anchor, fieldsHost, headerTarget, detail, revision, currentRevision, revisionLabel,
+						return { __, text, anchor, fieldsHost, detailsHost, headerTarget, detail, revision, currentRevision, revisionLabel,
+							sidebarDetails, relatedRecords, openReference,
 							selectRevision, activeTab, openingDocument, savingEdit, document: selected_doc };
 					},
 				},
@@ -1442,27 +1474,6 @@
 						</div>
 					</div>
 				`, { document: selected_doc }),
-				sidebar_bottom: component(`
-					<section v-if="detail?.primary_context || detail?.references.length" class="managed-revision">
-						<strong>{{ text.relatedRecords }}</strong>
-						<div v-if="detail.primary_context" class="dms-related-row">
-							<a href="#" @click.prevent="openReference(detail.primary_context)">
-								{{ __(detail.primary_context.doctype) }}: {{ detail.primary_context.name }}
-							</a>
-							<small class="text-muted">{{ text.primaryContext }}</small>
-						</div>
-						<div v-for="reference in detail.references" :key="reference.id" class="dms-related-row">
-							<a href="#" @click.prevent="openReference(reference)">{{ __(reference.doctype) }}: {{ reference.name }}</a>
-							<small v-if="reference.relation === 'Evidence'" class="text-muted">{{ text.evidence }}</small>
-							<button v-if="reference.can_remove" type="button" class="btn btn-default btn-xs btn-icon"
-								data-action="unlink-reference" :title="__('Remove link to {0}', [reference.name])"
-								:aria-label="__('Remove link to {0}', [reference.name])" :disabled="busy" @click="removeReference(reference)">
-								<i class="fa fa-unlink" aria-hidden="true"></i>
-							</button>
-						</div>
-					</section>
-				`, { detail, busy, removeReference,
-					openReference: ({ doctype, name }) => canLeaveEditor() && frappe.set_route("Form", doctype, name) }),
 				sidebar_actions: component(`
 					<div v-if="editSession" class="dms-sidebar-utilities dms-inline-edit-actions">
 						<span v-if="showEditWarning" class="dms-inline-edit-notice" role="status">{{ __("Save or cancel your changes.") }}</span>
@@ -1473,7 +1484,7 @@
 					</div>
 					<template v-else>${card.actionTemplate}</template>
 				`, { editSession, savingEdit, showEditWarning, cardLayout, saveEdits, endEdit,
-					currentRevision, workflowActions, availableActions, busy, runAction }),
+					currentRevision, workflowActions, utilityActions, edgeActions, busy, runAction }),
 			},
 		};
 	}

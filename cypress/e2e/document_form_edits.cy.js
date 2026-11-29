@@ -49,7 +49,7 @@ describe("Editing managed documents in Desk", () => {
 		cy.get(".modal.show .modal-header").click();
 		cy.get(".modal.show .modal-footer").contains("button", "Save").click();
 		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
-		cy.get('.dms-card-layout [data-fieldname="tags"]').should("contain.text", tag);
+		cy.get('.managed-sidebar .dms-sidebar-tags').should("contain.text", tag);
 		cy.get(commands + ' [data-action="reference"]').click();
 		selectDeskLink('.modal.show [data-fieldname="target_doctype"]', "Note");
 		selectDeskLink('.modal.show [data-fieldname="target_name"]', note);
@@ -57,8 +57,8 @@ describe("Editing managed documents in Desk", () => {
 		cy.get(".modal.show .modal-footer").contains("button", "Add Reference").click();
 		visitDesk(consoleUrl(id, v1));
 		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
-		cy.get('.dms-card-layout [data-fieldname="tags"]').should("contain.text", tag);
-		cy.get(".paperless-sidebar").contains("a", note).should("have.attr", "href");
+		cy.get('.managed-sidebar .dms-sidebar-tags').should("contain.text", tag);
+		cy.get(".managed-sidebar .dms-sidebar-relations").contains("a", note).should("have.attr", "href");
 	});
 
 	it("creates a managed document in the console from the native list", () => {

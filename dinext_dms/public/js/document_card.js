@@ -200,19 +200,65 @@
 		dialog.show();
 	}
 
-	function addReference(document, revision, afterSave) {
+	function relatedRecords(document) {
+		const context = document?.primary_context;
+		return [
+			...(context ? [{ ...context, relation: "Primary Context" }] : []),
+			...(document?.references || []),
+		];
+	}
+
+	function referenceDialog(document, save, unlink) {
+		const records = relatedRecords(document);
 		const fields = [
+			{ fieldtype: "HTML", fieldname: "related_records" },
 			...frappe.dinext_dms.targetPicker.fields({
 				typeName: "target_doctype", typeLabel: __("Reference Type"),
 				recordName: "target_name", recordLabel: __("Reference"), required: true,
 			}),
-			{ fieldtype: "Select", fieldname: "revision", label: __("Pinned Revision"),
-				options: ["", ...document.history.map(({ name, number }) => ({
-					value: name, label: __("Revision {0}", [number]),
-				}))] },
-			{ fieldtype: "Check", fieldname: "evidence", label: __("Evidence") },
 		];
-		showDialog(__("Add Reference"), fields, __("Add Reference"), async (values) => {
+		if (document.history) {
+			fields.push(
+				{ fieldtype: "Select", fieldname: "revision", label: __("Pinned Revision"),
+					options: ["", ...document.history.map(({ name, number }) => ({
+						value: name, label: __("Revision {0}", [number]),
+					}))] },
+				{ fieldtype: "Check", fieldname: "evidence", label: __("Evidence") },
+			);
+		}
+		const dialog = showDialog(__("Add Reference"), fields, __("Add Reference"), save);
+		if (records.length) {
+			const list = dialog.fields_dict.related_records.$wrapper;
+			$("<strong>").text(__("Related Records")).appendTo(list);
+			for (const reference of records) {
+				const row = $("<div>", { class: "dms-reference-entry d-flex justify-content-between align-items-center" }).appendTo(list);
+				$("<span>").text(__("{0}: {1}", [__(reference.doctype), reference.name])).appendTo(row);
+				if (!reference.can_remove) continue;
+				const label = __("Remove link to {0}", [reference.name]);
+				const button = $("<button>", {
+					type: "button", class: "btn btn-default btn-xs btn-icon",
+					"data-action": "unlink-reference", "aria-label": label, title: label,
+				}).append($("<i>", { class: "fa fa-unlink", "aria-hidden": "true" })).appendTo(row);
+				button.on("click", () => frappe.confirm(__("Remove the link to {0}?", [reference.name]), async () => {
+					dialog.disable_primary_action();
+					button.prop("disabled", true);
+					try {
+						await unlink(reference);
+						dialog.hide();
+					} catch (error) {
+						if (!error?.responseJSON) showError();
+					} finally {
+						button.prop("disabled", false);
+						dialog.enable_primary_action();
+					}
+				}));
+			}
+		}
+		dialog.show();
+	}
+
+	function addReference(document, revision, afterSave) {
+		referenceDialog(document, async (values) => {
 			await api("link", {
 				document: document.name,
 				target_doctype: values.target_doctype,
@@ -221,12 +267,15 @@
 				relation: values.evidence ? "Evidence" : "Related",
 			}, "POST");
 			await afterSave(document.name, revision);
-		}).show();
+		}, async (reference) => {
+			await api("unlink", { document: document.name, reference: reference.id }, "POST");
+			await afterSave(document.name, revision);
+		});
 	}
 
-	function editTags(settings, document, afterSave) {
-		const assigned = new Set(document.tags.map(({ name }) => name));
-		const choices = settings.tags.filter((tag) => tag.is_active || assigned.has(tag.name));
+	function editTags(settings, tags, save) {
+		const assigned = new Set(tags.map(({ name }) => name));
+		const choices = (settings.tags || []).filter((tag) => tag.is_active || assigned.has(tag.name));
 		const dialog = showDialog(__("Edit Tags"), [
 			{ fieldtype: "MultiSelectList", fieldname: "tags", label: __("Tags"),
 				placeholder: __("Select Tags"), input_class: "w-100 dms-tag-picker",
@@ -234,16 +283,47 @@
 				get_data: (text = "") => choices.filter(({ name }) => name.toLowerCase().includes(text.toLowerCase()))
 					.map(({ name }) => ({ label: name, value: name, description: "" })),
 			},
-		], __("Save"), async (values) => {
-			const selected = new Set(values.tags || []);
-			await consoleRequest("update_tags", {
-				document: document.name,
-				add: JSON.stringify([...selected].filter((tag) => !assigned.has(tag))),
-				remove: JSON.stringify([...assigned].filter((tag) => !selected.has(tag))),
-			}, "POST");
-			await afterSave(document.name);
-		});
+		], __("Save"), (values) => save(new Set(values.tags || []), assigned));
 		dialog.show();
+	}
+
+	function standaloneDetails(settings, payload) {
+		const { party_type, party_name, tags = [] } = payload.values;
+		const tagOptions = new Map((settings.tags || []).map(tag => [tag.name, tag]));
+		const canEditReference = ["party_type", "party_name"].every(key => payload.editable.includes(key));
+		return {
+			tags: tags.filter(row => row.tag).map(({ tag }) => tagOptions.get(tag) || { name: tag }),
+			references: party_type && party_name ? [{
+				doctype: party_type, name: party_name, can_remove: canEditReference,
+			}] : [],
+			canEditReference,
+		};
+	}
+
+	function standaloneActions(settings, selected, payload, detail, afterSave) {
+		const result = [];
+		const save = async (changes) => {
+			await consoleRequest("edit_document", {
+				document: selected.name, changes: JSON.stringify(changes), expected: payload.stamp,
+			}, "POST");
+			await afterSave(selected.name, selected.revision);
+		};
+		if (payload.editable.includes("tags")) {
+			const existing = new Map(payload.values.tags.map(row => [row.tag, row]));
+			result.push({ key: "edit-tags", label: __("Edit Tags"), icon: "fa-tags",
+				run: () => editTags(settings, detail.tags, selected => save({
+					tags: [...selected].map(tag => existing.get(tag) || { tag }),
+				})),
+			});
+		}
+		if (detail.canEditReference) {
+			result.push({ key: "reference", label: __("Add Reference"), icon: "fa-link",
+				run: () => referenceDialog(detail, values => save({
+					party_type: values.target_doctype, party_name: values.target_name,
+				}), () => save({ party_type: null, party_name: null })),
+			});
+		}
+		return result;
 	}
 
 	function vote(action, detail, revision, afterSave) {
@@ -269,10 +349,8 @@
 	}
 
 	const operationIds = new Map();
-	function actions(settings, detail, revision, afterSave) {
-		const result = [];
-		const add = (key, label, icon, run) => result.push({ key, label, icon, run });
-		const mutate = (name, routeArgs = null) => async () => {
+	function revisionOperation(detail, revision, afterSave, name, routeArgs = null) {
+		return async () => {
 			const key = `${revision.name}:${name}:${routeArgs?.expected_workflow || ""}`;
 			if (!operationIds.has(key)) operationIds.set(key, crypto.randomUUID());
 			try {
@@ -292,17 +370,25 @@
 			operationIds.delete(key);
 			await afterSave(detail.name, revision.name);
 		};
-		if (revision.can_submit) {
-			add("submit", __("Submit", null, "Dinext DMS Revision"), "fa-check", mutate("submit_revision", {}));
-		}
-		if (revision.can_request_review) {
-			add("review", __("Request Review"), "fa-paper-plane-o",
-				mutate("request_review", { expected_workflow: revision.review_workflow }));
-		}
+	}
+
+	function actions(settings, detail, revision, afterSave) {
+		const result = [];
+		const add = (key, label, icon, run) => result.push({ key, label, icon, run });
 		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-upload", () => upload(settings, detail, afterSave));
-		if (detail.can_edit_tags) add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail, afterSave));
+		if (detail.can_edit_tags) {
+			add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail.tags, async (selected, assigned) => {
+				await consoleRequest("update_tags", {
+					document: detail.name,
+					add: JSON.stringify([...selected].filter(tag => !assigned.has(tag))),
+					remove: JSON.stringify([...assigned].filter(tag => !selected.has(tag))),
+				}, "POST");
+				await afterSave(detail.name, revision.name);
+			}));
+			add("reference", __("Add Reference"), "fa-link", () => addReference(detail, revision.name, afterSave));
+		}
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {
-			add("retry-processing", __("Retry Processing"), "fa-refresh", mutate("retry_processing"));
+			add("retry-processing", __("Retry Processing"), "fa-refresh", revisionOperation(detail, revision, afterSave, "retry_processing"));
 		}
 		if (revision.can_discard) {
 			add("discard", __("Discard Draft"), "fa-trash", () => frappe.confirm(__("Discard this working revision?"), () => {
@@ -340,18 +426,15 @@
 		const available = actions(settings, detail, item, afterSave);
 		const add = (key, label, icon, run) => available.push({ key, label, icon, run });
 		add("chat", __("Chat with Documents"), "fa-comment-o", () => tools.openChat(detail.name, item.name));
-		if (item.sealed_at) {
-			add("archive-export", __("Export ZIP"), "fa-file-archive-o",
-				() => tools.exportZip([{ document: detail.name, revision: item.name }]));
-		}
+		add("copy-link", __("Copy Link"), "fa-clipboard", () => copyLink(detail.name, item.name, page));
 		if (detail.can_share && detail.effective?.name === item.name) {
 			add("external-links", __("External share links"), "fa-share-alt",
 				() => tools.manageShares({ name: detail.name, revision: item.name }));
 		}
-		if (detail.can_edit_tags) {
-			add("reference", __("Add Reference"), "fa-link", () => addReference(detail, item.name, afterSave));
+		if (item.sealed_at) {
+			add("archive-export", __("Export ZIP"), "fa-file-archive-o",
+				() => tools.exportZip([{ document: detail.name, revision: item.name }]));
 		}
-		add("copy-link", __("Copy Link"), "fa-clipboard", () => copyLink(detail.name, item.name, page));
 		available.push({ key: "download", label: __("Download Original File"), icon: "fa-download",
 			href: revisionUrl(item.name, "original") });
 		if (detail.can_edit_tags) {
@@ -361,13 +444,41 @@
 	}
 
 	function workflowActions(detail, item, afterSave) {
-		return (item?.approval_actions || []).map((action) => ({
+		if (!detail || !item) return [];
+		const actions = (item.approval_actions || []).map((action) => ({
 			key: `vote-${action.transition_uuid}`,
 			label: action.label,
 			html: frappe.dinext.workflowTransitionLabel(action, action.label),
 			run: () => vote(action, detail, item, afterSave),
 		}));
+		const addLifecycle = (key, label, transition, icon, run) => {
+			const styled = $(frappe.dinext.workflowTransitionLabel(transition, label));
+			if (!styled.find("svg").length) {
+				$("<i>", { class: "fa " + icon, "aria-hidden": "true" }).prependTo(styled);
+			}
+			actions.unshift({ key, label, html: styled.prop("outerHTML"), run });
+		};
+		if (item.can_request_review) {
+			addLifecycle("review", __("Request Review"), item.review_transition, "fa-paper-plane-o",
+				revisionOperation(detail, item, afterSave, "request_review", { expected_workflow: item.review_workflow }));
+		} else if (item.can_submit) {
+			addLifecycle("submit", __("Submit", null, "Dinext DMS Revision"), { action: "Submit", next_state: "Submitted" },
+				"fa-check", revisionOperation(detail, item, afterSave, "submit_revision", {}));
+		}
+		return actions;
 	}
+
+	const utilityButtons = (actions) => `
+			<template v-for="action in ${actions}" :key="action.key">
+				<a v-if="action.href" :href="action.href" target="_blank" rel="noopener"
+					class="btn btn-download dms-icon-btn" :data-action="action.key"
+					:title="action.label" :aria-label="action.label"><i class="fa" :class="action.icon" aria-hidden="true"></i></a>
+				<button v-else type="button" class="btn dms-icon-btn"
+					:class="action.key === 'copy-link' ? 'btn-copy-link' : 'btn-default'"
+					:data-action="action.key" :title="action.label" :aria-label="action.label"
+					:disabled="busy" @click="runAction(action.run)"><i class="fa" :class="action.icon" aria-hidden="true"></i></button>
+			</template>
+	`;
 
 	const actionTemplate = `
 		<div v-if="currentRevision?.routing_error" class="dms-routing-error text-danger" role="status">
@@ -392,15 +503,10 @@
 			</template>
 		</div>
 		<div class="dms-sidebar-utilities">
-			<template v-for="action in availableActions" :key="action.key">
-				<a v-if="action.href" :href="action.href" target="_blank" rel="noopener"
-					class="btn btn-download dms-icon-btn" :data-action="action.key"
-					:title="action.label" :aria-label="action.label"><i class="fa" :class="action.icon" aria-hidden="true"></i></a>
-				<button v-else type="button" class="btn dms-icon-btn"
-					:class="action.key === 'copy-link' ? 'btn-copy-link' : 'btn-default'"
-					:data-action="action.key" :title="action.label" :aria-label="action.label"
-					:disabled="busy" @click="runAction(action.run)"><i class="fa" :class="action.icon" aria-hidden="true"></i></button>
-			</template>
+			${utilityButtons("utilityActions")}
+			<div v-if="edgeActions.length" class="dms-sidebar-edge-actions">
+				${utilityButtons("edgeActions")}
+			</div>
 		</div>
 	`;
 
@@ -414,5 +520,6 @@
 	frappe.dinext_dms.documentCard = {
 		request, api, consoleRequest, documentUrl, present, showDialog, showError, upload,
 		shareMethods, revisionLabel, documentActions, workflowActions, createFromDesk, actionTemplate,
+		relatedRecords, standaloneDetails, standaloneActions,
 	};
 })();

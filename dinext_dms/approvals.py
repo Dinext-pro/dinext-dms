@@ -76,6 +76,8 @@ def draft_lifecycle_actions(parent, record):
     if route:
         actions["review_workflow"] = route.name
         actions["can_request_review"] = can_start
+        if can_start:
+            actions["review_transition"] = {"action": c.REQUEST_REVIEW, "next_state": c.PENDING}
     else:
         # An importer can pass the object just inserted with ignore_permissions.
         # Evaluate actual session rights independently of those transient flags.

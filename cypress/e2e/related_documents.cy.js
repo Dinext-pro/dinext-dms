@@ -5,6 +5,8 @@ const base = "/app/document-management-console";
 const filter = "button[data-dms-related-filter]";
 const card = ".managed-sidebar";
 const row = card + " .dms-related-row";
+const detailsTab = card + ' [role="tab"][data-fieldname="tab_details"]';
+const referenceButton = card + ' .sidebar-footer [data-action="reference"]';
 const viewMenu = '.page-head:visible .inner-group-button[data-label="View"]';
 const statusMethod = "**/api/method/dinext_dms.console.has_related_documents*";
 
@@ -24,17 +26,18 @@ function checkContext(doctype, name) {
 }
 
 describe("Related records in the DMS console", () => {
-	it("links a project, filters by it, reloads, and unlinks it from the sidebar", () => {
+	it("links a project, filters by it, and removes the link from the footer editor", () => {
 		const project = fixture.linkTarget;
 		loginDeskSession("Administrator");
 		visitDesk(base + "?" + new URLSearchParams({ document: fixture.document }));
 		cy.get("#dms-console-revision").should("have.value", fixture.revision);
-		cy.get(card + " [data-action='reference']").click();
+		cy.get(referenceButton).click();
 		selectRelatedFilterRecord("Project", project);
 		cy.intercept("POST", "**/api/method/dinext_dms.api.link").as("link");
 		cy.contains(".modal.show button.btn-primary", "Add Reference").click();
 		cy.wait("@link").its("response.statusCode").should("eq", 200);
-		cy.contains(row, project).should("exist");
+		cy.get(detailsTab).click();
+		cy.contains(row, project).should("be.visible");
 		cy.get("#dms-console-revision").should("have.value", fixture.revision);
 
 		expandDesktopSearch();
@@ -46,7 +49,9 @@ describe("Related records in the DMS console", () => {
 		cy.reload();
 		checkContext("Project", project);
 		cy.contains(".doc-title", fixture.title).click();
-		cy.contains(row, project).find("[data-action='unlink-reference']").scrollIntoView().click();
+		cy.get(detailsTab).click();
+		cy.get(referenceButton).click();
+		cy.contains(".modal.show .dms-reference-entry", project).find("[data-action='unlink-reference']").click();
 		cy.intercept("POST", "**/api/method/dinext_dms.api.unlink").as("unlink");
 		cy.contains(".modal.show button", "Yes").click();
 		cy.wait("@unlink").its("response.statusCode").should("eq", 200);

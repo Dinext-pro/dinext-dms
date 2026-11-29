@@ -53,7 +53,7 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
-    _set_versions_tab_default()
+    _set_document_layout_defaults()
     from dinext_dms.sharing import configure as configure_sharing
 
     configure_sharing()
@@ -62,10 +62,11 @@ def configure():
     configure_acknowledgment_route()
 
 
-def _set_versions_tab_default():
-    settings = {"doc_type": c.DOCUMENT, "field_name": "tab_versions", "property": "hidden"}
-    if not frappe.db.exists("Property Setter", settings):
-        make_property_setter(c.DOCUMENT, "tab_versions", "hidden", 1, "Check")
+def _set_document_layout_defaults():
+    for fieldname in ("tab_versions", "sb_party"):
+        settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": "hidden"}
+        if not frappe.db.exists("Property Setter", settings):
+            make_property_setter(c.DOCUMENT, fieldname, "hidden", 1, "Check")
 
 
 def _field(fieldname, label, fieldtype, **options):
