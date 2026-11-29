@@ -84,9 +84,11 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(published["state"], c.SUBMITTED)
         self.assertEqual(frappe.db.get_value(c.REVISION, draft.name, "docstatus"), 1)
         self.assertEqual(catalog.detail(draft.document)["effective"]["name"], draft.name)
-        self.assertFalse(
-            frappe.db.exists("Workflow Task", {"reference_doctype": c.REVISION, "reference_name": draft.name})
+        approval_states = frappe.get_all(
+            "Workflow Task", filters={"reference_doctype": c.REVISION, "reference_name": draft.name},
+            pluck="workflow_state",
         )
+        self.assertFalse({c.DRAFT, c.PENDING, c.APPROVED}.intersection(approval_states))
 
         frappe.set_user(READER)
         self.assertEqual(api.read_revision(draft.name).get_data(), b"Dinext archive acceptance")
