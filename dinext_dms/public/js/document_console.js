@@ -1230,7 +1230,7 @@
 						<button type="button" class="btn-refresh dms-toolbar-icon" data-dms-revision-filter="working"
 							:class="{active: filters.scope === 'working'}" :aria-pressed="filters.scope === 'working'"
 							:aria-label="text.workingRevisions" :title="text.workingRevisions" @click="toggleWorkingRevisions">
-							<i class="fa" :class="filters.scope === 'working' ? 'fa-pencil-square' : 'fa-pencil-square-o'" aria-hidden="true"></i>
+							<i class="fa fa-code-fork" aria-hidden="true"></i>
 						</button>
 						<button type="button" class="btn-refresh dms-toolbar-icon" data-dms-revision-filter="errors"
 							:class="{active: filters.processing_errors}" :aria-pressed="filters.processing_errors"

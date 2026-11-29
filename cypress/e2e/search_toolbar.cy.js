@@ -126,9 +126,11 @@ describe("Collapsible DMS search toolbar", () => {
 	it("keeps filters on the desktop search row and starts the next row with Saved Views", () => {
 		const working = "[data-dms-revision-filter='working']";
 		const errors = "[data-dms-revision-filter='errors']";
+		const semantic = "[data-dms-tool='semantic']";
+		const stretch = [".search-box", categoryButton, "[data-dms-related-filter]", tagButton];
 		const filters = [
 			"[data-dms-tool='chat']", categoryButton, "[data-dms-related-filter]", tagButton,
-			"[data-dms-my-tasks]", working, errors, "[data-dms-tool='semantic']",
+			"[data-dms-my-tasks]", working, errors, semantic,
 		];
 		const controls = [
 			".saved-view-box", "select[aria-label='Sort']", ":scope > button:has(> .fa-refresh)",
@@ -150,6 +152,12 @@ describe("Collapsible DMS search toolbar", () => {
 					expect(center(rect(selector)), selector + " with search").to.be.closeTo(center(input), 1);
 					expect(rect(selector).right).to.be.at.most(bar.getBoundingClientRect().right);
 				}
+				const win = bar.ownerDocument.defaultView;
+				const style = win.getComputedStyle(bar);
+				const toolbarRight = bar.getBoundingClientRect().right;
+				expect(toolbarRight, "toolbar stays inside the viewport").to.be.at.most(win.innerWidth);
+				const rightEdge = toolbarRight - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+				expect(rect(semantic).right, "first row fills the toolbar").to.be.closeTo(rightEdge, 1);
 				expect(saved.top).to.be.at.least(input.bottom);
 				expect(saved.left).to.be.closeTo(input.left, 1);
 				for (const selector of controls) {
@@ -161,7 +169,8 @@ describe("Collapsible DMS search toolbar", () => {
 			});
 		}
 
-		for (const [width, theme] of [[1440, "light"], [1024, "dark"], [1280, "light"]]) {
+		let narrowWidths;
+		for (const [width, theme] of [[1024, "light"], [1440, "dark"], [2560, "light"]]) {
 			cy.viewport(width, 900);
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
 			cy.get(toolbar).trigger("pointerleave");
@@ -170,7 +179,21 @@ describe("Collapsible DMS search toolbar", () => {
 			hoverSearch();
 			checkExpanded(true);
 			checkRows(true);
+			cy.get(toolbar).then(($bar) => {
+				const widths = stretch.map(selector => $bar[0].querySelector(selector).getBoundingClientRect().width);
+				if (width === 1024) narrowWidths = widths;
+				if (width === 2560) {
+					widths.forEach((value, index) => expect(value, stretch[index] + " grows").to.be.greaterThan(narrowWidths[index]));
+				}
+			});
 		}
+
+		cy.get(working).find("i.fa-code-fork").should(($icon) => {
+			const glyph = $icon[0].ownerDocument.defaultView.getComputedStyle($icon[0], "::before").content;
+			expect(glyph).not.to.be.oneOf(["none", "normal", '""']);
+		});
+		cy.get(working).click().should("have.attr", "aria-pressed", "true")
+			.find("i.fa-code-fork").should("be.visible");
 	});
 
 	it("keeps Table View aligned below the toolbar with and without a preview", () => {
@@ -219,6 +242,12 @@ describe("Collapsible DMS search toolbar", () => {
 			cy.get(app).should("have.attr", "data-dms-search-layout", "compact");
 			checkExpanded(false);
 			cy.wrap($toolbar).should(() => {
+				const win = element.ownerDocument.defaultView;
+				const style = win.getComputedStyle(element);
+				const rowHeight = parseFloat(style.getPropertyValue("--dms-search-row-height"));
+				const reservedSpace = parseFloat(win.getComputedStyle(element.closest(app), "::before").flexBasis);
+				expect(parseFloat(style.height), "toolbar reaches its collapsed height").to.eq(rowHeight);
+				expect(reservedSpace, "result area reaches its collapsed position").to.eq(rowHeight + 12);
 				expect(firstRow(element, false)).to.deep.equal(original);
 			});
 
