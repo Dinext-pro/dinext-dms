@@ -415,11 +415,11 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
     )
 
 
-@catalog_target_reads()
 def matches_tags(document, selected_tags):
     return not selected_tags or any(row.tag in selected_tags for row in document.get(c.TAGS_FIELD) or ())
 
 
+@catalog_target_reads()
 def list_documents(
     *,
     scope="effective",
