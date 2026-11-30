@@ -653,3 +653,18 @@ Working revision created.,Создана рабочая редакция.
 Choose a company and category you can register in.,Выберите доступные вам компанию и категорию документов.
 Check the file and attachment registration settings.,Проверьте файл и настройки регистрации вложений.
 Evidence must refer to a published revision.,Подтверждающая связь должна указывать на опубликованную редакцию.
+Document Field Versioning,Версионирование полей
+Versioning Mode,Режим версионирования
+Current Revision,Текущая редакция
+Fields without a rule create a new revision. OCR Content can be edited in the current revision by default.,"Если для поля нет правила, изменение создаёт новую редакцию. По умолчанию распознанный текст можно править в текущей редакции."
+Choose one versioning rule per supported Document field.,Выберите одно правило версионирования для каждого поддерживаемого поля документа.
+Choose a valid versioning mode.,Выберите режим версионирования.
+Updated fields in the current revision.,Поля обновлены в текущей редакции.
+Current Revision Field Values,Значения полей текущей редакции
+Dinext DMS Field Version Rule,Правило версионирования поля Dinext DMS
+Draft,Черновик,Document
+Obsolete,Устарел,Document
+Published,Опубликован,Document
+Approved,Утверждена,Document
+Rejected,Отклонена,Document
+This revision cannot be edited.,Эту редакцию нельзя редактировать.

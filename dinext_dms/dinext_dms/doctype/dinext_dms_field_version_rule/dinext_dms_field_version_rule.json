@@ -1,0 +1,31 @@
+{
+ "doctype": "DocType",
+ "name": "Dinext DMS Field Version Rule",
+ "module": "Dinext DMS",
+ "istable": 1,
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "fieldname",
+  "mode"
+ ],
+ "fields": [
+  {
+   "fieldname": "fieldname",
+   "fieldtype": "Select",
+   "label": "Document Field",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Versioning Mode",
+   "options": "New Revision\nCurrent Revision",
+   "default": "New Revision",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ],
+ "permissions": []
+}

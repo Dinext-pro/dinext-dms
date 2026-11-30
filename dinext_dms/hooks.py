@@ -41,6 +41,7 @@ workflow_approval_fingerprint_excluded_fields = [
     {
         "Dinext Document Revision": [
             "review_requested", "sealed_at", "review_key", "register_key", "acknowledgment_state",
+            "current_field_values",
         ],
     }
 ]
@@ -56,7 +57,11 @@ doc_events["DocShare"] = {
     "validate": ["dinext_dms.access.validate_native_share", "dinext_dms.sharing.guard_native_share"],
 }
 doc_events["Document Management Settings"] = {
-    "validate": ["dinext_dms.link_rules.validate_settings", "dinext_dms.rag_config.validate_settings"],
+    "validate": [
+        "dinext_dms.link_rules.validate_settings",
+        "dinext_dms.rag_config.validate_settings",
+        "dinext_dms.document_fields.validate_version_settings",
+    ],
 }
 doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
 

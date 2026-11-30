@@ -207,6 +207,90 @@ def seed_revision_workflow_scenarios(password=None):
         frappe.set_user(actor)
 
 
+def seed_revision_exit_scenarios(password=None):
+    """Create isolated sidebar withdrawal, discard, and status fixtures."""
+    from dinext_common.workflow_approval.api import vote
+
+    from dinext_dms.approvals import request_review
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.revisions import register_archive
+
+    seed(password, with_workflow=False)
+    actor = frappe.session.user
+    run = frappe.generate_hash(length=10)
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Revision Exit {run}")
+    category = frappe.get_doc({
+        "doctype": c.CATEGORY,
+        "category_name": f"DMS Acceptance Withdrawal {run}",
+        c.CATEGORY_MODE: c.CONTROLLED,
+        "roles_with_access": [{"role": c.READER}],
+    }).insert().name
+    for user in (REVIEWER_1, REVIEWER_2):
+        frappe.share.add("Project", project, user, read=1)
+
+    withdraw_action = "DMS Acceptance Recall Revision"
+    if not frappe.db.exists("Workflow Action Master", withdraw_action):
+        frappe.get_doc({
+            "doctype": "Workflow Action Master",
+            "workflow_action_name": withdraw_action,
+        }).insert()
+
+    workflow = create_controlled_workflow(
+        f"DMS Acceptance Withdrawal {run}", category=category, selection_order=next_selection_order(),
+    )
+    route = frappe.get_doc("Workflow", workflow)
+    withdrawal = next(row for row in route.transitions if row.next_state == c.WITHDRAWN)
+    withdrawal.action = withdraw_action
+    route.save()
+
+    standalone = frappe.get_doc({
+        "doctype": c.DOCUMENT,
+        "title": f"DMS-LOCAL-DEMO Standalone Status {run}",
+        "only_me": 1,
+        "party_type": "Project",
+        "party_name": project,
+    }).insert().name
+
+    def draft(label, *, category_name, document=None):
+        frappe.set_user(AUTHOR)
+        return ingest(
+            title=f"DMS-LOCAL-DEMO {label} {run}",
+            operation_id=frappe.generate_hash(length=25),
+            filename=f"{label}.txt",
+            content=f"Synthetic DMS revision exit {label} {run}".encode(),
+            document=document,
+            company=None if document else COMPANY,
+            category=None if document else category_name,
+            primary_doctype=None if document else "Project",
+            primary_name=None if document else project,
+        )
+
+    try:
+        initial = draft("Control effective", category_name=category)
+        reviewed = request_review(initial.name, frappe.generate_hash(length=25))
+        for user in (REVIEWER_1, REVIEWER_2):
+            frappe.set_user(user)
+            task = frappe.db.get_value(
+                "Workflow Task",
+                {"reference_doctype": c.REVISION, "reference_name": reviewed.name, "approver": user, "status": "Working"},
+                "name",
+            )
+            vote(task, action=c.APPROVE_ACTION, request_id=frappe.generate_hash(length=25))
+        working = draft("Recall in Workflow", category_name=category, document=initial.document)
+        request_review(working.name, frappe.generate_hash(length=25))
+        archive = draft("Archive effective", category_name=ARCHIVE_CATEGORY)
+        register_archive(archive.name, frappe.generate_hash(length=25))
+        discard = draft("Discard draft", category_name=ARCHIVE_CATEGORY, document=archive.document)
+        return {
+            "withdrawAction": withdraw_action,
+            "withdrawal": {"document": initial.document, "effective": initial.name, "revision": working.name},
+            "discard": {"document": archive.document, "effective": archive.name, "revision": discard.name},
+            "standalone": standalone,
+        }
+    finally:
+        frappe.set_user(actor)
+
+
 def seed_document_form_scenarios():
     """Create a visible PDF, a private successor and a separate controlled revision for UI tests."""
     from dinext_dms.approvals import request_review

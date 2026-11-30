@@ -8,7 +8,9 @@ from frappe.model.workflow import has_approval_access, is_transition_condition_s
 from frappe.utils import get_url, get_url_to_form, now_datetime
 
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, permission_user, require_revision, revision_allowed, roles
+from dinext_dms.access import (
+    document_allowed, permission_user, require_document, require_revision, revision_allowed, roles,
+)
 from dinext_dms.ingestion import validated_operation
 from dinext_dms.revisions import (
     allow_revision_write,
@@ -224,7 +226,7 @@ def validate_vote(source, next_state):
     if source.workflow_state == c.DRAFT:
         require_workflow_editor(parent, source)
     elif next_state == c.WITHDRAWN:
-        require_workflow_editor(parent, source)
+        require_document(parent, "edit")
     elif not document_allowed(parent, frappe.session.user, "approve"):
         frappe.throw(_("You do not have access to approve this revision."), frappe.PermissionError)
     if next_state in {c.REGISTERED, c.SUBMITTED, c.DRAFT}:

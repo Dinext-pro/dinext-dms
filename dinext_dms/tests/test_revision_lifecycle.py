@@ -69,6 +69,33 @@ class TestRevisionLifecycle(TestCase):
         self.assertEqual(record.workflow_state, c.DRAFT)
 
 
+    def test_workflow_withdrawal_uses_editor_permission_for_the_assigned_actor(self):
+        parent = frappe._dict(name="document", **{c.WORKING: "revision"})
+        record = frappe._dict(
+            name="revision", document=parent.name, owner="author@example.test",
+            docstatus=0, workflow_state=c.PENDING, review_requested=1, sealed_at="2026-12-01",
+        )
+        actor = "editor@example.test"
+
+        def fail(message, exc=frappe.ValidationError):
+            raise exc(message)
+
+        with (
+            patch.object(frappe, "get_doc", return_value=parent),
+            patch.object(frappe, "session", frappe._dict(user=actor)),
+            patch.object(frappe, "throw", side_effect=fail),
+            patch("dinext_dms.access._", side_effect=lambda text: text),
+            patch("dinext_dms.access.document_allowed", return_value=True) as editable,
+            patch.object(approvals, "verify_snapshot") as verify,
+        ):
+            approvals.validate_vote(record, c.WITHDRAWN)
+            editable.assert_called_once_with(parent, actor, "edit", allow_deleted=False)
+            verify.assert_called_once_with(parent, record)
+            editable.return_value = False
+            with self.assertRaises(frappe.PermissionError):
+                approvals.validate_vote(record, c.WITHDRAWN)
+            verify.assert_called_once()
+
     def test_missing_submit_permission_prevents_changing_a_readable_working_revision(self):
         parent = frappe._dict(name="document")
         parent[c.WORKING] = "revision"

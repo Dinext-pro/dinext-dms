@@ -5,12 +5,13 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
 from dinext_dms import constants as c
-from dinext_dms.document_fields import FIELD_RULE, FIELD_RULES
+from dinext_dms.document_fields import FIELD_RULE, FIELD_RULES, FIELD_VERSION_RULE, FIELD_VERSION_RULES
 from dinext_dms.navigation import configure_navigation
 
 
 def configure():
     from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
+    from dinext_dms.document_states import configure_document_states
     from dinext_dms.workflow_setup import configure_acknowledgment_route, configure_approval_route
 
     require_no_protected_shares(PROTECTED_DOCTYPES)
@@ -40,6 +41,15 @@ def configure():
                 c.LINK_RULES, "Document Link Rules", "Table", options=c.LINK_RULE,
                 insert_after="custom_dinext_link_rules_section", hidden=0, read_only=0,
             ),
+            _field(
+                "custom_dinext_field_version_section", "Document Field Versioning", "Section Break",
+                insert_after=c.LINK_RULES, hidden=0, read_only=0,
+            ),
+            _field(
+                FIELD_VERSION_RULES, "Document Field Versioning", "Table", options=FIELD_VERSION_RULE,
+                insert_after="custom_dinext_field_version_section", hidden=0, read_only=0,
+                description="Fields without a rule create a new revision. OCR Content can be edited in the current revision by default.",
+            ),
         ],
         c.CATEGORY: [
             _field(
@@ -54,6 +64,7 @@ def configure():
     }
     create_custom_fields(fields, update=True)
     _set_document_layout_defaults()
+    configure_document_states()
     from dinext_dms.sharing import configure as configure_sharing
 
     configure_sharing()

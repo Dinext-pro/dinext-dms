@@ -11,7 +11,7 @@
 		return frappe.get_meta(doctype);
 	}
 
-	function layoutFields(payload, editing, withPreview) {
+	function layoutFields(payload, editing, withPreview, meta) {
 		const readable = new Set(payload.fields);
 		const writable = new Set(payload.editable);
 		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype]);
@@ -22,6 +22,15 @@
 			if (rule?.show) field.hidden = 0;
 			if (rule?.required) field.reqd = 1;
 			if (!editing || !writable.has(df.fieldname)) field.read_only = 1;
+			if (withPreview && df.fieldname === "status") {
+				field.formatter = value => {
+					if (!value) return "";
+					const state = meta.states?.find(({ title }) => title === value);
+					const color = frappe.utils.escape_html(frappe.scrub(state?.color || "Gray", "-"));
+					const label = frappe.utils.escape_html(__(value, null, doctype));
+					return '<span class="indicator-pill no-indicator-dot ' + color + '">' + label + '</span>';
+				};
+			}
 			if (withPreview && ["description", "ocr_content"].includes(df.fieldname)) {
 				// Keep the read view of these fields available even when the revision has no value.
 				field.get_status = control => frappe.perm.get_field_display_status(control.df, control.doc, control.perm);
@@ -191,7 +200,7 @@
 				onChanges?.(changes(false));
 			});
 		}
-		const fields = layoutFields(payload, editing, withPreview);
+		const fields = layoutFields(payload, editing, withPreview, meta);
 		const name = "dms-local-" + frappe.utils.get_random(12);
 		const doc = { ...valuesForLayout(fields, payload.values, name), doctype, name, docstatus: 0 };
 		frappe.model.sync(doc);

@@ -292,7 +292,7 @@ def _workflow_actions(transitions, user_roles):
             "comment_is_required": transition["comment_is_required"],
         }
         for transition in transitions
-        if catalog.can_take_sidebar_action(transition, user_roles, include_start=True)
+        if catalog.can_take_sidebar_action(transition, user_roles, include_editor_actions=True)
     ]
 
 
@@ -426,10 +426,10 @@ def get_revision_actions(document: str, revision: str):
 
 
 @frappe.whitelist(methods=["GET"])
-def get_creation_fields(category=None, company=None, document=None, reuse_original=0):
+def get_creation_fields(category=None, company=None, document=None, reuse_original=0, reuse_revision=None):
     from dinext_dms.document_fields import creation_payload
 
-    return creation_payload(category, company, document, reuse_original)
+    return creation_payload(category, company, document, reuse_original, reuse_revision)
 
 
 @frappe.whitelist(methods=["POST"])

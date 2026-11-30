@@ -904,7 +904,8 @@
 			return actions;
 		});
 		const edgeKeys = new Set(["external-links", "archive-export", "download", "trash"]);
-		const utilityActions = computed(() => availableActions.value.filter(action => !edgeKeys.has(action.key)));
+		const discardActions = computed(() => availableActions.value.filter(action => action.key === "discard"));
+		const utilityActions = computed(() => availableActions.value.filter(action => action.key !== "discard" && !edgeKeys.has(action.key)));
 		const edgeActions = computed(() => availableActions.value.filter(action => edgeKeys.has(action.key)));
 		const workflowActions = computed(() => card.workflowActions(detail.value, currentRevision.value, afterSave));
 		const workflowForm = {
@@ -1517,7 +1518,7 @@
 					</div>
 					<template v-else>${card.actionTemplate}</template>
 				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, endEdit,
-					currentRevision, workflowActions, utilityActions, edgeActions, busy, runAction,
+					currentRevision, discardActions, workflowActions, utilityActions, edgeActions, busy, runAction,
 					workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),
 			},
 		};

@@ -255,6 +255,17 @@ def _export_source(document, revision=None):
     return parent, record
 
 
+def _visible_export_fields(parent, revision):
+    from dinext_dms.document_fields import managed_payload
+    from dinext_dms.revisions import revision_fields
+
+    saved = revision_fields(revision)
+    if not saved:
+        return {}
+    visible = managed_payload(parent, revision)["values"]
+    return {key: visible[key] for key in saved if key in visible}
+
+
 def _export_versions(zf, rows, previews):
     documents = {}
     pins = []
@@ -280,14 +291,9 @@ def _export_versions(zf, rows, previews):
         size += len(content)
         if size > _MAX_TOTAL:
             _invalid()
-        from dinext_dms.document_fields import managed_payload
-        from dinext_dms.revisions import snapshot_fields
-
-        if saved_fields := snapshot_fields(revision):
-            visible = managed_payload(parent, revision)["values"]
-            fields = {key: visible[key] for key in saved_fields if key in visible}
-            if fields:
-                version["document_fields"] = fields
+        fields = _visible_export_fields(parent, revision)
+        if fields:
+            version["document_fields"] = fields
         version["original"] = archive.write_archive_member(zf, source, number, "original", filename, content, revision.original_sha256)
         if previews:
             stored = version_for(source, revision.source_version_id)
@@ -305,7 +311,7 @@ def _export_versions(zf, rows, previews):
                     zf, source, number, "preview", Path(filename).stem + ".pdf", preview
                 )
         entry["versions"].append(version)
-        pins.append([source, revision.name, revision.original_sha256])
+        pins.append([source, revision.name, revision.original_sha256, fingerprint(fields)])
     for entry in documents.values():
         entry["versions"].sort(key=lambda version: int(version["version_number"]))
         entry["metadata"]["title"] = entry["versions"][-1]["title"]
@@ -338,9 +344,19 @@ def export_package(selection, include_previews=0):
 @frappe.whitelist(methods=["GET"])
 def download_package(package_id):
     path, meta = _get_package(package_id, "export")
-    for document, revision, checksum in meta["revisions"]:
-        _, record = _export_source(document, revision)
-        if record.original_sha256 != checksum:
+    pins = meta.get("revisions")
+    if not isinstance(pins, list) or not pins:
+        _denied()
+    for pin in pins:
+        # Earlier packages do not identify the fields written to the ZIP.
+        if not isinstance(pin, list) or len(pin) != 4:
+            _denied()
+        document, revision, checksum, fields_fingerprint = pin
+        parent, record = _export_source(document, revision)
+        if (
+            record.original_sha256 != checksum
+            or fingerprint(_visible_export_fields(parent, record)) != fields_fingerprint
+        ):
             _denied()
     response = Response(path.read_bytes(), content_type="application/zip")
     response.headers["Content-Disposition"] = 'attachment; filename="document-archive.zip"'

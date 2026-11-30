@@ -324,16 +324,16 @@ def personal_revision_transitions(reference_names):
     return transitions
 
 
-def can_take_sidebar_action(transition, user_roles, *, include_start=False):
+def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=False):
     next_state = transition["next_state"]
-    if next_state == c.ACK_PENDING:
-        return include_start and c.EDITOR in user_roles
+    if next_state in {c.ACK_PENDING, c.WITHDRAWN}:
+        return include_editor_actions and c.EDITOR in user_roles
     if next_state == c.ACK_COMPLETED:
         return c.ACKNOWLEDGER in user_roles
     return (
         c.APPROVER in user_roles
         and transition["action"] != c.REQUEST_REVIEW
-        and next_state not in {c.DRAFT, c.REGISTERED, c.SUBMITTED, c.WITHDRAWN}
+        and next_state not in {c.DRAFT, c.REGISTERED, c.SUBMITTED}
     )
 
 

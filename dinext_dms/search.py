@@ -19,6 +19,7 @@ REVISION_FIELDS = (
     "document_number",
     "source_version_id",
     "metadata_snapshot",
+    "current_field_values",
     "original_sha256",
     "sealed_at",
     "workflow_state",
@@ -74,7 +75,7 @@ def index_revision(revision_name):
     path = _index_path()
     path.mkdir(parents=True, mode=0o700, exist_ok=True)
     with FileLock(str(path / "index.lock"), timeout=5):
-        # Serialize publication and index updates in Document -> technical Version order.
+        # Serialize publication and indexing in Document -> Revision -> technical Version order.
         # Use locking reads so an earlier transaction snapshot cannot resurrect an old pointer.
         parent = frappe.db.get_value(
             c.DOCUMENT,
@@ -87,6 +88,9 @@ def index_revision(revision_name):
             not parent or parent.get(c.OWNER_FIELD) != c.PROVIDER
             or parent.is_deleted or parent.get(c.EFFECTIVE) != revision_name
         ):
+            return False
+        revision = frappe.db.get_value(c.REVISION, revision_name, REVISION_FIELDS, as_dict=True, for_update=True)
+        if not revision or not revision.sealed_at or not is_published_revision(revision):
             return False
         original = frappe.db.get_value(
             c.VERSION,

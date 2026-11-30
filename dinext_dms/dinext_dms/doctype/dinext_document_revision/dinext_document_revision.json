@@ -25,6 +25,7 @@
   "original_file",
   "original_sha256",
   "metadata_snapshot",
+  "current_field_values",
   "content_fingerprint",
   "ingest_key",
   "ingest_fingerprint",
@@ -185,6 +186,17 @@
    "hidden": 1,
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "current_field_values",
+   "label": "Current Revision Field Values",
+   "fieldtype": "Long Text",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "allow_on_submit": 1,
+   "ignore_xss_filter": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "content_fingerprint",

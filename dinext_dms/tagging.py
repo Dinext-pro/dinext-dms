@@ -11,7 +11,7 @@ from dinext_dms import constants as c
 from dinext_dms import rag_config
 from dinext_dms.access import revision_allowed
 from dinext_dms.document_fields import can_read_ocr
-from dinext_dms.revisions import is_published_revision, revision_text
+from dinext_dms.revisions import is_published_revision, revision_fields, revision_text
 
 _TAG = "Document Tag"
 _AUTO = "Auto (Machine Learning)"
@@ -99,7 +99,7 @@ def _effective_text(parent, revision, version, *, for_update=False):
     current = parent.get(c.EFFECTIVE)
     if parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or not current or (revision and current != revision):
         return None
-    record = frappe.get_doc(c.REVISION, current)
+    record = frappe.get_doc(c.REVISION, current, for_update=for_update)
     if (
         (version and record.source_version_id != version) or not record.sealed_at
         or not is_published_revision(record) or not can_read_ocr()
@@ -109,10 +109,10 @@ def _effective_text(parent, revision, version, *, for_update=False):
     source = frappe.db.get_value(
         c.VERSION,
         {"name": record.source_version_id, "document": parent.name, "file_checksum": record.original_sha256,
-         "original_id": record.original_file, "ocr_status": "Completed"},
-        ["ocr_content"], as_dict=True, for_update=for_update,
+         "original_id": record.original_file},
+        ["ocr_content", "ocr_status"], as_dict=True, for_update=for_update,
     )
-    if source:
+    if source and (source.ocr_status == "Completed" or "ocr_content" in revision_fields(record)):
         return current, revision_text(record, source.ocr_content)
     return None
 

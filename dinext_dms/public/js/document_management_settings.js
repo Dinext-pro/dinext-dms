@@ -1,9 +1,23 @@
 frappe.ui.form.on("Document Management Settings", {
-    refresh(frm) {
+    async refresh(frm) {
         frm.set_df_property(
             "ingestion_default_owner",
             "description",
             __("Select an enabled Dinext DMS editor with access to the ingestion category and a default company.")
         );
+        const rules = frm.fields_dict.custom_dinext_field_version_rules;
+        if (!rules) return;
+        const [fields] = await Promise.all([
+            frappe.call({
+                method: "dinext_dms.document_fields.get_field_version_choices",
+                type: "GET",
+            }).then(({ message }) => message),
+            frappe.model.with_doctype("Document"),
+        ]);
+        const options = fields.map(value => ({
+            value,
+            label: __(frappe.meta.get_docfield("Document", value)?.label || value, null, "Document"),
+        }));
+        rules.grid.update_docfield_property("fieldname", "options", ["", ...options]);
     },
 });

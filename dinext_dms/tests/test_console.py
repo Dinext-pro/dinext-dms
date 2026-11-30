@@ -516,3 +516,11 @@ class TestConsoleFilterDefaults(TestCase):
         for width in (None, True, "0.5", 0.29, 0.71, float("inf"), float("nan")):
             with self.subTest(width=width):
                 self.assertNotIn("sidebar_width", console._filters({"sidebar_width": width}))
+
+
+class TestSidebarWorkflowActions(TestCase):
+    def test_configured_withdrawal_is_an_editor_sidebar_action(self):
+        transition = {"action": "Recall for correction", "next_state": c.WITHDRAWN}
+        self.assertTrue(catalog.can_take_sidebar_action(transition, {c.EDITOR}, include_editor_actions=True))
+        self.assertFalse(catalog.can_take_sidebar_action(transition, {c.APPROVER}, include_editor_actions=True))
+        self.assertFalse(catalog.can_take_sidebar_action(transition, {c.EDITOR}))

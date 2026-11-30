@@ -87,7 +87,7 @@ def ingest(
         primary_doctype=primary_doctype,
         primary_name=primary_name,
         field_values=field_values,
-        carry_ocr=bool(reuse_revision),
+        ocr_source_revision=reuse_revision,
     )
     return catalog.revision_view(revision)
 

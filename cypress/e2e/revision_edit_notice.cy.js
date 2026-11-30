@@ -65,6 +65,20 @@ describe("Notice when editing a submitted DMS revision", () => {
 				cy.get("@submitted").its("name").should("eq", response.body.message.revision);
 			});
 
+			editTab("tab_ocr");
+			const ocr = sidebar + ' textarea[data-fieldname="ocr_content"]';
+			const correctedOcr = "DMS-LOCAL-DEMO corrected OCR";
+			cy.get(ocr).clear().type(correctedOcr).blur();
+			cy.get(notice).should("not.exist");
+			cy.get(action("save-edit")).click();
+			cy.wait("@saveDocument").then(({ response }) => {
+				expect(response.statusCode).to.eq(200);
+				cy.get("@submitted").its("name").should("eq", response.body.message.revision);
+			});
+			cy.get(tab("tab_ocr")).click();
+			cy.get(sidebar + ' [data-fieldname="ocr_content"] .control-value').should("contain.text", correctedOcr);
+			cy.get(picker).find("option").should("have.length", 1);
+
 			editTab("tab_notes");
 			cy.get(notice).should("not.exist");
 			cy.get(description).type("DMS-LOCAL-DEMO draft description");

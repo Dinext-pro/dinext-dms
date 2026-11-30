@@ -146,6 +146,7 @@ def ingest(
     import_fingerprint=None,
     field_values=None,
     carry_ocr=False,
+    ocr_source_revision=None,
 ):
     from dinext_dms.document_fields import prepare_ingest
 
@@ -180,7 +181,11 @@ def ingest(
         entered_fields = {key: value for key, value in field_values.items() if key not in {"review_date", "expiry_date"}}
     if entered_fields:
         details.append({"fields": entered_fields})
-    parameters = fingerprint(details)
+    original_parameters = fingerprint(details)
+    parameters = (
+        fingerprint([*details, {"ocr_source_revision": ocr_source_revision}])
+        if ocr_source_revision else original_parameters
+    )
     # Serialize retransmissions before allocating a second Document or blob.
     frappe.db.get_value("User", actor, "name", for_update=True)
     duplicate = frappe.db.get_value(c.REVISION, {"ingest_key": key}, "name", for_update=True)
@@ -192,7 +197,7 @@ def ingest(
         # accepting changed content, destination or metadata.
         legacy_details = details.copy()
         legacy_details[3] = previous.get("management_mode")
-        if previous.ingest_fingerprint not in {parameters, fingerprint(legacy_details)}:
+        if previous.ingest_fingerprint not in {parameters, original_parameters, fingerprint(legacy_details)}:
             frappe.throw(_("This request ID was already used for different document details."))
         return previous
 
@@ -200,7 +205,10 @@ def ingest(
         title=title, document=document, company=company, category=category,
         primary_doctype=primary_doctype, primary_name=primary_name,
     )
-    fields = prepare_ingest(parent, title, number, field_values, carry_ocr=carry_ocr)
+    fields = prepare_ingest(
+        parent, title, number, field_values, original_sha256=original_hash,
+        carry_ocr=carry_ocr, ocr_source_revision=ocr_source_revision,
+    )
     version = append_version(parent, filename, content)
     metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash, fields=fields)
     previous = frappe.get_all(

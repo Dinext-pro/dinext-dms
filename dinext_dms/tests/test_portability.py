@@ -96,6 +96,44 @@ class TestArchiveInspection(unittest.TestCase):
         self.assertEqual(entry["metadata"], {"title": "Sealed title", "expiry_date": "2028-02-29",
                                              "review_date": "2027-05-30"})
 
+    def test_download_rechecks_exported_field_access_and_rejects_legacy_pins(self):
+        from dinext_dms import document_fields
+
+        parent = frappe._dict(name="DOC-A")
+        rev = frappe._dict(
+            name="REV-1", document=parent.name, title="Sealed title", creation="2026-01-01",
+            sealed_at="2026-01-02", revision_number=1, original_sha256=hashlib.sha256(b"data").hexdigest(),
+            current_field_values='{"ocr_content":"private text"}',
+        )
+        visible = {"ocr_content": "private text"}
+        export_package = p.export_package.__wrapped__
+        download_package = p.download_package.__wrapped__
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(p, "_package_root", return_value=Path(directory)),
+            patch.object(p, "_actor", return_value="reader"),
+            patch.object(p, "_export_source", return_value=(parent, rev)),
+            patch.object(p, "read_original", return_value=("notice.txt", b"data")),
+            patch.object(document_fields, "managed_payload", return_value={"values": visible}),
+        ):
+            selection = [{"document": parent.name, "revision": rev.name}]
+            key = export_package(selection)["package_id"]
+            response = download_package(key)
+            with ZipFile(BytesIO(response.data)) as zf:
+                manifest = archive.read_archive_manifest(zf)
+            version, = manifest["documents"][0]["versions"]
+            self.assertEqual(version["document_fields"], visible)
+
+            visible.clear()
+            with self.assertRaises(frappe.PermissionError):
+                download_package(key)
+
+            with p._new_package("export") as (legacy_key, path, meta):
+                path.write_bytes(response.data)
+                meta["revisions"] = [[parent.name, rev.name, rev.original_sha256]]
+            with self.assertRaises(frappe.PermissionError):
+                download_package(legacy_key)
+
     def test_duplicate_and_unlisted_entries_fail(self):
         for extra in [("manifest.json", b"{}"), ("extra.txt", b"extra")]:
             with self.subTest(extra=extra[0]), package(extra=extra) as zf:

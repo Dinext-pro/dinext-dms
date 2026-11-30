@@ -184,7 +184,7 @@
 			async values => {
 				if (!selectedFiles.length && !values.reuse_original) return saveFiles(values);
 				const destination = existing
-					? { document: existing.name, reuse_original: Number(Boolean(values.reuse_original)) }
+					? { document: existing.name, reuse_revision: values.reuse_original ? reference?.name : undefined }
 					: { category: values.category, company: values.company };
 				const payload = await consoleRequest("get_creation_fields", destination);
 				if (!payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
@@ -484,7 +484,8 @@
 		<div v-if="currentRevision?.routing_error" class="dms-routing-error text-danger" role="status">
 			{{ currentRevision.routing_error }}
 		</div>
-		<div v-if="workflowActions.length || workflowHelpAvailable" class="dms-sidebar-workflow">
+		<div v-if="discardActions.length || workflowActions.length || workflowHelpAvailable" class="dms-sidebar-workflow">
+			${utilityButtons("discardActions")}
 			<div v-if="workflowActions.length > 2" class="dropup actions-btn-group">
 				<button type="button" class="btn btn-default dropdown-toggle"
 					data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" :disabled="busy">

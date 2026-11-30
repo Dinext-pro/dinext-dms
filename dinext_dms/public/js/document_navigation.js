@@ -47,8 +47,26 @@
 		window.location.replace(consoleRoute + "?" + params);
 	}
 
+	function bindReminderLinks() {
+		const eventName = "click.dinextDmsReminder";
+		const selector = ".dropdown-notifications a.notification-item[href]";
+		$("header").off(eventName, selector).on(eventName, selector, event => {
+			const link = event.currentTarget;
+			if (event.isDefaultPrevented() || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+				|| link.target || link.origin !== window.location.origin || link.pathname !== consoleRoute) return;
+			const params = new URLSearchParams(link.search);
+			if (!params.get("document") || !params.get("revision")) return;
+			// Desk's generic link handler drops the query and skips navigation to the current page.
+			event.preventDefault();
+			event.stopPropagation();
+			frappe.router.push_state(link.pathname + link.search + link.hash);
+		});
+	}
+
 	redirectLegacyRoute();
+	$(document).on("toolbar_setup.dinextDmsReminder", bindReminderLinks);
 	$(() => {
+		bindReminderLinks();
 		frappe.router.on("change", () => {
 			redirectLegacyRoute();
 			redirectLinkedFile();

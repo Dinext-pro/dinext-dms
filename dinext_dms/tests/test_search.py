@@ -119,3 +119,21 @@ class TestEffectiveSearch(TestCase):
         self.assertIsNone(self.search.revision_search_excerpt(
             self.search.TextQuery("page"), record, include_content=False
         ))
+
+    def test_ocr_correction_invalidates_old_index_entry_before_reindex(self):
+        record = self.revisions["REV-1"]
+        record.update(name="REV-1", original_file="original-one")
+        self.originals["original-one"].ocr_content = "obsolete sea freighter"
+        self.assertTrue(self.search.index_revision(record.name))
+        obsolete, = self.search.candidate_revisions("freighter", with_snapshot=True)
+
+        record.current_field_values = '{"ocr_content":"corrected railroad switch"}'
+        self.assertIsNone(self.search.revision_search_excerpt(
+            self.search.TextQuery("freighter"), record, include_content=True, candidate=obsolete
+        ))
+        self.assertIn("railroad switch", self.search.revision_search_excerpt(
+            self.search.TextQuery("railroad"), record, include_content=True
+        ))
+        self.assertTrue(self.search.index_revision(record.name))
+        self.assertEqual(self.search.candidate_revisions("freighter"), [])
+        self.assertEqual(len(self.search.candidate_revisions("railroad")), 1)

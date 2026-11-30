@@ -4,7 +4,7 @@ from frappe.model.document import Document
 
 from dinext_dms import constants as c
 from dinext_dms.access import permission_user
-from dinext_dms.revisions import publish_revision, standard_submit, validate_revision
+from dinext_dms.revisions import guard_current_fields, publish_revision, standard_submit, validate_revision
 
 
 class DinextDocumentRevision(Document):
@@ -28,6 +28,7 @@ class DinextDocumentRevision(Document):
         publish_revision(self)
 
     def before_update_after_submit(self):
+        guard_current_fields(self)
         if self.has_value_changed(c.ACK_STATE) and not frappe.flags.in_dinext_workflow_finalization:
             frappe.throw(_("Use a Workflow action to change acknowledgment state."), frappe.PermissionError)
 

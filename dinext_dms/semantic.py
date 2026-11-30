@@ -15,6 +15,7 @@ from document_management.frappe_document_management.rag.chunking import chunk_pa
 from dinext_dms import catalog, constants as c
 from dinext_dms.access import document_allowed, revision_allowed
 from dinext_dms.document_fields import can_read_ocr
+from dinext_dms.identity import fingerprint
 from dinext_dms.revisions import is_published_revision, revision_text
 from dinext_dms.rag_config import configured, embed, get_config
 from dinext_dms.storage import version_content
@@ -67,8 +68,12 @@ def _signature(config):
                        config.chunk_size, config.chunk_overlap])
 
 
+def _text_snapshot(record, extracted):
+    return fingerprint([record.title, revision_text(record, extracted)])
+
+
 def binding(document, revision, *, effective):
-    """Resolve immutable content identity and apply the calling user's exact revision policy."""
+    """Resolve the current OCR projection and apply exact revision access."""
     try:
         parent = frappe.get_doc(c.DOCUMENT, document)
         record = frappe.get_doc(c.REVISION, revision)
@@ -83,13 +88,17 @@ def binding(document, revision, *, effective):
         return None
     version = frappe.db.get_value(
         c.VERSION, {"name": record.source_version_id, "document": document},
-        ["file_checksum", "original_id"], as_dict=True,
+        ["file_checksum", "original_id", "ocr_content"], as_dict=True,
     )
     if (not version or not record.original_sha256 or version.file_checksum != record.original_sha256
             or version.original_id != record.original_file):
         return None
-    return {"document": document, "revision": revision, "sha": record.original_sha256,
-            "effective": effective, "title": record.title, "version": record.revision_number}
+    return {
+        "document": document, "revision": revision, "sha": record.original_sha256,
+        "effective": effective, "title": record.title, "version": record.revision_number,
+        "text_snapshot": _text_snapshot(record, version.ocr_content),
+        "ocr_corrected": "ocr_content" in (frappe.parse_json(record.current_field_values) or {}),
+    }
 
 
 def _is_effective(parent, record):
@@ -98,7 +107,11 @@ def _is_effective(parent, record):
 
 def readable(source):
     current = binding(source["document"], source["revision"], effective=source["effective"])
-    return bool(current and current["sha"] == source["sha"])
+    if not current or current["sha"] != source["sha"]:
+        return False
+    if "text_snapshot" in source:
+        return current["text_snapshot"] == source["text_snapshot"]
+    return not current["ocr_corrected"]
 
 
 def _refresh_reads():
@@ -118,7 +131,10 @@ def _require_sources(sources):
 
 def _encode(record, config, source, exact=None):
     exact = exact or version_content(record.document, record.source_version_id)
-    if exact["checksum"] != record.original_sha256:
+    if (
+        exact["checksum"] != record.original_sha256
+        or _text_snapshot(record, exact["text"]) != source["text_snapshot"]
+    ):
         return []
     text = revision_text(record, exact["text"])
     chunks = chunk_pages(text.split("\f"), config.chunk_size, config.chunk_overlap)
@@ -148,14 +164,16 @@ def index_revision(revision_name):
     # Confirm the OCR snapshot also matches: the same revision may finish OCR mid-job.
     # Current locking read also serializes concurrent publication and OCR index jobs.
     parent = frappe.get_doc(c.DOCUMENT, record.document, for_update=True)
+    record = frappe.get_doc(c.REVISION, record.name, for_update=True)
     if parent.is_deleted or not _is_effective(parent, record) or parent.get(c.OWNER_FIELD) != c.PROVIDER:
         return False
     version = frappe.db.get_value(c.VERSION, {"name": record.source_version_id, "document": record.document},
                                   ["original_id", "file_checksum", "ocr_content"], as_dict=True, for_update=True)
     if (not version or version.original_id != record.original_file or version.file_checksum != record.original_sha256
-            or (version.ocr_content or "") != original["text"]):
+            or _text_snapshot(record, version.ocr_content) != source["text_snapshot"]):
         return False
-    key = (frappe.local.site, record.document, record.name, record.original_sha256, _signature(config))
+    signature = _signature(config) + ":" + source["text_snapshot"]
+    key = (frappe.local.site, record.document, record.name, record.original_sha256, signature)
     with closing(_index()) as db, db:
         db.execute("DELETE FROM chunks WHERE site=? AND document=?", key[:2])
         db.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?)", [key + row for row in rows])
@@ -196,10 +214,13 @@ def _rows(sources, config):
     with closing(_index()) as db:
         for source in sources:
             if source["effective"]:
+                current_signature = signature + ":" + source["text_snapshot"]
+                legacy_signature = None if source["ocr_corrected"] else signature
                 entries = db.execute(
                     "SELECT position,page,content,vector FROM chunks "
-                    "WHERE site=? AND document=? AND revision=? AND sha=? AND signature=?",
-                    (frappe.local.site, source["document"], source["revision"], source["sha"], signature),
+                    "WHERE site=? AND document=? AND revision=? AND sha=? AND signature IN (?,?)",
+                    (frappe.local.site, source["document"], source["revision"], source["sha"],
+                     current_signature, legacy_signature),
                 )
             else:
                 # A pinned working or historical version lives in this request only.
@@ -228,6 +249,8 @@ def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_
     scored.sort(key=lambda row: row["score"], reverse=True)
     selected = []
     seen = set()
+    if scored:
+        _refresh_reads()
     for row in scored:
         if distinct and row["revision"] in seen:
             continue

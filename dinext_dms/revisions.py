@@ -16,8 +16,8 @@ _WRITE = ContextVar("dinext_dms_revision_write", default=False)
 
 
 @contextmanager
-def allow_revision_write(*, edit_draft=False):
-    token = _WRITE.set("draft" if edit_draft else True)
+def allow_revision_write(*, mode="lifecycle"):
+    token = _WRITE.set(mode)
     try:
         yield
     finally:
@@ -61,8 +61,48 @@ def snapshot_fields(revision):
     return dict(metadata.get("fields") or {})
 
 
+def revision_fields(revision):
+    """Return the displayed values without changing the evidence of approval."""
+    return {**snapshot_fields(revision), **_current_field_values(revision)}
+
+
+def _current_field_values(revision):
+    return dict(frappe.parse_json(revision.get("current_field_values")) or {})
+
+
 def revision_text(revision, extracted):
-    return snapshot_fields(revision).get("ocr_content", extracted) or ""
+    return revision_fields(revision).get("ocr_content", extracted) or ""
+
+
+def can_edit_current_fields(parent, revision):
+    return bool(
+        parent.get(c.EFFECTIVE) == revision.name and revision.sealed_at and is_published_revision(revision)
+    )
+
+
+def save_current_fields(parent, revision, fields):
+    """Update permitted mutable metadata after the caller locks and checks both records."""
+    if not can_edit_current_fields(parent, revision):
+        frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
+
+    revision.current_field_values = canonical_json({**_current_field_values(revision), **fields})
+    with allow_revision_write(mode="current_fields"):
+        revision.save(ignore_permissions=True)
+    revision.add_comment("Info", _("Updated fields in the current revision."))
+
+    if "ocr_content" in fields:
+        from dinext_dms.tagging import enqueue_effective_tags
+
+        enqueue_effective_tags(parent.name, revision=revision.name)
+        frappe.db.after_commit.add(partial(_enqueue_index_update, revision.name))
+
+
+def guard_current_fields(revision):
+    """Protect the field even through the native update-after-submit entry point."""
+    before = revision.get_doc_before_save()
+    previous = before.get("current_field_values") if before else None
+    if (revision.get("current_field_values") or "") != (previous or "") and _WRITE.get() != "current_fields":
+        frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
 
 
 def write_snapshot(parent, revision, fields):
@@ -109,6 +149,7 @@ def is_published_revision(revision):
 
 
 def validate_revision(revision):
+    guard_current_fields(revision)
     old = revision.get_doc_before_save()
     finalizing = bool(frappe.flags.in_dinext_workflow_finalization and old and old.review_requested)
     if not (_WRITE.get() or finalizing):

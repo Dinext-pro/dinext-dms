@@ -43,12 +43,17 @@ def _owned(session, *, lock=False):
     return row
 
 
+def _live_pin(pinned):
+    current = semantic.binding(pinned["document"], pinned["revision"], effective=False)
+    return current if current and current["sha"] == pinned["sha"] else None
+
+
 def _session_view(doc):
     scope = _read(doc.scope_data)
     pinned = scope.get("pinned")
     filters = scope["filters"].copy()
     if pinned:
-        if not semantic.readable(pinned):
+        if not _live_pin(pinned):
             return None
         filters["revision"] = pinned["revision"]
     if not related_records_allowed(parse_related_records(filters), frappe.session.user):
@@ -164,7 +169,10 @@ def ask_question(session: str, query: str):
     _visible_session(doc)
     previous_sources = _history(session, None)[1]
     if scope.get("pinned"):
-        previous_sources.append(scope["pinned"])
+        pinned = _live_pin(scope["pinned"])
+        if not pinned:
+            frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
+        previous_sources.append(pinned)
     question = _insert(session, "user", "Completed", {"text": query, "sources": _sources(previous_sources)})
     answer = _insert(session, "assistant", "Queued")
     scope.setdefault("title_question", question.name)
@@ -177,8 +185,11 @@ def ask_question(session: str, query: str):
 def _sources(rows):
     unique = {}
     for item in rows:
-        key = (item["document"], item["revision"], item["sha"], item["effective"])
-        unique[key] = dict(zip(("document", "revision", "sha", "effective"), key, strict=True))
+        fields = ("document", "revision", "sha", "effective")
+        if "text_snapshot" in item:
+            fields += ("text_snapshot",)
+        source = {field: item[field] for field in fields}
+        unique[tuple(source.values())] = source
     return list(unique.values())
 
 
@@ -220,7 +231,11 @@ def generate_answer(message, question_message, user):
         query = body["text"]
         scope = _read(doc.scope_data)
         limit = min(config.top_k, max(1, (config.context_size - 1500) // config.chunk_size))
-        chunks = semantic.retrieve(query, scope["filters"], pinned=scope["pinned"], limit=limit,
+        pinned = _live_pin(scope["pinned"]) if scope["pinned"] else None
+        if scope["pinned"] and not pinned:
+            _finish(message, "Cancelled")
+            return
+        chunks = semantic.retrieve(query, scope["filters"], pinned=pinned, limit=limit,
                                    question_sources=body["sources"])
         _fresh(user)
         history, previous_sources = _history(doc.name, question_message)
@@ -281,7 +296,8 @@ def rename_session(session: str, title: str):
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid conversation title."))
     scope = _read(doc.scope_data)
-    sources = [scope["pinned"]] if scope["pinned"] else []
+    pinned = _live_pin(scope["pinned"]) if scope["pinned"] else None
+    sources = [pinned] if pinned else []
     for row in _rows(session, limit=500, descending=True):
         if row.status == "Completed" and row.payload:
             body = _read(row.payload)
