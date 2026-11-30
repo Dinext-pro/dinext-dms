@@ -632,6 +632,7 @@ Invalid value for field {0}.,Недопустимое значение поля 
 The document changed. Reopen it before saving.,Документ изменился. Откройте его снова перед сохранением.
 Fill in {0}.,Заполните {0}.
 Save or cancel your changes.,Сохраните или отмените изменения
+Saving these changes will create a new draft revision.,При сохранении будет создана новая черновая редакция документа.
 Quick Upload,Быстрая загрузка
 Upload Document,Загрузка документа
 Upload & Save,Загрузить и сохранить

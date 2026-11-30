@@ -181,6 +181,16 @@
 
 	function mount(parent, meta, payload, options = {}) {
 		const { editing = false, withPreview = false, active, onTab, versions = [], openVersion } = options;
+		let onChanges = options.onChanges;
+		let changesFrame = null;
+
+		function notifyChanges() {
+			if (!onChanges || changesFrame !== null) return;
+			changesFrame = requestAnimationFrame(() => {
+				changesFrame = null;
+				onChanges?.(changes(false));
+			});
+		}
 		const fields = layoutFields(payload, editing, withPreview);
 		const name = "dms-local-" + frappe.utils.get_random(12);
 		const doc = { ...valuesForLayout(fields, payload.values, name), doctype, name, docstatus: 0 };
@@ -219,7 +229,7 @@
 			preparedScripts.add(meta);
 		}
 		form.refresh_field = name => layout.fields_dict[name]?.refresh();
-		form.dirty = () => {};
+		form.dirty = notifyChanges;
 		form.set_df_property = (field, key, value) => {
 			const control = layout.fields_dict[field];
 			if (control) {
@@ -235,7 +245,10 @@
 		if (editing) {
 			for (const df of fields) {
 				if (structures.has(df.fieldtype)) continue;
-				df.change = refreshDependencies;
+				df.change = () => {
+					refreshDependencies();
+					notifyChanges();
+				};
 			}
 		}
 		layout.make();
@@ -273,6 +286,7 @@
 		}
 		layout.activate(initialTab || visibleTabs[0]);
 		if (withPreview) showVersions(layout, versions, openVersion);
+		if (onChanges) layout.wrapper.on("input change", notifyChanges);
 
 		function changes(validate = true) {
 			refreshDependencies();
@@ -309,6 +323,8 @@
 			changes,
 			hasChanges: () => Object.keys(changes(false)).length > 0,
 			destroy() {
+				onChanges = null;
+				if (changesFrame !== null) cancelAnimationFrame(changesFrame);
 				for (const control of layout.fields_list) control.datepicker?.destroy?.();
 				for (const field of fields) {
 					if (!frappe.model.table_fields.includes(field.fieldtype)) continue;

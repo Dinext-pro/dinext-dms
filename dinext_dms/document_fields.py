@@ -175,11 +175,15 @@ def stamp(parent, revision=None):
     return fingerprint([str(parent.modified), str(revision.modified) if revision else None])
 
 
+def _can_start_working_revision(parent, revision):
+    return parent.get(c.EFFECTIVE) == revision.name and not parent.get(c.WORKING)
+
+
 def can_change_revision(parent, revision):
     return bool(
         not revision.sealed_at and not revision.docstatus and not revision.review_requested
         and revision.workflow_state == c.DRAFT and parent.get(c.WORKING) == revision.name
-        or parent.get(c.EFFECTIVE) == revision.name and not parent.get(c.WORKING)
+        or _can_start_working_revision(parent, revision)
     )
 
 
@@ -190,16 +194,20 @@ def managed_payload(parent, revision):
     fields = _fields(parent, rules, "read")
     editable = {}
     if document_allowed(parent, user, "edit"):
+        can_edit_revision = can_change_revision(parent, revision)
         editable = {
             key: df for key, df in _fields(parent, rules, "write").items()
-            if key in fields and _table_editable(df, "write")
-            and (key in SHARED_FIELDS or can_change_revision(parent, revision))
+            if key in fields and _table_editable(df, "write") and (key in SHARED_FIELDS or can_edit_revision)
         }
     values = _revision_values(parent, revision, {
         key: parent.get(key) for key in SHARED_FIELDS | READ_ONLY if key in fields
     })
     values["versions"] = []
-    return _shape(fields, rules, editable, values, stamp=stamp(parent, revision))
+    payload = _shape(fields, rules, editable, values, stamp=stamp(parent, revision))
+    payload["new_revision_fields"] = (
+        [key for key in editable if key not in SHARED_FIELDS] if _can_start_working_revision(parent, revision) else []
+    )
+    return payload
 
 
 def standalone_payload(document, version_name=None):

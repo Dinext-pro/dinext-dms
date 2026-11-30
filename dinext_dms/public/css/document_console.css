@@ -691,6 +691,11 @@
 	font-weight: 600;
 }
 
+.dms-inline-edit-notice.dms-new-revision-notice {
+	border-inline-start-color: var(--alert-text-info);
+	background-color: var(--alert-bg-info);
+}
+
 .dms-document-editor .modal-dialog {
 	max-width: min(960px, calc(100vw - 24px));
 }

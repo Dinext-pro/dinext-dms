@@ -398,6 +398,7 @@
 		const editSession = Vue.shallowRef(null);
 		const savingEdit = ref(false);
 		const showEditWarning = ref(false);
+		const showDraftCreationNotice = ref(false);
 		const standalone = Vue.shallowRef(null);
 		const activeTab = ref("dms_preview");
 		const layoutAPI = frappe.dinext_dms.documentLayout;
@@ -742,6 +743,7 @@
 		function endEdit() {
 			editSession.value = null;
 			showEditWarning.value = false;
+			showDraftCreationNotice.value = false;
 		}
 
 		function canLeaveEditor() {
@@ -1445,9 +1447,21 @@
 							try {
 								const meta = await layoutAPI.metadata();
 								if (current !== building) return;
+								const revisionFields = session?.payload.new_revision_fields;
+								const onChanges = revisionFields?.length ? changes => {
+									if (editSession.value !== session) return;
+									showDraftCreationNotice.value = revisionFields.some(key => {
+										if (!Object.hasOwn(changes, key)) return false;
+										if (key === "title" || key === "document_code") {
+											// Saving trims the title and document number before deciding on a new revision.
+											return (changes[key] || "").trim() !== (payload.values[key] || "");
+										}
+										return true;
+									});
+								} : undefined;
 								mounted = layoutAPI.mount(host, meta, payload, {
 									editing: Boolean(session), withPreview: true, active: activeTab.value, onTab: setActiveTab,
-									versions: versionItems.value, openVersion: selectRevision,
+									versions: versionItems.value, openVersion: selectRevision, onChanges,
 								});
 								cardLayout.value = mounted;
 								detailsHost.value = mounted.detailsHost;
@@ -1492,6 +1506,9 @@
 				`, { document: selected_doc }),
 				sidebar_actions: component(`
 					<div v-if="editSession" class="dms-sidebar-utilities dms-inline-edit-actions">
+						<span v-if="showDraftCreationNotice" class="dms-inline-edit-notice dms-new-revision-notice" role="status">
+							{{ __("Saving these changes will create a new draft revision.") }}
+						</span>
 						<span v-if="showEditWarning" class="dms-inline-edit-notice" role="status">{{ __("Save or cancel your changes.") }}</span>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
 							:disabled="savingEdit" @click="endEdit">{{ __("Cancel") }}</button>
@@ -1499,7 +1516,7 @@
 							:disabled="savingEdit || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
 					</div>
 					<template v-else>${card.actionTemplate}</template>
-				`, { editSession, savingEdit, showEditWarning, cardLayout, saveEdits, endEdit,
+				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, endEdit,
 					currentRevision, workflowActions, utilityActions, edgeActions, busy, runAction,
 					workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),
 			},
