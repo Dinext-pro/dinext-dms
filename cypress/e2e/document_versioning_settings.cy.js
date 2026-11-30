@@ -45,7 +45,9 @@ describe("Document Management Settings field versioning", () => {
 			const fields = win.cur_frm.fields_dict[rules].grid.docfields;
 			const options = fields.find(df => df.fieldname === "fieldname")?.options;
 			expect(options).to.deep.include({ value: "description", label: "Description" });
+			expect(options).to.deep.include({ value: "*", label: "All Other Fields" });
 		});
+		cy.get(table).contains("All Other Fields").should("be.visible");
 		settingsForm().then((win) => {
 			const rows = win.cur_frm.doc[rules] || [];
 			const previous = rows.find(rule => rule.fieldname === "description");

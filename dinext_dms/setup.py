@@ -5,7 +5,13 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
 from dinext_dms import constants as c
-from dinext_dms.document_fields import FIELD_RULE, FIELD_RULES, FIELD_VERSION_RULE, FIELD_VERSION_RULES
+from dinext_dms.document_fields import (
+    DEFAULT_FIELD_VERSION_RULE,
+    FIELD_RULE,
+    FIELD_RULES,
+    FIELD_VERSION_RULE,
+    FIELD_VERSION_RULES,
+)
 from dinext_dms.navigation import configure_navigation
 
 
@@ -48,7 +54,7 @@ def configure():
             _field(
                 FIELD_VERSION_RULES, "Document Field Versioning", "Table", options=FIELD_VERSION_RULE,
                 insert_after="custom_dinext_field_version_section", hidden=0, read_only=0,
-                description="Fields without a rule create a new revision. OCR Content can be edited in the current revision by default.",
+                description="Use the All Other Fields rule for fields without a specific rule.",
             ),
         ],
         c.CATEGORY: [
@@ -63,6 +69,7 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    configure_field_versioning()
     _set_document_layout_defaults()
     configure_document_states()
     from dinext_dms.sharing import configure as configure_sharing
@@ -71,6 +78,20 @@ def configure():
     configure_navigation()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def configure_field_versioning():
+    """Initialize the settings table once, preserving any existing field-specific rules."""
+    settings = frappe.get_doc(c.SETTINGS, c.SETTINGS, for_update=True)
+    configured = {row.fieldname for row in settings.get(FIELD_VERSION_RULES)}
+    if DEFAULT_FIELD_VERSION_RULE in configured:
+        return
+
+    defaults = frappe.get_file_json(frappe.get_app_path("dinext_dms", "defaults", "field_versioning.json"))
+    for rule in defaults:
+        if rule["fieldname"] not in configured:
+            settings.append(FIELD_VERSION_RULES, rule).insert(ignore_permissions=True)
+    frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
 
 
 def _set_document_layout_defaults():

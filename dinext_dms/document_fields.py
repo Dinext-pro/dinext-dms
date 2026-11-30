@@ -15,6 +15,7 @@ FIELD_RULES = "custom_dinext_field_rules"
 FIELD_RULE = "Dinext DMS Category Field Rule"
 FIELD_VERSION_RULES = "custom_dinext_field_version_rules"
 FIELD_VERSION_RULE = "Dinext DMS Field Version Rule"
+DEFAULT_FIELD_VERSION_RULE = "*"
 NEW_REVISION = "New Revision"
 CURRENT_REVISION = "Current Revision"
 ACCESS_FIELDS = {"only_me", "roles_with_access", "departments_with_access"}
@@ -55,14 +56,14 @@ def _version_choice_fields():
 @frappe.whitelist(methods=["GET"])
 def get_field_version_choices():
     frappe.has_permission(c.SETTINGS, "read", throw=True)
-    return sorted(_version_choice_fields())
+    return [DEFAULT_FIELD_VERSION_RULE, *sorted(_version_choice_fields())]
 
 
 def validate_version_settings(settings, method=None):
-    rows = settings.get(FIELD_VERSION_RULES) or ()
-    if not rows:
+    if not settings.meta.has_field(FIELD_VERSION_RULES):
         return
-    choices = _version_choice_fields()
+    rows = settings.get(FIELD_VERSION_RULES) or ()
+    choices = _version_choice_fields() | {DEFAULT_FIELD_VERSION_RULE}
     seen = set()
     for row in rows:
         if row.fieldname not in choices or row.fieldname in seen:
@@ -70,13 +71,17 @@ def validate_version_settings(settings, method=None):
         if row.mode not in {NEW_REVISION, CURRENT_REVISION}:
             frappe.throw(_("Choose a valid versioning mode."))
         seen.add(row.fieldname)
+    if DEFAULT_FIELD_VERSION_RULE not in seen:
+        frappe.throw(_("Set a versioning rule for all other fields."))
 
 
 def _current_revision_fields(*, lock=False):
     settings = frappe.get_doc(c.SETTINGS, c.SETTINGS, for_update=lock)
-    rules = {"ocr_content": CURRENT_REVISION}
-    rules.update((row.fieldname, row.mode) for row in settings.get(FIELD_VERSION_RULES) or ())
-    return {field for field, mode in rules.items() if mode == CURRENT_REVISION}
+    rules = {row.fieldname: row.mode for row in settings.get(FIELD_VERSION_RULES) or ()}
+    default_mode = rules.get(DEFAULT_FIELD_VERSION_RULE)
+    if default_mode not in {NEW_REVISION, CURRENT_REVISION}:
+        frappe.throw(_("Set a versioning rule for all other fields."))
+    return {field for field in _version_choice_fields() if rules.get(field, default_mode) == CURRENT_REVISION}
 
 
 def _rules(category):

@@ -97,12 +97,27 @@ class TestDocumentFields(FrappeTestCase):
 
     def test_field_version_rule_changes_future_saves_only(self):
         from dinext_dms.document_fields import FIELD_VERSION_RULES
+        from dinext_dms.setup import configure_field_versioning
 
         document = self.v1.document
         initial = console.get_revision_fields(document, self.v1.name)
         frappe.set_user("Administrator")
         settings = frappe.get_doc(c.SETTINGS)
-        settings.set(FIELD_VERSION_RULES, [{"fieldname": "description", "mode": "Current Revision"}])
+        original_rules = [
+            {"fieldname": row.fieldname, "mode": row.mode} for row in settings.get(FIELD_VERSION_RULES)
+        ]
+
+        def restore_rules():
+            frappe.set_user("Administrator")
+            settings.reload()
+            settings.set(FIELD_VERSION_RULES, original_rules)
+            settings.save()
+
+        self.addCleanup(restore_rules)
+        settings.set(FIELD_VERSION_RULES, [
+            {"fieldname": "*", "mode": "Current Revision"},
+            {"fieldname": "ocr_content", "mode": "New Revision"},
+        ])
         settings.save()
         frappe.set_user(AUTHOR)
         changes = {"description": "<p>Corrected effective description</p>"}
@@ -111,17 +126,23 @@ class TestDocumentFields(FrappeTestCase):
 
         effective = console.get_revision_fields(document, self.v1.name)
         self.assertNotIn("description", effective["new_revision_fields"])
+        self.assertIn("title", effective["new_revision_fields"])
+        self.assertIn("ocr_content", effective["new_revision_fields"])
         self.assertEqual(console.edit_document(document, self.v1.name, changes,
                                                expected=effective["stamp"])["revision"], self.v1.name)
 
         frappe.set_user("Administrator")
         settings.reload()
-        settings.set(FIELD_VERSION_RULES, [])
+        settings.set(FIELD_VERSION_RULES, [{"fieldname": "*", "mode": "New Revision"}])
         settings.save()
+        configure_field_versioning()
+        configured = settings.reload().get(FIELD_VERSION_RULES)
+        self.assertEqual([(row.fieldname, row.mode) for row in configured], [("*", "New Revision")])
         frappe.set_user(AUTHOR)
         effective = console.get_revision_fields(document, self.v1.name)
         self.assertEqual(effective["values"]["description"], changes["description"])
         self.assertIn("description", effective["new_revision_fields"])
+        self.assertIn("ocr_content", effective["new_revision_fields"])
         updated = console.edit_document(document, self.v1.name, {"description": "<p>Versioned edit</p>"},
                                         expected=effective["stamp"])
         self.assertNotEqual(updated["revision"], self.v1.name)

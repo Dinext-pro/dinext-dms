@@ -16,7 +16,9 @@ frappe.ui.form.on("Document Management Settings", {
         ]);
         const options = fields.map(value => ({
             value,
-            label: __(frappe.meta.get_docfield("Document", value)?.label || value, null, "Document"),
+            label: value === "*"
+                ? __("All Other Fields")
+                : __(frappe.meta.get_docfield("Document", value)?.label || value, null, "Document"),
         }));
         rules.grid.update_docfield_property("fieldname", "options", ["", ...options]);
     },

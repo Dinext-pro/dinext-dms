@@ -656,7 +656,9 @@ Evidence must refer to a published revision.,Подтверждающая свя
 Document Field Versioning,Версионирование полей
 Versioning Mode,Режим версионирования
 Current Revision,Текущая редакция
-Fields without a rule create a new revision. OCR Content can be edited in the current revision by default.,"Если для поля нет правила, изменение создаёт новую редакцию. По умолчанию распознанный текст можно править в текущей редакции."
+All Other Fields,Остальные поля
+Use the All Other Fields rule for fields without a specific rule.,"Правило «Остальные поля» применяется, если для поля нет отдельного правила."
+Set a versioning rule for all other fields.,Задайте правило версионирования для остальных полей.
 Choose one versioning rule per supported Document field.,Выберите одно правило версионирования для каждого поддерживаемого поля документа.
 Choose a valid versioning mode.,Выберите режим версионирования.
 Updated fields in the current revision.,Поля обновлены в текущей редакции.

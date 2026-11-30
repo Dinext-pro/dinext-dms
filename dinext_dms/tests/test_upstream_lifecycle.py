@@ -205,13 +205,15 @@ class TestLifecyclePermissions(TestCase):
             patch.object(frappe, "local", SimpleNamespace(flags=frappe._dict(in_test=True))),
             patch.object(frappe, "get_doc", side_effect=[data, revision]),
             patch.object(lifecycle, "require_document") as allow,
+            patch.object(document_fields, "stamp", return_value="revision-stamp") as read_stamp,
             patch.object(document_fields, "edit_managed") as edit,
         ):
             result = lifecycle.set_document_dates(data.name, "", "2027-02-02")
         dates = {"expiry_date": None, "review_date": "2027-02-02"}
         allow.assert_called_once_with(data, "edit")
         self.assertEqual(result, {"document": data.name, **dates})
-        self.assertEqual(edit.call_args.args, (data.name, revision.name, dates, document_fields.stamp(data, revision)))
+        read_stamp.assert_called_once_with(data, revision)
+        self.assertEqual(edit.call_args.args, (data.name, revision.name, dates, "revision-stamp"))
 
     def test_scheduler_omits_denied_owners_and_sends_each_allowed_reminder_once(self):
         from document_management.frappe_document_management.utils import archive_lifecycle as reminders
