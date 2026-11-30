@@ -62,13 +62,16 @@ describe("DMS sidebar revision exit and states", () => {
 		checkWithdrawn(withdrawal);
 	});
 
-	it("discards from the left action group and keeps the draft in history as Withdrawn", () => {
+	it("discards from the labeled button after Submit and keeps the draft in history", () => {
 		const { discard } = exitFixture();
 		loginDeskSession(editor);
 		cy.viewport(1440, 900);
 		cy.intercept("POST", "**/api/method/dinext_dms.api.discard_draft").as("discard");
 		open(discard.document, discard.revision);
-		cy.get(sidebar + ' .dms-sidebar-workflow [data-action="discard"]').should("be.visible").click();
+		cy.get(sidebar + ' .dms-sidebar-workflow [data-action="submit"]').should("be.visible")
+			.next('[data-action="discard"]').should("be.visible").and("contain.text", "Discard Draft")
+			.find("i.fa-trash").should("be.visible");
+		cy.get(action("discard")).click();
 		cy.contains(".modal.show", "Discard this working revision?").contains("button", /^Yes$/).click();
 		cy.wait("@discard").its("response.statusCode").should("eq", 200);
 		checkWithdrawn(discard);

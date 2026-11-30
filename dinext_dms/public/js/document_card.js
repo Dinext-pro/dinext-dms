@@ -485,7 +485,6 @@
 			{{ currentRevision.routing_error }}
 		</div>
 		<div v-if="discardActions.length || workflowActions.length || workflowHelpAvailable" class="dms-sidebar-workflow">
-			${utilityButtons("discardActions")}
 			<div v-if="workflowActions.length > 2" class="dropup actions-btn-group">
 				<button type="button" class="btn btn-default dropdown-toggle"
 					data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" :disabled="busy">
@@ -502,6 +501,14 @@
 					type="button" class="btn btn-default" :aria-label="action.label"
 					:disabled="busy" @click="runAction(action.run)" v-html="action.html"></button>
 			</template>
+			<button v-for="action in discardActions" :key="action.key" type="button" class="btn btn-default"
+				:data-action="action.key" :title="action.label" :aria-label="action.label"
+				:disabled="busy" @click="runAction(action.run)">
+				<span class="dinext-workflow-transition">
+					<i class="fa" :class="action.icon" aria-hidden="true"></i>
+					{{ action.label }}
+				</span>
+			</button>
 			<button v-if="workflowHelpAvailable" type="button" class="btn btn-default dms-icon-btn"
 				data-action="workflow-help" :aria-label="__('Help')" :title="__('Help')"
 				:disabled="busy" @click="runAction(openWorkflowHelp)" v-html="workflowHelpIcon"></button>
