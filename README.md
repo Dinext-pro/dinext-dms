@@ -50,6 +50,14 @@ Use the `yc.ai.foundationModels.execute` scope for the API key. With **OpenAI Co
 
 Use the standard context, chunking, retrieval, timeout and rate limit fields to tune search and chat. Newly published revisions enter the index automatically. For existing revisions or after changing the embedding model, chunk size or overlap, run `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. This sends text from effective DMS revisions to AI Studio.
 
+## Automatic document tags
+
+Set **Matching Algorithm** on an active **Document Tag**. **None** leaves the tag for manual assignment. **Any word** and **All words** look for one or all of the space-separated substrings. **Exact match** looks for the complete phrase within the text. **Regular expression** applies the stored pattern. Text matching ignores case.
+
+For **Auto (Machine Learning)**, give the tag a name that describes a document topic or type, such as *Payment invoice*. The configured Yandex AI Studio chat model classifies a limited excerpt of OCR text by the names of active tags. Dinext uses the existing chat settings above.
+
+Tags are added after OCR on the current document. For a Dinext revision, the job runs after both OCR and publication have completed. Existing tags are kept. Use **Reprocess OCR** on a published revision to apply new rules to that document.
+
 ## Backup and restore
 
 Pause document writes, the scheduler and workers while capturing the backup. From the bench directory, create a full Frappe backup with `bench --site "$site" backup --with-files --ignore-backup-conf`. Save the database, public and private file archives, configuration and encryption keys. Record the installed app SHAs with the backup.

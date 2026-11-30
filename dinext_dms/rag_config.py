@@ -1,5 +1,6 @@
 """Use Document Management Settings with the OpenAI-compatible API of Yandex AI Studio."""
 
+import json
 import os
 import re
 from contextlib import contextmanager
@@ -154,3 +155,18 @@ def complete(messages, config):
     if not answer.strip():
         raise RuntimeError(_("Yandex Cloud AI Studio could not complete the request."))
     return answer
+
+
+def complete_json(messages, config, *, schema, max_tokens):
+    with _client(config) as client:
+        response = client.chat.completions.create(
+            model=config.chat_model,
+            messages=messages,
+            stream=False,
+            temperature=0,
+            max_tokens=max_tokens,
+            response_format={"type": "json_schema", "json_schema": schema},
+        )
+    if not response.choices or response.choices[0].finish_reason != "stop":
+        raise RuntimeError(_("Yandex Cloud AI Studio could not complete the request."))
+    return json.loads(response.choices[0].message.content or "")

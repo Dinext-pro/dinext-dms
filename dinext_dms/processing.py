@@ -126,6 +126,7 @@ def _process_original(file_name, content):
 
 def process_version(document, version_name):
     from dinext_dms.search import index_processed_version
+    from dinext_dms.tagging import enqueue_effective_tags
 
     try:
         values = _job_fields(document, version_name)
@@ -167,6 +168,8 @@ def process_version(document, version_name):
             frappe.logger("dinext_dms").warning("Could not write preview for version %s", version_name, exc_info=True)
             result = dict(_FAILURE)
     frappe.db.set_value(c.VERSION, version_name, {**result, "lease": None, "processing_started_at": None})
+    if result["ocr_status"] == "Completed":
+        enqueue_effective_tags(document, version=version_name)
     frappe.db.commit()
     if result["ocr_status"] == "Completed":
         index_processed_version(document, version_name)

@@ -40,6 +40,11 @@ class TestYandexProvider(TestCase):
             self.calls.append((str(request.url), dict(request.headers), json.loads(request.content)))
             if request.url.path.endswith("/embeddings"):
                 return httpx.Response(200, json={"data": [{"index": 0, "embedding": [3.0, 4.0]}]})
+            if self.calls[-1][2].get("response_format"):
+                return httpx.Response(200, json={"choices": [{
+                    "index": 0, "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": '{"tag_1": true}'},
+                }]})
             body = {"choices": [{"index": 0, "delta": {"content": "Synthetic"}}]}
             usage = {"choices": [], "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}}
             events = f"data: {json.dumps(body)}\n\ndata: {json.dumps(usage)}\n\ndata: [DONE]\n\n"
@@ -71,6 +76,22 @@ class TestYandexProvider(TestCase):
             self.assertEqual(headers["x-data-logging-enabled"], "false")
             self.assertIsInstance(data["input"], str)
             self.assertEqual(data["encoding_format"], "float")
+
+    def test_classification_reuses_configured_yandex_chat_transport(self):
+        schema = {"name": "document_tags", "schema": {
+            "type": "object", "properties": {"tag_1": {"type": "boolean"}},
+            "required": ["tag_1"], "additionalProperties": False,
+        }}
+        result = rag_config.complete_json(
+            [{"role": "user", "content": "Synthetic document"}], self.config,
+            schema=schema, max_tokens=128,
+        )
+        self.assertEqual(result, {"tag_1": True})
+        url, headers, data = self.calls[-1]
+        self.assertEqual(url, rag_config.ENDPOINT + "/chat/completions")
+        self.assertEqual(headers["x-data-logging-enabled"], "false")
+        self.assertEqual(data["model"], self.config.chat_model)
+        self.assertEqual(data["response_format"], {"type": "json_schema", "json_schema": schema})
 
     def test_embedding_stops_before_revoked_chunk_is_sent(self):
         def authorize():

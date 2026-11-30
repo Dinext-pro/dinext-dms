@@ -199,6 +199,9 @@ def publish_revision(revision):
         )
     frappe.db.set_value(c.DOCUMENT, parent.name, updates)
     if updates.get(c.EFFECTIVE):
+        from dinext_dms.tagging import enqueue_effective_tags
+
+        enqueue_effective_tags(parent.name, revision=revision.name)
         frappe.db.after_commit.add(partial(_enqueue_index_update, revision.name))
 
 

@@ -107,6 +107,7 @@ document_management_guest_share_resolver = {"dinext_dms": "dinext_dms.sharing.re
 after_request = [
     "document_management.frappe_document_management.utils.document_sharing.set_guest_share_page_headers",
 ]
+after_job = ["dinext_dms.tagging.after_ocr_job"]
 scheduler_events = {
     "hourly": ["dinext_dms.portability.cleanup_expired_packages", "dinext_dms.processing.recover_stale_versions"],
 }
