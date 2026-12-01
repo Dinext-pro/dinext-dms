@@ -70,6 +70,39 @@ class TestConsole(FrappeTestCase):
         self.assertIsNot(access.check_target("Project", project, user="Administrator"), previous)
         self.assertIsNone(access.check_target("Project", project, user="Administrator", creation="2000-01-01"))
 
+    def test_list_and_sidebar_reuse_loaded_documents_during_permission_checks(self):
+        project = seed_attachment_project("DMS Console scoped card " + frappe.generate_hash(length=10))
+        frappe.share.add("Project", project, READER, read=1)
+        revision = self.make_document(project=project)
+        frappe.set_user(READER)
+        for method, kwargs in (
+            (console.list_documents, {"filters": {"query": revision.document}}),
+            (console.open_document, {"document": revision.document, "sidebar": 1}),
+        ):
+            with self.subTest(method=method.__name__), patch.object(frappe, "get_doc", wraps=frappe.get_doc) as load:
+                result = method(**kwargs)
+                if "items" in result:
+                    self.assertEqual([row["name"] for row in result["items"]], [revision.name])
+                else:
+                    self.assertEqual(result["selected_revision"], revision.name)
+                for doctype, name in ((c.DOCUMENT, revision.document), ("Project", project)):
+                    reads = [call for call in load.call_args_list if call.args[:2] == (doctype, name)]
+                    self.assertEqual(len(reads), 1, doctype)
+
+    def test_catalog_search_reads_current_ocr_without_loading_unmatched_cards(self):
+        tag = self.make_tag()
+        matching, other = [self.make_document() for _ in range(2)]
+        for revision in (matching, other):
+            console.update_tags(revision.document, add=[tag])
+        phrase = '"Synthetic railroad inspection"'
+        frappe.db.set_value(c.VERSION, matching.source_version_id, "ocr_content", phrase.strip('"'))
+        frappe.set_user(READER)
+        with patch.object(frappe, "get_doc", wraps=frappe.get_doc) as load:
+            result = console.list_documents({"query": phrase, "tags": [tag]})
+        self.assertEqual([(row["name"], row["snippet"]) for row in result["items"]],
+                         [(matching.name, phrase.strip('"'))])
+        self.assertFalse(any(call.args[:2] == (c.DOCUMENT, other.document) for call in load.call_args_list))
+
     def test_related_filter_and_form_menu_follow_the_same_visible_records(self):
         project = seed_attachment_project("DMS related view " + frappe.generate_hash(length=10))
         frappe.share.add("Project", project, READER, read=1)
@@ -319,12 +352,19 @@ class TestConsole(FrappeTestCase):
         ids = sorted(item.document for item in revisions[:2]) + [revisions[2].document]
         selected = {"scope": "working", "sort_by": "title_asc", "tags": [tag]}
         with patch.object(catalog, "PAGE_SIZE", 2):
-            first = console.list_documents(selected)
+            first = console.list_documents(selected, cursor="")
             self.assertEqual(first["next"], 2)
             second = console.list_documents(selected, start=first["next"])
             self.assertIsNone(second["next"])
             self.assertEqual([row["document"] for row in first["items"] + second["items"]], ids)
+            with patch.object(catalog, "_ordered_candidates", wraps=catalog._ordered_candidates) as scan:
+                resumed = console.list_documents(selected, start=first["next"], cursor=first["next_cursor"])
+            self.assertEqual(resumed, second)
+            self.assertGreater(scan.call_args_list[0].args[3], 0)
+            self.assertEqual(console.list_documents(selected, start=first["next"], cursor="obsolete")["items"],
+                             second["items"])
             frappe.set_user(READER)
+            self.assertEqual(console.list_documents(selected, start=first["next"], cursor=first["next_cursor"])["items"], [])
             self.assertEqual(console.list_documents(selected)["items"], [])
 
     def test_pinned_and_assigned_revisions_sort_by_their_own_metadata_across_pages(self):

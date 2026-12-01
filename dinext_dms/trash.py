@@ -5,6 +5,7 @@ from functools import partial
 import frappe
 from frappe import _
 from frappe.model.delete_doc import get_dynamic_linked_docs, get_linked_docs
+from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, now_datetime
 
 from dinext_dms import constants as c
@@ -39,20 +40,32 @@ def _workflow_sources(document, revisions):
 
 
 def _workflow_task(document, revisions, *, active=False):
+    tasks = frappe.qb.DocType("Workflow Task")
     for filters in _workflow_sources(document, revisions):
         if active:
             filters["round_status"] = ("in", _ACTIVE_ROUNDS)
-        if frappe.db.get_value("Workflow Task", filters, "name", for_update=True):
+        query = frappe.qb.get_query("Workflow Task", fields=["name"], filters=filters).limit(1).for_update()
+        if active and filters["reference_doctype"] == c.REVISION:
+            # The initial action offers to start acknowledgment. No recipients are waiting yet.
+            workflow = frappe.qb.DocType("Workflow")
+            acknowledgment = frappe.qb.from_(workflow).select(workflow.name).where(
+                (workflow.document_type == c.REVISION) & (workflow.workflow_state_field == c.ACK_STATE)
+            )
+            state = Coalesce(tasks.workflow_state, "")
+            route = Coalesce(tasks.workflow, "")
+            query = query.where((state != c.ACK_READY) | route.notin(acknowledgment))
+        if query.run():
             return True
     return False
 
 
 @frappe.whitelist(methods=["GET"])
 def list_trashed(start=0, query="", filters=None):
-    from dinext_dms.console import _available, _filter_options, _filters
+    from dinext_dms.console import _available, _can_use_console, _filters, _tag_options
 
     selected = _filters(filters)
-    if not _available(selected, _filter_options()):
+    can_use = _can_use_console()
+    if not _available(selected, _tag_options() if can_use else [], can_use=can_use):
         return {"items": [], "next": None, "unavailable": True}
     requested = {c.OWNER_FIELD: c.PROVIDER, "is_deleted": 1}
     companies, references = related_constraints(selected["related_records"])

@@ -169,19 +169,48 @@ def matches_revision_text(query, title, document_number, text=""):
     return matcher.matches(document_number, title, text, fuzzy=True)
 
 
-def revision_search_excerpt(matcher, record, *, include_content, candidate=None):
-    """Return a live snippet after the caller has authorized this exact revision."""
+def match_revision_batch(revision_names, matcher, *, include_content, candidates):
+    revisions = frappe.get_all(
+        c.REVISION, filters={"name": ("in", revision_names)},
+        fields=["name", "document", "title", "document_number", "source_version_id", "original_file",
+                "original_sha256", "metadata_snapshot", "current_field_values"],
+    )
+    sources = {}
+    if include_content:
+        source_ids = {row.source_version_id for row in revisions if row.source_version_id}
+        if source_ids:
+            sources = {
+                row.name: row for row in frappe.get_all(
+                    c.VERSION, filters={"name": ("in", sorted(source_ids))},
+                    fields=["name", "document", "original_id", "file_checksum", "ocr_content"],
+                )
+            }
+    return {
+        row.name for row in revisions
+        if revision_search_excerpt(
+            matcher, row, include_content=include_content, candidate=candidates.get(row.document), sources=sources,
+        ) is not None
+    }
+
+
+def revision_search_excerpt(matcher, record, *, include_content, candidate=None, sources=None):
+    """Match live revision text. Callers must authorize the revision before returning the excerpt."""
     if matcher.terms and not matcher.excluded and matcher.query.casefold() in record.document.casefold():
         return record.document
     title = " ".join(filter(None, (record.title, record.document_number)))
     title_matches = matches_revision_text(matcher, record.title, record.document_number)
     if not include_content or (title_matches and not matcher.excluded):
         return title if title_matches else None
-    source = frappe.db.get_value(
-        c.VERSION,
-        {"name": record.source_version_id, "document": record.document, "original_id": record.original_file},
-        ["file_checksum", "ocr_content"], as_dict=True,
-    )
+    if sources is None:
+        source = frappe.db.get_value(
+            c.VERSION,
+            {"name": record.source_version_id, "document": record.document, "original_id": record.original_file},
+            ["file_checksum", "ocr_content"], as_dict=True,
+        )
+    else:
+        source = sources.get(record.source_version_id)
+        if source and (source.document != record.document or source.original_id != record.original_file):
+            return None
     if not source or not record.original_sha256 or source.file_checksum != record.original_sha256:
         return None
     text = revision_text(record, source.ocr_content)

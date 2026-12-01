@@ -430,6 +430,7 @@
 		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
+		let nextCursor = "";
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
@@ -478,6 +479,7 @@
 			loadingMore.value = false;
 			moreError.value = "";
 			requestedFilters = undefined;
+			nextCursor = "";
 		}
 
 		function blockFilters() {
@@ -514,6 +516,7 @@
 			try {
 				const useSemantic = semanticMode.value && semanticAvailable.value && query;
 				const args = { filters: criteria, start: offset };
+				if (!trashMode.value && !useSemantic) args.cursor = nextCursor;
 				const result = trashMode.value
 					? await request("trash", "list_trashed", args)
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
@@ -539,6 +542,7 @@
 					documents.value = items;
 				}
 				nextOffset.value = result.next > offset ? result.next : null;
+				nextCursor = result.next_cursor || "";
 				total_documents.value = documents.value.length;
 				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
 					updateSearchSelection(query, selectionAtStart);

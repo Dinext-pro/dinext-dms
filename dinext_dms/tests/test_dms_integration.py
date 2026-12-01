@@ -287,6 +287,8 @@ class TestDocumentUseCases(FrappeTestCase):
     def test_acknowledgment_email_includes_assigned_author(self):
         from dinext_common.workflow_approval.notifications import notification_transitions
 
+        from dinext_dms.trash import move_to_trash
+
         self._grant_acknowledgment_role(AUTHOR)
         revision = self.make_revision(controlled=True)
         approvals.request_review(revision.name, self.request_id())
@@ -298,6 +300,8 @@ class TestDocumentUseCases(FrappeTestCase):
         })
         self.assertEqual(task.source_owner, AUTHOR)
         self.assertTrue(notification_transitions(task, frappe.get_doc("Workflow", task.workflow)))
+        with self.assertRaises(frappe.ValidationError):
+            move_to_trash(revision.document)
 
     def test_acknowledgment_digest_keeps_its_slot_and_rechecks_access_before_send(self):
         from dinext_common.workflow_approval import notifications
@@ -386,10 +390,11 @@ class TestDocumentUseCases(FrappeTestCase):
         user = frappe.get_doc("User", REVIEWER_1)
         user.append("roles", {"role": c.EDITOR}).db_insert()
         frappe.clear_cache(user=REVIEWER_1)
-        for actor in (AUTHOR, REVIEWER_1):
+        for actor, expected in ((AUTHOR, {c.WITHDRAWN}), (REVIEWER_1, set())):
             with self.subTest(actor=actor):
                 frappe.set_user(actor)
-                self.assertEqual(console.get_document(revision.document)["working"]["approval_actions"], [])
+                actions = console.get_document(revision.document)["working"]["approval_actions"]
+                self.assertEqual({action["next_state"] for action in actions}, expected)
                 self.assertNotIn(revision.name, catalog._personal_approval_revisions({revision.name}))
                 self.assertNotIn(revision.name, catalog._personal_approval_revisions())
 
@@ -455,8 +460,12 @@ class TestDocumentUseCases(FrappeTestCase):
         view = console.save_saved_view("My active approvals", filters)
         saved_filters = next(row["filters"] for row in console.list_saved_views() if row["name"] == view["name"])
         self.assertTrue(saved_filters["my_approvals"])
-        self.assertEqual([item["name"] for item in console.list_documents(saved_filters)["items"]], [pending.name])
-        self.assertEqual(console.list_documents({**saved_filters, "scope": "archive"})["items"], [])
+        with patch.object(catalog, "_personal_approval_revisions", wraps=catalog._personal_approval_revisions) as queue:
+            items = console.list_documents(saved_filters)["items"]
+        queue.assert_called_once_with({pending.name})
+        self.assertEqual([item["name"] for item in items], [pending.name])
+        legacy_scope = console.list_documents({**saved_filters, "scope": "archive"})
+        self.assertEqual([item["name"] for item in legacy_scope["items"]], [pending.name])
         self.assertEqual(console.list_documents({**saved_filters, "query": "non-matching query"})["items"], [])
 
         frappe.set_user(READER)

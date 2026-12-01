@@ -197,16 +197,17 @@ def rebuild_index():
 
 
 def _eligible(filters):
-    cursor = 0
+    start = scan_start = 0
     while True:
-        result = catalog.list_documents(**filters, start=cursor)
+        result = catalog.list_documents(**filters, start=start, scan_start=scan_start)
         for item in result["items"]:
             current = binding(item["document"], item["name"], effective=True)
             if current:
                 yield current
-        cursor = result["next"]
-        if cursor is None:
+        start = result["next"]
+        if start is None:
             return
+        scan_start = result.get("next_scan", 0)
 
 
 def _rows(sources, config):

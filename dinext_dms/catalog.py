@@ -4,6 +4,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
@@ -15,6 +16,7 @@ from dinext_dms.access import (
     check_target,
     company_allowed,
     document_allowed,
+    read_catalog_record,
     require_document,
     require_revision,
     revision_allowed,
@@ -32,9 +34,9 @@ SCOPES = {"effective", "working", "archive", "processing_errors", "related"}
 
 PAGE_SIZE = 25
 DOCUMENT_ORDERS = {
-    "modified_desc": "modified desc, name desc",
-    "modified_asc": "modified asc, name asc",
-    "creation_desc": "creation desc, name desc",
+    "modified_desc": ("modified", "desc"),
+    "modified_asc": ("modified", "asc"),
+    "creation_desc": ("creation", "desc"),
 }
 REVISION_ORDERS = {
     "title_asc": ("title", "asc"),
@@ -58,7 +60,7 @@ def revision_view(revision):
 
 
 def detail(name):
-    parent = frappe.get_doc(c.DOCUMENT, name)
+    parent = read_catalog_record(c.DOCUMENT, name)
     require_document(parent)
     user = frappe.session.user
     history = []
@@ -67,7 +69,7 @@ def detail(name):
     for row in frappe.get_all(
         c.REVISION, filters={"document": name}, pluck="name", order_by="revision_number desc"
     ):
-        item = frappe.get_doc(c.REVISION, row)
+        item = read_catalog_record(c.REVISION, row)
         if not revision_allowed(item, user, parent=parent):
             continue
         summary = revision_view(item)
@@ -352,6 +354,46 @@ def _personal_approval_revisions(reference_names=None):
     }
 
 
+def _matching_approval_revisions(query):
+    from dinext_dms.document_fields import can_read_ocr
+    from dinext_dms.search import TextQuery, match_revision_batch
+
+    # These names are candidates only. Workflow still checks the assignment,
+    # source permission and available transitions before anything enters the list.
+    user = frappe.session.user
+    tasks = frappe.get_all(
+        "Workflow Task", filters={"reference_doctype": c.REVISION, "approver": user,
+                                  "status": "Working", "round_status": "Open"},
+        pluck="reference_name",
+    )
+    task_revisions = {name for name in tasks if name}
+    if not task_revisions:
+        return set()
+    filters = {"name": ("in", sorted(task_revisions))}
+    if DOCUMENT_ID.fullmatch(query):
+        filters["document"] = query.upper()
+    revisions = frappe.get_all(c.REVISION, filters=filters, fields=["name", "document"])
+    if "document" not in filters:
+        matcher = TextQuery(query)
+        include_content = can_read_ocr(user)
+        matches = set()
+        for start in range(0, len(revisions), 100):
+            matches.update(match_revision_batch(
+                [row.name for row in revisions[start:start + 100]], matcher,
+                include_content=include_content, candidates={},
+            ))
+        # Keep all assigned revisions of matching documents for the usual
+        # latest-assignment selection and final live text validation.
+        documents = {row.document for row in revisions if row.name in matches}
+        revisions = [row for row in revisions if row.document in documents]
+    names = {row.name for row in revisions}
+    if sum(name in names for name in tasks) > len(names):
+        # The scoped API resolves single-task sources. Concurrent processes
+        # still use the queue's individual task transitions.
+        return None
+    return names
+
+
 def add_page_actions(items, parents):
     """Read assignments for the visible documents, including older revisions still awaiting acknowledgment."""
     if not items:
@@ -377,14 +419,27 @@ def add_page_actions(items, parents):
             item.update(action_revision=matches[0].name, action_revisions=matches)
 
 
-def _ordered_candidates(filters, sort_by, revision_field, start, references, pending, *, include_working=False):
-    if sort_by in DOCUMENT_ORDERS:
-        names = frappe.get_all(
-            c.DOCUMENT, filters=filters, pluck="name", limit=100, start=start, order_by=DOCUMENT_ORDERS[sort_by]
-        )
-        return [(name, None) for name in names]
-
+def _ordered_candidates(filters, sort_by, revision_field, start, references, pending, *,
+                        simple_selection, include_working, selected_tags):
     document = frappe.qb.DocType(c.DOCUMENT)
+    candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters)
+    candidates = candidates.where(Coalesce(document.is_deleted, 0) == 0).limit(100).offset(start)
+    if selected_tags:
+        link = frappe.qb.DocType(c.TAG_LINK)
+        tagged = (
+            frappe.qb.from_(link).select(link.parent)
+            .where((link.parenttype == c.DOCUMENT) & (link.parentfield == c.TAGS_FIELD))
+            .where(link.tag.isin(sorted(selected_tags)))
+        )
+        candidates = candidates.where(document.name.isin(tagged))
+
+    if sort_by in DOCUMENT_ORDERS:
+        field, direction = DOCUMENT_ORDERS[sort_by]
+        order = frappe.qb.asc if direction == "asc" else frappe.qb.desc
+        candidates = candidates.orderby(document[field], document.name, order=order)
+        if not simple_selection:
+            return [(name, None) for (name,) in candidates.run()]
+
     revision = frappe.qb.DocType(c.REVISION)
     # The join enumerates only revisions that could be displayed. The caller still
     # checks the actual link, personal queue selection and permission before paging.
@@ -402,17 +457,14 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
             chosen = revision.name.isin(sorted(pinned))
             if unpinned:
                 chosen |= default_revision & document.name.isin(unpinned)
-    field, direction = REVISION_ORDERS[sort_by]
-    candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters).select(revision.name)
-    return (
-        candidates.join(revision)
-        .on(revision.document == document.name)
-        .where(chosen)
-        .orderby(revision[field], order=frappe.qb.asc if direction == "asc" else frappe.qb.desc)
-        .orderby(document.name, revision.name, order=frappe.qb.asc)
-        .limit(100).offset(start)
-        .run()
-    )
+    candidates = candidates.select(revision.name).join(revision).on(revision.document == document.name).where(chosen)
+    if sort_by in REVISION_ORDERS:
+        field, direction = REVISION_ORDERS[sort_by]
+        candidates = (
+            candidates.orderby(revision[field], order=frappe.qb.asc if direction == "asc" else frappe.qb.desc)
+            .orderby(document.name, revision.name, order=frappe.qb.asc)
+        )
+    return candidates.run()
 
 
 def matches_tags(document, selected_tags):
@@ -438,6 +490,7 @@ def list_documents(
     tags=(),
     exact_revision=None,
     page_size=None,
+    scan_start=None,
 ):
     page_size = page_size or PAGE_SIZE
     if scope not in SCOPES or sort_by not in SORT_OPTIONS:
@@ -469,10 +522,16 @@ def list_documents(
     document_names = references.keys() if references is not None else None
     if document_names is not None and not document_names:
         return {"items": [], "next": None}
+    needle = "" if exact_revision else str(query or "").strip()[:180]
     pending = None
     assigned_by_document = {}
     if my_approvals:
-        pending = _personal_approval_revisions({exact_revision.name} if exact_revision else None)
+        scope_names = None
+        if exact_revision:
+            scope_names = {exact_revision.name}
+        elif needle:
+            scope_names = _matching_approval_revisions(needle)
+        pending = _personal_approval_revisions(scope_names)
         if pending:
             for row in frappe.get_all(
                 c.REVISION, filters={"name": ("in", sorted(pending))},
@@ -484,7 +543,6 @@ def list_documents(
         if not document_names:
             return {"items": [], "next": None}
 
-    needle = "" if exact_revision else str(query or "").strip()[:180]
     if DOCUMENT_ID.fullmatch(needle):
         name = needle.upper()
         if document_names is not None and name not in document_names:
@@ -494,39 +552,56 @@ def list_documents(
     elif document_names is not None:
         filters["name"] = ("in", sorted(document_names))
 
-    cursor = 0
-    visible = 0
+    revision_field = c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE
+    include_working = scope == "related" and not my_approvals
+    simple_selection = references is None and pending is None and not include_working
+    cursor = (scan_start or 0) if simple_selection else 0
+    visible = start if cursor else 0
     results = []
 
     page_parents = {}
 
-    def document_page(next_start):
+    def document_page(next_start, next_scan=None):
         if include_action_revision and not my_approvals:
             add_page_actions(results, page_parents)
-        return {"items": results, "next": next_start}
+        result = {"items": results, "next": next_start}
+        if scan_start is not None and simple_selection and next_scan is not None:
+            result["next_scan"] = next_scan
+        return result
 
     selected_tags = set(tags)
     hits = {}
     if needle:
-        from dinext_dms.search import TextQuery, candidate_revisions, revision_search_excerpt
+        from dinext_dms.document_fields import can_read_ocr
+        from dinext_dms.search import TextQuery, candidate_revisions, match_revision_batch, revision_search_excerpt
 
         matcher = TextQuery(needle)
+        ocr_allowed = can_read_ocr(user)
         if scope != "working" and not my_approvals:
             hits = {row["document"]: row for row in candidate_revisions(needle, with_snapshot=True)}
-    revision_field = c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE
-    include_working = scope == "related" and not my_approvals
     while rows := _ordered_candidates(
-        filters, sort_by, revision_field, cursor, references, pending, include_working=include_working
+        filters, sort_by, revision_field, cursor, references, pending, simple_selection=simple_selection,
+        include_working=include_working, selected_tags=selected_tags,
     ):
-        for name, ordered_revision in rows:
-            parent = frappe.get_doc(c.DOCUMENT, name)
+        matching_revisions = None
+        if needle and simple_selection:
+            # Candidate matches are internal. Permissions and the exact live excerpt still
+            # have to be checked before any document or text can enter the result.
+            matching_revisions = match_revision_batch(
+                [revision for _, revision in rows], matcher, include_content=ocr_allowed and scope != "working",
+                candidates=hits,
+            )
+        for index, (name, ordered_revision) in enumerate(rows):
+            if matching_revisions is not None and ordered_revision not in matching_revisions:
+                continue
+            parent = read_catalog_record(c.DOCUMENT, name)
             if not document_allowed(parent, user):
                 continue
             if not matches_tags(parent, selected_tags):
                 continue
             assigned = [
                 row for row in assigned_by_document.get(name, ())
-                if revision_allowed(frappe.get_doc(c.REVISION, row.name), user, parent=parent)
+                if revision_allowed(read_catalog_record(c.REVISION, row.name), user, parent=parent)
             ]
             selected = parent.get(revision_field)
             if include_working and not selected:
@@ -541,7 +616,7 @@ def list_documents(
                     continue
                 if my_approvals and revision_id not in {row.name for row in assigned}:
                     continue
-                record = frappe.get_doc(c.REVISION, revision_id)
+                record = read_catalog_record(c.REVISION, revision_id)
                 if record.document != parent.name or not revision_allowed(record, user, parent=parent):
                     continue
                 if processing_errors or scope == "processing_errors":
@@ -554,11 +629,9 @@ def list_documents(
                         continue
                 snippet = None
                 if needle:
-                    from dinext_dms.document_fields import can_read_ocr
-
                     snippet = revision_search_excerpt(
                         matcher, record,
-                        include_content=can_read_ocr(user) and bool(
+                        include_content=ocr_allowed and bool(
                             my_approvals or (scope != "working" and revision_id == parent.get(c.EFFECTIVE))
                         ),
                         candidate=hits.get(name),
@@ -569,7 +642,7 @@ def list_documents(
                 if visible <= start:
                     continue
                 if len(results) == page_size:
-                    return document_page(start + len(results))
+                    return document_page(start + len(results), cursor + index)
                 page_parents[name] = parent
                 results.append(
                     {

@@ -12,13 +12,17 @@ from document_management.frappe_document_management.utils.document_provider impo
 from frappe import _
 from frappe.core.api.file import get_max_file_size
 from frappe.utils import cint
+from frappe.utils.password import decrypt, encrypt
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
 from dinext_dms import rag_config
 from dinext_dms.access import (
     can_use_documents,
+    catalog_target_reads,
+    category_allowed,
     document_allowed,
+    read_catalog_record,
     require_document,
     require_revision,
     revision_allowed,
@@ -105,11 +109,15 @@ def _filters(value):
     return selected
 
 
-def _available(filters, settings):
+def _available(filters, tag_options, *, can_use=True):
+    user = frappe.session.user
+    user_roles = roles(user)
     return (
-        set(filters["categories"]).issubset(row["name"] for row in settings["categories"])
-        and set(filters["tags"]).issubset(row["name"] for row in settings["tags"])
-        and catalog.related_records_allowed(filters["related_records"], frappe.session.user)
+        (not filters["categories"] or can_use and all(
+            category_allowed(category, user, user_roles) for category in filters["categories"]
+        ))
+        and set(filters["tags"]).issubset(row["name"] for row in tag_options)
+        and catalog.related_records_allowed(filters["related_records"], user)
     )
 
 
@@ -205,8 +213,8 @@ def options():
 
 
 @frappe.whitelist(methods=["GET"])
-def list_documents(filters=None, start=0):
-    return _search_page(filters, start=start)
+def list_documents(filters=None, start=0, cursor: str | None = None):
+    return _search_page(filters, start=start, cursor=cursor)
 
 
 @frappe.whitelist(methods=["GET"])
@@ -228,10 +236,11 @@ def semantic_documents(filters=None, start=0):
     return _search_page(filters, start=start, semantic=True)
 
 
-def _search_page(filters, *, start=0, semantic=False):
+def _search_page(filters, *, start=0, semantic=False, cursor=None):
     selected = _filters(filters)
-    settings = _filter_options()
-    if not _available(selected, settings):
+    can_use = _can_use_console()
+    tag_options = _tag_options() if can_use else []
+    if not _available(selected, tag_options, can_use=can_use):
         return {"items": [], "next": None, "unavailable": True}
     if semantic and (selected["scope"] == "working" or selected["processing_errors"] or selected["my_approvals"]):
         frappe.throw(_("Semantic search is available for effective documents."))
@@ -249,11 +258,32 @@ def _search_page(filters, *, start=0, semantic=False):
         if any(char.isdigit() for char in query):
             semantic = False
     if semantic and not revision and not catalog.DOCUMENT_ID.fullmatch(query):
-        return _semantic_page(selected, settings["tags"])
-    return _catalog_page(selected, settings["tags"], start, revision)
+        return _semantic_page(selected, tag_options)
+    return _catalog_page(selected, tag_options, start, revision, cursor=cursor)
 
 
-def _catalog_page(selected, tag_options, start, revision):
+def _page_key(filters, start):
+    return fingerprint(["dinext-dms-catalog", frappe.session.user, filters, start])
+
+
+def _scan_position(token, filters, start):
+    if not token or len(token) > 512:
+        return 0
+    try:
+        position, _, signature = decrypt(token).partition(":")
+    except frappe.ValidationError:
+        frappe.clear_last_message()
+        return 0
+    if signature == _page_key(filters, start) and position.isascii() and position.isdecimal():
+        return int(position)
+    return 0
+
+
+def _catalog_page(selected, tag_options, start, revision, *, cursor=None):
+    start = max(0, min(cint(start), 100000))
+    # The opaque continuation contains an internal row offset, which may include
+    # records outside the user's access. Older callers can still use visible offsets.
+    scan_start = _scan_position(cursor, selected, start) if cursor is not None and frappe.conf.encryption_key else None
     result = catalog.list_documents(
         scope=selected["scope"],
         processing_errors=selected["processing_errors"],
@@ -265,12 +295,15 @@ def _catalog_page(selected, tag_options, start, revision):
         categories=selected["categories"],
         tags=selected["tags"],
         related_records=selected["related_records"],
-        start=max(0, min(cint(start), 100000)),
+        start=start,
+        scan_start=scan_start,
     )
     tags = _with_tags((item["document"] for item in result["items"]), tag_options)
     for item in result["items"]:
         item["tags"] = tags[item["document"]]
     _add_file_metadata(result["items"])
+    if (next_scan := result.pop("next_scan", None)) is not None:
+        result["next_cursor"] = encrypt(f"{next_scan}:{_page_key(selected, result['next'])}")
     return result
 
 
@@ -329,6 +362,7 @@ def _semantic_page(selected, tag_options):
 
 
 @frappe.whitelist(methods=["GET"])
+@catalog_target_reads()
 def get_document(document: str):
     return _document_details(document)
 
@@ -339,7 +373,7 @@ def _document_details(document, *, include_workflow=True):
     except (frappe.DoesNotExistError, frappe.PermissionError):
         frappe.clear_last_message()
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
-    parent = frappe.get_doc(c.DOCUMENT, result["name"])
+    parent = read_catalog_record(c.DOCUMENT, result["name"])
     if include_workflow:
         transitions = catalog.personal_revision_transitions(row["name"] for row in result["history"])
         user_roles = roles(frappe.session.user)
@@ -359,6 +393,7 @@ def _document_details(document, *, include_workflow=True):
 
 
 @frappe.whitelist(methods=["GET"])
+@catalog_target_reads()
 def open_document(document: str, revision: str | None = None, sidebar: int = 0):
     """Return the sidebar's fields with its card and load Workflow actions separately."""
     from dinext_dms.access import is_managed_name
@@ -399,6 +434,7 @@ def _workflow_diagram_available(source):
 
 
 @frappe.whitelist(methods=["GET"])
+@catalog_target_reads()
 def get_revision_fields(document: str, revision: str | None = None):
     from dinext_dms.access import is_managed_name
     from dinext_dms.document_fields import managed_payload, standalone_payload
@@ -407,8 +443,8 @@ def get_revision_fields(document: str, revision: str | None = None):
     if is_managed_name(document):
         if not revision:
             frappe.throw(_("Select a revision."))
-        source = frappe.get_doc(c.REVISION, revision)
-        fields = managed_payload(frappe.get_doc(c.DOCUMENT, document), source)
+        source = read_catalog_record(c.REVISION, revision)
+        fields = managed_payload(read_catalog_record(c.DOCUMENT, document), source)
     else:
         source = get_standalone_document(document)
         fields = standalone_payload(source, revision)
@@ -505,7 +541,7 @@ def _stored_filters(value):
 def list_saved_views():
     if not _can_use_console():
         return []
-    settings = _filter_options()
+    tag_options = _tag_options()
     saved = []
     for row in frappe.get_all(
         VIEW,
@@ -519,7 +555,7 @@ def list_saved_views():
                 {
                     "name": row.name,
                     "view_name": row.view_name,
-                    "filters": filters if _available(filters, settings) else None,
+                    "filters": filters if _available(filters, tag_options) else None,
                 }
             )
     return saved
@@ -532,7 +568,7 @@ def save_saved_view(view_name: str, filters):
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid view name."))
     values = _filters(filters)
-    if not _available(values, _filter_options()):
+    if not _available(values, _tag_options()):
         frappe.throw(_("One or more saved filters are unavailable."))
 
     name = VIEW_PREFIX + fingerprint([user, title.casefold()])

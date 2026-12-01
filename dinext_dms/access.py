@@ -64,7 +64,11 @@ def company_allowed(company, user):
 
 @contextmanager
 def catalog_target_reads():
-    """Reuse record loads during one catalog listing. Check permissions on every use."""
+    """Reuse records during one catalog or card read. Check permissions on every use."""
+    if _CATALOG_TARGET_LOADER.get() is not None:
+        yield
+        return
+
     @lru_cache(maxsize=64)
     def load(user, doctype, name):
         return frappe.get_doc(doctype, name)
@@ -74,6 +78,11 @@ def catalog_target_reads():
         yield
     finally:
         _CATALOG_TARGET_LOADER.reset(token)
+
+
+def read_catalog_record(doctype, name, *, user=None):
+    load = _CATALOG_TARGET_LOADER.get()
+    return load(user or frappe.session.user, doctype, name) if load else frappe.get_doc(doctype, name)
 
 
 def check_target(doctype, name, *, user, permission="read", creation=None):
@@ -87,8 +96,7 @@ def check_target(doctype, name, *, user, permission="read", creation=None):
     token = _CHECKING_TARGETS.set((*checking, identity))
     try:
         with permission_user(user):
-            load = _CATALOG_TARGET_LOADER.get()
-            target = load(user, doctype, name) if load else frappe.get_doc(doctype, name)
+            target = read_catalog_record(doctype, name, user=user)
             if target.doctype != doctype or target.name != name or not target_creation(target):
                 return None
             if creation is not None and str(target_creation(target)) != str(creation):
@@ -249,7 +257,7 @@ def revision_allowed(revision, user, *, parent=None):
 
 def _revision_parent(document):
     try:
-        return frappe.get_doc(c.DOCUMENT, document)
+        return read_catalog_record(c.DOCUMENT, document)
     except frappe.DoesNotExistError:
         frappe.clear_last_message()
         return None

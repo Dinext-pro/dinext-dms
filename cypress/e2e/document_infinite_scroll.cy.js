@@ -18,8 +18,8 @@ function rows(first, count) {
 	});
 }
 
-function reply(request, items, next) {
-	request.reply({ body: { message: { items, next } } });
+function reply(request, items, next, nextCursor = null) {
+	request.reply({ body: { message: { items, next, next_cursor: nextCursor } } });
 }
 
 describe("Infinite scrolling in the DMS console", () => {
@@ -31,10 +31,11 @@ describe("Infinite scrolling in the DMS console", () => {
 			const offset = Number(request.query.start);
 			expect(offset).to.be.oneOf([0, 31]);
 			if (offset === 31) {
+				expect(request.query.cursor).to.equal("synthetic-next-page");
 				request.alias = "nextBatch";
 				return pending.then(() => reply(request, rows(25, 2), null));
 			} else {
-				reply(request, rows(1, 25), 31);
+				reply(request, rows(1, 25), 31, "synthetic-next-page");
 			}
 		});
 		openNative(editor, document, v2);

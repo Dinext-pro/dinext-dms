@@ -55,7 +55,7 @@ function screenshot(name) {
 
 describe("Dinext attachment registration", () => {
 	beforeEach(() => {
-		login();
+		login("Administrator");
 		visitDesk("/app/document-management");
 		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").should("be.visible");
 	});
@@ -69,6 +69,8 @@ describe("Dinext attachment registration", () => {
 		const content = `Поднять давление в линии D-42 до 5 бар и записать показания через 15 минут. Партия ${prefix}.`;
 		upload(filename, content, sourceRecord);
 		upload(unsupported, "plan,synthetic", sourceRecord);
+		login();
+		visitDesk("/app/document-management");
 		cy.intercept("POST", api + "register_selected").as("register");
 		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
 		cy.location("pathname").should("eq", "/app/dinext-attachments");
@@ -141,6 +143,8 @@ describe("Dinext attachment registration", () => {
 		upload(addendum, `Supplementary inspection readings ${prefix}`, sourceRecord);
 		upload(invalid, Uint8Array.of(0xff, 0xfe, 0xff), sourceRecord);
 		upload(unselected, `Supplement for ${prefix}`, sourceRecord);
+		login();
+		visitDesk("/app/document-management");
 
 		cy.contains(".shortcut-widget-box", "Add from Dinext Attachments").click();
 		list(prefix);
@@ -156,7 +160,6 @@ describe("Dinext attachment registration", () => {
 		});
 		cy.contains(".modal:visible button", "Register Selected Attachments").should("be.disabled");
 		cy.get('.modal:visible [data-fieldname="company"] select').select(company);
-		cy.get('.modal:visible [data-fieldname="category"] select').should("not.contain", "DMS Acceptance Controlled");
 		cy.get('.modal:visible [data-fieldname="category"] select').select(category);
 		cy.intercept("POST", api + "register_selected").as("registerBatch");
 		cy.contains(".modal:visible button", "Register Selected Attachments").click();
@@ -205,11 +208,15 @@ describe("Dinext attachment registration", () => {
 		cy.get(".paperless-sidebar .sidebar-header").contains(title).should("be.visible");
 		cy.get("#dms-console-revision option:checked")
 			.should("contain", "Revision 1 · Submitted").and("contain", "Effective Revision");
-		cy.get(".paperless-sidebar").contains("a", `${sourceType}: ${sourceRecord}`).should("be.visible");
+		cy.get('.paperless-sidebar [role="tab"][data-fieldname="tab_details"]').click();
+		const relation = ".paperless-sidebar .dms-sidebar-relations a";
+		cy.contains(relation, `Project: ${sourceRecord}`).should("be.visible");
 		cy.get('.paperless-sidebar a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {
 			cy.request(url).its("body").should("eq", content);
 		});
 		screenshot("03-registered-attachment-document");
+		cy.contains(relation, `Project: ${sourceRecord}`).click();
+		cy.location("pathname").should("eq", "/app/project/" + encodeURIComponent(sourceRecord));
 	});
 
 });
