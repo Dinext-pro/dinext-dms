@@ -5,7 +5,10 @@ app_description = "Document control and archive integration for Dinext"
 app_email = "ikhmel@dinext.ru"
 required_apps = ["erpnext", "document_management", "dinext_common"]
 
-after_install = "dinext_dms.setup.configure"
+after_install = [
+    "dinext_dms.setup.configure",
+    "dinext_dms.setup.install_default_categories",
+]
 after_migrate = "dinext_dms.setup.configure"
 
 has_permission = {

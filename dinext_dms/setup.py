@@ -81,6 +81,22 @@ def configure():
     configure_acknowledgment_route()
 
 
+def install_default_categories():
+    """Populate the editable category catalog on first installation."""
+    titles = frappe.get_file_json(frappe.get_app_path("dinext_dms", "defaults", "document_categories.json"))
+    language = frappe.get_system_settings("language") or "en"
+    for title in titles:
+        localized = frappe._(title, lang=language, context=c.CATEGORY)
+        russian = frappe._(title, lang="ru", context=c.CATEGORY)
+        names = sorted({title, localized, russian})
+        if not frappe.get_all(
+            c.CATEGORY,
+            or_filters={"name": ("in", names), "category_name": ("in", names)},
+            limit=1,
+        ):
+            frappe.get_doc({"doctype": c.CATEGORY, "category_name": localized}).insert(ignore_if_duplicate=True)
+
+
 def configure_link_doctypes():
     """Install the setting and seed it once, including on existing sites."""
     key = {"dt": c.SETTINGS, "fieldname": c.LINK_DOCTYPES}

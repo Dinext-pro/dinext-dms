@@ -675,3 +675,17 @@ DMS Link DocTypes,Доктайпы для привязки DMS
 Leave empty to allow links to all supported DocTypes.,Пустой список разрешает привязку ко всем поддерживаемым доктайпам.
 Select each DMS link DocType once.,Выберите каждый доктайп для привязки DMS один раз.
 Could not save the revision. Retry the upload?,Не удалось сохранить редакцию. Повторить загрузку?
+
+Contracts and Agreements,Договоры и соглашения,Document Category
+Primary Accounting Documents,Первичные учётные документы,Document Category
+Financial and Tax Reporting,Финансовая и налоговая отчётность,Document Category
+Policies and Procedures,Нормативно-методические документы (НМД),Document Category
+Organizational and Administrative Documents,Организационно-распорядительные документы (ОРД),Document Category
+HR Documents,Кадровые документы,Document Category
+Project Documentation,Проектная документация,Document Category
+Technical and Operations Documentation,Техническая и эксплуатационная документация,Document Category
+Procurement and Tender Documents,Закупочная и тендерная документация,Document Category
+Sales Documents,Документы продаж,Document Category
+Incorporation and Corporate Documents,Учредительные и корпоративные документы,Document Category
+Incoming Correspondence,Входящая корреспонденция,Document Category
+Outgoing Correspondence,Исходящая корреспонденция,Document Category
