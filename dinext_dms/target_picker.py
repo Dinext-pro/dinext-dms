@@ -11,7 +11,7 @@ from frappe.utils import cint
 from dinext_dms import catalog
 from dinext_dms import constants as c
 from dinext_dms.access import can_use_documents, check_target, company_allowed, roles
-from dinext_dms.link_rules import check_link_target
+from dinext_dms.link_rules import allowed_link_doctypes, check_link_target, link_doctypes_allowed
 from dinext_dms.target_records import target_meta
 
 _RELATED_FILTERS = {"filter", "trash_filter"}
@@ -92,20 +92,29 @@ def _page_length(page_len):
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def search_types(doctype, txt, searchfield, start, page_len, filters=None):
-    if doctype != "DocType" or not _can_choose():
+    if doctype != "DocType":
+        return []
+    purpose = _purpose(filters)
+    if purpose == "settings":
+        if not frappe.has_permission(c.SETTINGS, "write"):
+            return []
+    elif not _can_choose():
         return []
     start = max(0, cint(start))
     needle = txt[:140].casefold()
-    purpose = _purpose(filters)
     related = None
     trashed = purpose == "trash_filter"
     if purpose in _RELATED_FILTERS:
         if not can_use_documents(frappe.session.user):
             return []
         related = _related_targets(trashed)
-    names = sorted(related) if related is not None else frappe.get_all(
-        "DocType", filters={"istable": 0}, pluck="name", order_by="name asc",
-    )
+    if related is not None:
+        names = sorted(related)
+    else:
+        criteria = {"istable": 0}
+        if purpose in {None, "link"} and (allowed := allowed_link_doctypes()):
+            criteria["name"] = ("in", sorted(allowed))
+        names = frappe.get_all("DocType", filters=criteria, pluck="name", order_by="name asc")
     matching = (name for name in names if needle in name.casefold() or needle in frappe._(name).casefold())
     if related is not None:
         matching = (
@@ -185,6 +194,8 @@ def search_records(doctype, txt, searchfield, start, page_len, filters=None):
             offset = max(0, cint(start))
             return companies[offset:offset + _page_length(page_len)]
         purpose = "read"
+    if purpose not in {"read", "write"} and not link_doctypes_allowed(doctype):
+        return []
 
     def can_choose(name):
         if purpose in {"read", "write"}:

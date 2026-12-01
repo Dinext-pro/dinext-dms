@@ -28,7 +28,7 @@ from dinext_dms.attachment_sources import (
 )
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ALLOWED_EXTENSIONS, ingest, validate_upload
-from dinext_dms.link_rules import can_link_target
+from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
 from dinext_dms.revisions import is_published_revision, submit_revision
 from dinext_dms.target_records import target_creation, target_meta
 
@@ -53,6 +53,8 @@ def _source_filters(doctype):
     meta = target_meta(doctype)
     if not meta:
         raise frappe.ValidationError(_("Choose an installed source document type."))
+    if not link_doctypes_allowed(doctype):
+        frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
     if meta.issingle or meta.is_virtual:
         return []
     fields = []

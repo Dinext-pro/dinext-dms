@@ -37,7 +37,7 @@
 		const card = frappe.dinext_dms.documentCard;
 		const settings = await card.consoleRequest("options");
 		if (!stillOpen(frm, context)) return;
-		card.upload(settings, null, () => {
+		card.upload(settings, () => {
 			if (stillOpen(frm, context)) frm.sidebar.reload_docinfo();
 		}, context);
 	}

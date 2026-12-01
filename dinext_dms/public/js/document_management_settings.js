@@ -1,4 +1,10 @@
 frappe.ui.form.on("Document Management Settings", {
+    setup(frm) {
+        frm.set_query("custom_dinext_link_doctypes", () => ({
+            query: "dinext_dms.target_picker.search_types",
+            filters: { purpose: "settings" },
+        }));
+    },
     async refresh(frm) {
         frm.set_df_property(
             "ingestion_default_owner",

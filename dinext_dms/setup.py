@@ -69,6 +69,7 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    configure_link_doctypes()
     configure_field_versioning()
     _set_document_layout_defaults()
     configure_document_states()
@@ -78,6 +79,27 @@ def configure():
     configure_navigation()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def configure_link_doctypes():
+    """Install the setting and seed it once, including on existing sites."""
+    key = {"dt": c.SETTINGS, "fieldname": c.LINK_DOCTYPES}
+    if frappe.db.exists("Custom Field", key):
+        return
+    create_custom_fields({c.SETTINGS: [
+        _field(
+            c.LINK_DOCTYPES, "DMS Link DocTypes", "Table MultiSelect", options="User Select Document Type",
+            insert_after=c.LINK_RULES, hidden=0, read_only=0,
+            description="Leave empty to allow links to all supported DocTypes.",
+        ),
+    ]})
+    settings = frappe.get_doc(c.SETTINGS, c.SETTINGS, for_update=True)
+    defaults = frappe.get_file_json(frappe.get_app_path("dinext_dms", "defaults", "link_doctypes.json"))
+    installed = set(frappe.get_all("DocType", {"name": ("in", defaults), "istable": 0}, pluck="name"))
+    for doctype in defaults:
+        if doctype in installed:
+            settings.append(c.LINK_DOCTYPES, {"document_type": doctype}).insert(ignore_permissions=True)
+    frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
 
 
 def configure_field_versioning():

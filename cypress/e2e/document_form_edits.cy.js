@@ -25,8 +25,10 @@ describe("Editing managed documents in Desk", () => {
 		cy.get(picker + " option:checked").should("contain.text", "Submitted");
 		cy.get(commands + ' [data-action="submit"]').should("not.exist");
 		cy.get(commands + ' [data-action="new-revision"]').click();
-		cy.get('.modal.show input[data-fieldname="reuse_original"]').check();
-		cy.get(".modal.show .modal-footer").contains("button", "Save Draft").click();
+		selectUploadFiles({
+			contents: Cypress.Buffer.from("Synthetic replacement from the document form"),
+			fileName: "form-revision.txt",
+		});
 		cy.get(picker + " option:checked").should("contain.text", "Revision 2").and("contain.text", "Draft");
 		cy.get(picker).invoke("val").then((draft) => {
 			visitDesk(consoleUrl(id, draft));
@@ -41,7 +43,7 @@ describe("Editing managed documents in Desk", () => {
 	});
 
 	it("writes a tag and a pinned reference and reloads them from the console", () => {
-		const {document: id, v1, tag, note} = data();
+		const {document: id, v1, tag, project} = data();
 		openNative(editor, id, v1);
 		cy.get(commands + ' [data-action="edit-tags"]').click();
 		cy.get('.modal.show .multiselect-list > [data-toggle="dropdown"]').click();
@@ -51,14 +53,14 @@ describe("Editing managed documents in Desk", () => {
 		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
 		cy.get('.managed-sidebar .dms-sidebar-tags').should("contain.text", tag);
 		cy.get(commands + ' [data-action="reference"]').click();
-		selectDeskLink('.modal.show [data-fieldname="target_doctype"]', "Note");
-		selectDeskLink('.modal.show [data-fieldname="target_name"]', note);
+		selectDeskLink('.modal.show [data-fieldname="target_doctype"]', "Project");
+		selectDeskLink('.modal.show [data-fieldname="target_name"]', project);
 		cy.get('.modal.show select[data-fieldname="revision"]').select(v1);
 		cy.get(".modal.show .modal-footer").contains("button", "Add Reference").click();
 		visitDesk(consoleUrl(id, v1));
 		cy.get('.dms-card-layout [role="tab"][data-fieldname="tab_details"]').click();
 		cy.get('.managed-sidebar .dms-sidebar-tags').should("contain.text", tag);
-		cy.get(".managed-sidebar .dms-sidebar-relations").contains("a", note).should("have.attr", "href");
+		cy.get(".managed-sidebar .dms-sidebar-relations").contains("a", project).should("have.attr", "href");
 	});
 
 	it("creates a managed document in the console from the native list", () => {

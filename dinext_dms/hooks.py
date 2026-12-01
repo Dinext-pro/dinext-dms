@@ -63,7 +63,11 @@ doc_events["Document Management Settings"] = {
         "dinext_dms.document_fields.validate_version_settings",
     ],
 }
-doc_events["File"] = {"validate": "dinext_dms.access.validate_document_attachment"}
+doc_events["Document"] = {"validate": "dinext_dms.link_rules.validate_native_context"}
+doc_events["File"] = {"validate": [
+    "dinext_dms.access.validate_document_attachment",
+    "dinext_dms.desk_attachments.validate_file_context",
+]}
 
 
 doctype_js = {

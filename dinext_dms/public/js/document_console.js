@@ -1142,7 +1142,7 @@
 				setDocumentUrl();
 				void configured.then(() => {
 					if (params.get("create") === "native" || !settings.value.can_create) open_native_upload();
-					else upload(settings.value, null, afterSave);
+					else upload(settings.value, afterSave);
 				});
 			}
 		}
@@ -1335,7 +1335,7 @@
 								return changeFilters();
 							},
 							openChat: () => canLeaveEditor() && runAction(() => tools.openChat(null, null, activeFilters())),
-							newDocument: () => canLeaveEditor() && upload(settings.value, null, afterSave),
+							newDocument: () => canLeaveEditor() && upload(settings.value, afterSave),
 							importZip: () => canLeaveEditor() && tools.importZip(),
 						};
 					},

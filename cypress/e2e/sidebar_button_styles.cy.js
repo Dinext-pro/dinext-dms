@@ -13,14 +13,14 @@ function setTheme(theme) {
 	cy.get("html").should("have.attr", "data-theme", theme);
 }
 
-function checkDialog(action, label, icon) {
+function checkDialog(action, label, icon, dialogTitle = label) {
 	const button = footer + ' [data-action="' + action + '"]';
 	cy.get(button).should(($button) => {
 		expect($button.attr("aria-label")).to.equal(label);
 		expect($button.attr("title")).to.equal(label);
 	}).find("i." + icon).should("be.visible");
 	cy.get(button).click();
-	cy.contains(".modal.show .modal-title", label).closest(".modal").find(".btn-modal-close").click();
+	cy.contains(".modal.show .modal-title", dialogTitle).closest(".modal").find(".btn-modal-close").click();
 }
 
 function checkTrash(selector, message) {
@@ -57,7 +57,7 @@ describe("Document sidebar button styles", () => {
 		openCard(managed.document, managed.revision);
 		for (const theme of ["light", "dark"]) {
 			setTheme(theme);
-			checkDialog("new-revision", "New Revision", "fa-upload");
+			checkDialog("new-revision", "New Revision", "fa-upload", "Upload");
 			checkDialog("external-links", "External share links", "fa-share-alt");
 			checkTrash('[data-action="trash"]', "Move this document to trash?");
 		}

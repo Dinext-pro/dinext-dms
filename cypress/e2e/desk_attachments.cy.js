@@ -125,20 +125,10 @@ describe("DMS documents in the standard attachment sidebar", () => {
 
 	it("creates, detaches and reattaches a new DMS document on the current form", () => {
 		const sample = data();
-		const path = "/app/note/" + encodeURIComponent(sample.note);
+		const path = "/app/project/" + encodeURIComponent(sample.project);
 		loginDeskSession(editor);
 		visitDesk(path);
 		cy.get(sidebar).should("be.visible");
-		cy.get("body").then(($body) => {
-			// Frappe may report the optional Kanban lookup when Note metadata is first loaded.
-			const warning = $body.find(".modal.show").filter((_, modal) =>
-				modal.textContent.includes("does not have doctype access via role permission for document Kanban Board"));
-			if (warning.length) {
-				cy.window().should((win) => expect(win.cur_dialog?.$wrapper[0]).to.equal(warning[0]));
-				cy.wrap(warning.find(".btn-modal-close")).click();
-				cy.wrap(warning).should("not.be.visible");
-			}
-		});
 		chooseAttachmentAction("New DMS Document");
 		cy.get('.modal.show input[data-fieldname="title"]').type("DMS-LOCAL-DEMO sidebar upload " + Date.now());
 		cy.get('.modal.show select[data-fieldname="category"]').select(sample.category);

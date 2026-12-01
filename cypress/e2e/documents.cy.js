@@ -53,10 +53,10 @@ describe("Dinext document actions in the native console", () => {
 			const record = '[data-fieldname="primary_name"]';
 			selectDeskLink(type, "Project");
 			selectDeskLink(record, fixture.project);
-			selectDeskLink(type, "Note");
+			selectDeskLink(type, "Customer");
 			cy.get(record).find("input").should("be.visible").and("have.value", "");
 			cy.window().should((win) => {
-				expect(win.cur_dialog.get_value("primary_doctype")).to.eq("Note");
+				expect(win.cur_dialog.get_value("primary_doctype")).to.eq("Customer");
 			});
 		});
 	});
@@ -119,20 +119,30 @@ describe("Dinext document actions in the native console", () => {
 		});
 	});
 
-	it("uses a linked file as the original and keeps it when the picker is cancelled", () => {
+	it("opens Upload directly, cancels, and creates a draft from a linked file", () => {
 		const contents = "DMS-LOCAL-DEMO linked working revision " + Date.now();
 		newDraft("DMS-LOCAL-DEMO linked file " + Date.now(), archive, fixture.project);
 		cy.get(sidebar).find('button[data-action="submit"]').click();
 		cy.get(revision).should("contain", "Effective Revision");
-		cy.get(sidebar).find('[data-action="new-revision"]').click();
+		const newRevision = sidebar + ' [data-action="new-revision"]';
+		cy.intercept("POST", api + "ingest").as("saveRevision");
+		cy.get(newRevision).click();
+		cy.window().should(win => {
+			expect(win.cur_dialog?.display).to.equal(true);
+			expect(win.cur_dialog.$wrapper.is(uploadModal)).to.equal(true);
+		});
+		cy.get(uploadModal).find(".btn-modal-close").click();
+		cy.get(".modal:has(.file-uploader)").should("not.exist");
+		cy.get("@saveRevision.all").should("have.length", 0);
+		cy.get(revision).should("contain", "Effective Revision");
+		cy.get(newRevision).click();
 
 		const name = "dms-linked-original.txt";
 		cy.intercept("GET", "**/assets/" + name, {
 			headers: { "Content-Type": "text/plain" }, body: contents,
 		}).as("linkedFile");
-		const choose = '.modal:visible [data-fieldname="choose_original"] button';
-		cy.get(choose).click();
-		cy.contains(".file-uploader button", /^Link$/).click();
+		cy.contains(uploadModal + " button", /^Link$/).click();
+		cy.contains(".modal:visible button", /^Save Draft$/).should("not.exist");
 		cy.location("origin").then((origin) => {
 			cy.get('.modal:visible [data-fieldname="file_url"] input').type(origin + "/assets/" + name);
 		});
@@ -141,16 +151,53 @@ describe("Dinext document actions in the native console", () => {
 		cy.get(".file-preview-container").should("contain.text", name);
 		confirmUpload();
 
-		const original = '.modal:visible [data-fieldname="original"]';
-		cy.get(original).should("contain.text", name);
-		cy.get(choose).click();
-		cy.window().its("cur_dialog.title").should("eq", "Upload");
-		cy.get(uploadModal).find(".btn-modal-close").click();
-		cy.get(".modal:has(.file-uploader)").should("not.exist");
-		cy.get(original).should("contain.text", name);
-		cy.contains(".modal:visible button", /^Save Draft$/).click();
+		cy.wait("@saveRevision").then(({ response }) => {
+			expect(response.statusCode).to.eq(200);
+			const draft = response.body.message;
+			expect(draft.document_number).to.eq(draft.document);
+		});
+		cy.contains("#dms-console-revision option", /Revision 1 · Submitted.*· Effective Revision$/).should("exist");
 		cy.get(revision).should("contain", "Revision 2 · Draft");
 		cy.get(sidebar).find('a[aria-label="Download Original File"]').invoke("attr", "href").then((url) => {
+			cy.request(url).its("body").should("eq", contents);
+		});
+	});
+
+	it("keeps the file while completing an obligatory revision field", () => {
+		const title = "DMS-LOCAL-DEMO required revision " + Date.now();
+		let category, source;
+		login("Administrator");
+		visitDesk(consolePath);
+		cy.window().then(win => win.frappe.xcall("frappe.client.insert", {
+			doc: { doctype: "Document Category", category_name: title },
+		})).then(created => {
+			category = created;
+			login();
+			newDraft(title, category.name, fixture.project);
+		});
+		cy.get("@saveDraft").its("response.body.message").then(message => { source = message; });
+		cy.get(sidebar + ' [data-action="submit"]').click();
+		cy.get(revision).should("contain", "Revision 1 · Submitted");
+		login("Administrator");
+		visitDesk(consolePath);
+		cy.window().then(win => win.frappe.xcall("frappe.client.save", {
+			doc: { ...category, custom_dinext_field_rules: [{ fieldname: "description", required: 1 }] },
+		}));
+		login();
+		cy.then(() => visitDesk(consolePath + "?" + new URLSearchParams({ document: source.document, revision: source.name })));
+		cy.intercept("POST", api + "ingest").as("saveRevision");
+		cy.get(sidebar + ' [data-action="new-revision"]').click();
+		const contents = "Synthetic original with required metadata";
+		selectUploadFiles({ contents: Cypress.Buffer.from(contents), fileName: "required-revision.txt" });
+		cy.wait("@saveRevision").its("response.body.exc_type").should("eq", "MandatoryError");
+		cy.contains(".modal:visible .modal-title", "Document Details").should("be.visible");
+		cy.get('.dms-document-editor [role="tab"][data-fieldname="tab_notes"]').click();
+		cy.get('.dms-document-editor:visible [data-fieldname="description"] .ql-editor:visible')
+			.type("Synthetic required description");
+		cy.contains(".dms-document-editor .modal-footer button", /^Save$/).click();
+		cy.wait("@saveRevision").its("response.statusCode").should("eq", 200);
+		cy.get(revision).should("contain", "Revision 2 · Draft");
+		cy.get(sidebar + ' a[data-action="download"]').invoke("attr", "href").then(url => {
 			cy.request(url).its("body").should("eq", contents);
 		});
 	});

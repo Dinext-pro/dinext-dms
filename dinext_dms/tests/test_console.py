@@ -193,7 +193,8 @@ class TestConsole(FrappeTestCase):
         def suggestions(needle, purpose="filter"):
             return search_types("DocType", needle, "name", 0, 50, {"purpose": purpose})
 
-        self.assertIn(("Integration Request",), suggestions("Integration Request", "link"))
+        with patch("dinext_dms.target_picker.allowed_link_doctypes", return_value=set()):
+            self.assertIn(("Integration Request",), suggestions("Integration Request", "link"))
         self.assertNotIn(("Integration Request",), suggestions("Integration Request"))
 
         category = frappe.get_doc({
@@ -212,7 +213,8 @@ class TestConsole(FrappeTestCase):
             title="DMS type picker draft", filename="draft.txt", content=b"DMS type picker",
             company=COMPANY, category=category.name, operation_id=frappe.generate_hash(length=20),
         )
-        catalog.link(revision.document, "File", source.name)
+        with patch("dinext_dms.link_rules.allowed_link_doctypes", return_value={"Note", "File"}):
+            catalog.link(revision.document, "File", source.name)
         self.assertIn(("Note",), suggestions("Note"))
         self.assertIn(("Company",), suggestions("Company"))
         self.assertEqual(console.list_documents({

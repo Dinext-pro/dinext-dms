@@ -70,37 +70,53 @@
 		return dialog;
 	}
 
-	function upload(settings, existing, afterSave, context) {
-		const reference = existing && (existing.effective || existing.history[0]);
+	function uploadRequest(original) {
+		let signature, operationId;
+		return async (metadata, fieldValues = {}) => {
+			const fields = { ...metadata };
+			if (Object.keys(fieldValues).length) fields.field_values = JSON.stringify(fieldValues);
+			const current = JSON.stringify(fields);
+			if (current !== signature) {
+				signature = current;
+				operationId = crypto.randomUUID();
+			}
+			const payload = new FormData();
+			for (const [fieldname, value] of Object.entries(fields)) payload.set(fieldname, value);
+			payload.set("file", original);
+			payload.set("operation_id", operationId);
+			const response = await fetch("/api/method/dinext_dms.api.ingest", {
+				method: "POST", headers: { "X-Frappe-CSRF-Token": frappe.csrf_token }, body: payload,
+			});
+			const result = await response.json().catch(() => null);
+			if (!response.ok || !result?.message?.document) {
+				throw Object.assign(new Error("Upload failed"), { status: response.status, type: result?.exc_type });
+			}
+			return result.message;
+		};
+	}
+
+	function upload(settings, afterSave, context) {
+		let selectedFiles = [];
+		const requests = new Map();
 		const fields = [
-			{ fieldtype: "Data", fieldname: "title", label: __("Title"), reqd: 1, default: reference?.title },
+			{ fieldtype: "Data", fieldname: "title", label: __("Title"), reqd: 1 },
+			{ fieldtype: "Select", fieldname: "category", label: __("Category"),
+				options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1 },
+			{ fieldtype: "Select", fieldname: "company", label: __("Company"),
+				options: context?.company ? [context.company] : ["", ...settings.companies],
+				default: context?.company, read_only: Boolean(context?.company), reqd: 1 },
+			...(context ? [] : frappe.dinext_dms.targetPicker.fields({
+				typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
+				recordName: "primary_name", recordLabel: __("Primary Context"),
+			})),
+			{ fieldtype: "Button", fieldname: "choose_original", label: __("Upload"), click: selectOriginal },
+			{ fieldtype: "HTML", fieldname: "original" },
 		];
-		if (!existing) {
-			fields.push(
-				{ fieldtype: "Select", fieldname: "category", label: __("Category"),
-					options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1 },
-				{ fieldtype: "Select", fieldname: "company", label: __("Company"),
-					options: context?.company ? [context.company] : ["", ...settings.companies],
-					default: context?.company, read_only: Boolean(context?.company), reqd: 1 },
-				...(context ? [] : frappe.dinext_dms.targetPicker.fields({
-					typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
-					recordName: "primary_name", recordLabel: __("Primary Context"),
-				})),
-			);
-		} else if (reference) {
-			fields.push(
-				{ fieldtype: "Data", fieldname: "document_number", label: __("Document Number"),
-					default: reference.document_number },
-				{ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") },
-			);
-		}
-		const selectOriginal = async () => {
+		async function selectOriginal() {
 			const buttons = dialog.get_primary_btn().add(dialog.fields_dict.choose_original.$input);
 			buttons.prop("disabled", true);
 			try {
-				const files = await frappe.dinext_dms.pickFiles({
-					multiple: !existing, restrictions: settings.upload_limits.managed,
-				});
+				const files = await frappe.dinext_dms.pickFiles({ multiple: true, restrictions: settings.upload_limits.managed });
 				if (!files.length) return;
 				selectedFiles = files;
 				const batch = files.length > 1;
@@ -115,91 +131,88 @@
 			} finally {
 				buttons.prop("disabled", false);
 			}
-		};
-		fields.push(
-			{ fieldtype: "Button", fieldname: "choose_original", label: __("Upload"), click: selectOriginal,
-				depends_on: "eval:!doc.reuse_original" },
-			{ fieldtype: "HTML", fieldname: "original", depends_on: "eval:!doc.reuse_original" },
-		);
-		const requests = new Map();
-		let selectedFiles = [];
-		let dialog;
-		const saveFiles = async (values, fieldValues = {}) => {
-				const files = values.reuse_original && reference ? [null] : selectedFiles;
-				if (!files.length) {
-					frappe.msgprint(__("Select an original file."));
-					return false;
+		}
+
+		async function saveFiles(values, fieldValues = {}) {
+			const failed = [];
+			let saved;
+			for (const file of selectedFiles) {
+				if (!requests.has(file)) requests.set(file, { send: uploadRequest(file) });
+				const request = requests.get(file);
+				try {
+					request.saved ||= await request.send({
+						title: selectedFiles.length === 1 ? values.title : file.name.replace(/\.[^.]+$/, ""),
+						category: values.category, company: values.company,
+						primary_doctype: context?.doctype || values.primary_doctype || "",
+						primary_name: context?.name || values.primary_name || "",
+					}, fieldValues);
+					saved = request.saved;
+				} catch {
+					failed.push(file.name);
 				}
-				let lastSaved;
-				const failed = [];
-				for (const original of files) {
-					let item = requests.get(original);
-					if (item?.saved) {
-						lastSaved = item.saved;
-						continue;
-					}
-					const metadata = {
-						title: files.length === 1 ? values.title : original.name.replace(/\.[^.]+$/, ""),
-					};
-					if (existing) {
-						metadata.document = existing.name;
-						metadata.document_number = values.document_number || "";
-					} else {
-						Object.assign(metadata, {
-							category: values.category, company: values.company,
-							primary_doctype: context?.doctype || values.primary_doctype || "",
-							primary_name: context?.name || values.primary_name || "",
-						});
-					}
-					if (!original) metadata.reuse_revision = reference.name;
-					if (Object.keys(fieldValues).length) metadata.field_values = JSON.stringify(fieldValues);
-					const signature = JSON.stringify(metadata);
-					if (!item || item.signature !== signature) {
-						item = { signature, id: crypto.randomUUID() };
-						requests.set(original, item);
-					}
-					const payload = new FormData();
-					for (const [fieldname, value] of Object.entries(metadata)) payload.set(fieldname, value);
-					if (original) payload.set("file", original);
-					payload.set("operation_id", item.id);
-					try {
-						const response = await fetch("/api/method/dinext_dms.api.ingest", {
-							method: "POST", headers: { "X-Frappe-CSRF-Token": frappe.csrf_token }, body: payload,
-						});
-						const result = await response.json();
-						if (!response.ok || !result.message?.document) throw new Error();
-						lastSaved = item.saved = result.message;
-					} catch {
-						failed.push(original?.name || reference.title);
-					}
-				}
-				if (failed.length) {
-					status.textContent = __("Could not save {0}. Check the files and try again.", [failed.join(", ")]);
-					return false;
-				}
-				if (files.length > 1) {
-					frappe.show_alert({ message: __("Uploaded {0} documents", [files.length]), indicator: "green" });
-				}
-				await afterSave(lastSaved.document, lastSaved.name);
-		};
-		dialog = showDialog(existing ? __("New Revision") : __("New Document"), fields, __("Save Draft"),
-			async values => {
-				if (!selectedFiles.length && !values.reuse_original) return saveFiles(values);
-				const destination = existing
-					? { document: existing.name, reuse_revision: values.reuse_original ? reference?.name : undefined }
-					: { category: values.category, company: values.company };
-				const payload = await consoleRequest("get_creation_fields", destination);
-				if (!payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
-					|| Array.isArray(payload.values[key]) && !payload.values[key].length)) return saveFiles(values);
-				await frappe.dinext_dms.documentLayout.edit(payload, null, async fields => {
-					if (await saveFiles(values, fields) === false) throw new Error("Upload failed");
-					dialog.hide();
-				}, true);
+			}
+			if (failed.length) {
+				status.textContent = __("Could not save {0}. Check the files and try again.", [failed.join(", ")]);
 				return false;
 			}
-		);
+			if (selectedFiles.length > 1) {
+				frappe.show_alert({ message: __("Uploaded {0} documents", [selectedFiles.length]), indicator: "green" });
+			}
+			await afterSave(saved.document, saved.name);
+		}
+
+		const dialog = showDialog(__("New Document"), fields, __("Save Draft"), async values => {
+			if (!selectedFiles.length) {
+				frappe.msgprint(__("Select an original file."));
+				return false;
+			}
+			const payload = await consoleRequest("get_creation_fields", { category: values.category, company: values.company });
+			if (!payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
+				|| Array.isArray(payload.values[key]) && !payload.values[key].length)) return saveFiles(values);
+			await frappe.dinext_dms.documentLayout.edit(payload, null, async fields => {
+				if (await saveFiles(values, fields) === false) throw new Error("Upload failed");
+				dialog.hide();
+			}, true);
+		});
 		const status = dialog.fields_dict.original.$wrapper.attr("role", "status").get(0);
 		dialog.show();
+	}
+
+	async function uploadRevision(settings, detail, afterSave) {
+		const [file] = await frappe.dinext_dms.pickFiles({ restrictions: settings.upload_limits.managed });
+		if (!file) return;
+		const reference = detail.effective || detail.history[0];
+		const document = detail.name;
+		const metadata = { document, title: reference.title, document_number: reference.document_number || "" };
+		const send = uploadRequest(file);
+		const save = async (values) => {
+			let revision;
+			try {
+				revision = await send(metadata, values);
+			} catch (error) {
+				if (error.type !== "ValidationError") throw error;
+				// Another editor may have saved a draft while the picker was open.
+				const current = await consoleRequest("get_document", { document }).catch(() => null);
+				if (!current?.working) throw error;
+				revision = current.working;
+			}
+			await afterSave(document, revision.name);
+		};
+		async function attempt() {
+			try {
+				await save();
+			} catch (error) {
+				if (error.type === "MandatoryError") {
+					const payload = await consoleRequest("get_creation_fields", { document });
+					await frappe.dinext_dms.documentLayout.edit(payload, null, save, true);
+				} else if (!error.status || error.status >= 500) {
+					frappe.confirm(__("Could not save the revision. Retry the upload?"), () => void attempt().catch(showError));
+				} else {
+					showError();
+				}
+			}
+		}
+		await attempt();
 	}
 
 	function relatedRecords(document) {
@@ -377,7 +390,7 @@
 	function actions(settings, detail, revision, afterSave) {
 		const result = [];
 		const add = (key, label, icon, run) => result.push({ key, label, icon, run });
-		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-upload", () => upload(settings, detail, afterSave));
+		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-upload", () => uploadRevision(settings, detail, afterSave));
 		if (detail.can_edit_tags) {
 			add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail.tags, async (selected, assigned) => {
 				await consoleRequest("update_tags", {

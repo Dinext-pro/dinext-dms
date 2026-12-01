@@ -35,25 +35,26 @@ function toggleTag(tag) {
 	cy.get(".modal.show").should("not.exist");
 }
 
-function addAndRemoveNote(note) {
+function addAndRemoveTask(task) {
 	cy.get(drawerButton("reference")).click();
-	selectRelatedFilterRecord("Note", note);
+	selectRelatedFilterRecord("Task", task);
 	cy.contains(".modal.show button.btn-primary", /^Add Reference$/).click();
-	cy.contains(records + " a", note).should("be.visible");
+	cy.contains(records + " a", task).should("be.visible");
 	cy.get(records).find('[data-action="unlink-reference"]').should("not.exist");
 
 	cy.get(drawerButton("reference")).click();
-	cy.contains(".modal.show .dms-reference-entry", note)
+	cy.contains(".modal.show .dms-reference-entry", task)
 		.find('[data-action="unlink-reference"]').click();
 	cy.contains(".modal.show button", /^Yes$/).click();
-	cy.contains(records + " a", note).should("not.exist");
+	cy.contains(records + " a", task).should("not.exist");
 	cy.get(".modal.show").should("not.exist");
 }
 
 describe("Related records and tags in the document sidebar", () => {
 	it("keeps the blocks at the end of Details and orders the managed footer", () => {
 		const { document, revision } = Cypress.env("dmsNativeTools").share;
-		const { tag, note } = Cypress.env("dmsDocumentForm");
+		const { tag } = Cypress.env("dmsDocumentForm");
+		const { task } = Cypress.env("dmsContext");
 		openCard("Administrator", document, revision);
 		cy.get(tools + " .dms-sidebar-utilities").should(($toolbar) => {
 			const order = [...$toolbar.find("[data-action]")].map(node => node.dataset.action);
@@ -88,13 +89,14 @@ describe("Related records and tags in the document sidebar", () => {
 		cy.get(tags).should("contain.text", tag);
 		toggleTag(tag);
 		cy.get(tags).should("not.contain.text", tag);
-		addAndRemoveNote(note);
+		addAndRemoveTask(task);
 		cy.get("#dms-console-revision").should("have.value", revision);
 	});
 
 	it("edits standalone Document tags and correspondent through the same footer controls", () => {
 		const standalone = Cypress.env("dmsSidebarStandalone");
-		const { tag, note } = Cypress.env("dmsDocumentForm");
+		const { tag } = Cypress.env("dmsDocumentForm");
+		const { task } = Cypress.env("dmsContext");
 		openCard("Administrator", standalone);
 		showDetails();
 		cy.get(records).find("a").should("not.exist");
@@ -103,7 +105,7 @@ describe("Related records and tags in the document sidebar", () => {
 		cy.get(tags).should("contain.text", tag);
 		toggleTag(tag);
 		cy.get(tags).should("not.contain.text", tag);
-		addAndRemoveNote(note);
+		addAndRemoveTask(task);
 		cy.location("search").should((search) => {
 			expect(new URLSearchParams(search).get("document")).to.equal(standalone);
 		});

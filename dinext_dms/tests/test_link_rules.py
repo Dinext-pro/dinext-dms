@@ -17,6 +17,14 @@ class TestLinkRules(FrappeTestCase):
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.set_user("Administrator")
         seed(with_workflow=False)
+        self.settings = frappe.get_doc(c.SETTINGS)
+        self.settings.set(c.LINK_DOCTYPES, [])
+        get_cached_doc = frappe.get_cached_doc
+
+        def cached(doctype, *args, **kwargs):
+            return self.settings if doctype == c.SETTINGS else get_cached_doc(doctype, *args, **kwargs)
+
+        self.enterContext(patch.object(frappe, "get_cached_doc", side_effect=cached))
         self.target = frappe.get_doc({
             "doctype": "Note", "title": "Synthetic DMS link " + frappe.generate_hash(length=10),
             "content": "Synthetic record", "public": 0,
@@ -78,6 +86,53 @@ class TestLinkRules(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             api.get_document(revision.document)
 
+    def test_allowed_types_limit_new_links_and_an_empty_list_restores_choices(self):
+        frappe.set_user(AUTHOR)
+        revision = self._ingest()
+        existing = api.link(revision.document, "Note", self.target.name)
+        self.settings.set(c.LINK_DOCTYPES, [{"document_type": "Project"}])
+
+        with self.assertRaises(frappe.PermissionError):
+            self._ingest(primary_doctype="Note", primary_name=self.target.name)
+        with self.assertRaises(frappe.PermissionError):
+            api.link(revision.document, "Note", self.target.name, revision=revision.name)
+        self.assertEqual(search_types("DocType", "Note", "name", 0, 10), [])
+        self.assertEqual(search_records("Note", self.target.name, "name", 0, 10), [])
+        self.assertEqual(api.get_document(revision.document)["references"][0]["id"], existing["name"])
+
+        self.settings.set(c.LINK_DOCTYPES, [])
+        self.assertIn(("Note",), search_types("DocType", "Note", "name", 0, 10))
+        self.assertTrue(api.link(revision.document, "Note", self.target.name, revision=revision.name))
+
+    def test_an_installed_custom_type_can_be_allowed(self):
+        name = "DMS Link Target " + frappe.generate_hash(length=9)
+        frappe.get_doc({
+            "doctype": "DocType", "name": name, "module": "Dinext DMS", "custom": 1, "issingle": 1,
+            "fields": [{"fieldname": "title", "label": "Title", "fieldtype": "Data"}],
+            "permissions": [{"role": "System Manager", "read": 1, "write": 1}],
+        }).insert()
+        self.addCleanup(frappe.clear_cache, doctype=name)
+        self.settings.set(c.LINK_DOCTYPES, [{"document_type": name}])
+        link_rules.validate_settings(self.settings)
+        self.assertEqual(search_types("DocType", name, "name", 0, 10), [(name,)])
+        document = self._ingest(primary_doctype=name, primary_name=name)
+        self.assertEqual(api.get_document(document.document)["primary_context"]["doctype"], name)
+
+    def test_standalone_context_checks_only_new_relationships(self):
+        frappe.set_user("Administrator")
+        native = frappe.get_doc({
+            "doctype": c.DOCUMENT, "title": "Standalone DMS type rule",
+            "party_type": "Note", "party_name": self.target.name,
+        }).insert()
+        self.settings.set(c.LINK_DOCTYPES, [{"document_type": "Project"}])
+        native.title = "Standalone DMS edit with historical relationship"
+        native.save()
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc({
+                "doctype": c.DOCUMENT, "title": "Excluded standalone type",
+                "party_type": "Note", "party_name": self.target.name,
+            }).insert()
+
     def test_live_rules_block_new_bindings_on_write_and_submitted(self):
         frappe.set_user(AUTHOR)
         for required_permission, submitted, should_block in (
@@ -115,3 +170,23 @@ class TestLinkRules(FrappeTestCase):
         frappe.set_user(READER)
         with self.assertRaises(frappe.PermissionError):
             api.link(revision.document, "Note", self.target.name)
+
+
+class TestLinkTypeSettings(FrappeTestCase):
+    def test_selected_types_and_an_intentionally_empty_list_survive_setup(self):
+        from dinext_dms.setup import configure_link_doctypes
+
+        frappe.set_user("Administrator")
+        frappe.db.savepoint("link_doctype_settings")
+        try:
+            settings = frappe.get_doc(c.SETTINGS)
+            field = settings.meta.get_field(c.LINK_DOCTYPES)
+            self.assertEqual((field.fieldtype, field.options), ("Table MultiSelect", "User Select Document Type"))
+            for names in ({"Project", "Contract"}, set()):
+                settings.set(c.LINK_DOCTYPES, [{"document_type": name} for name in sorted(names)])
+                settings.save()
+                configure_link_doctypes()
+                self.assertEqual(link_rules.allowed_link_doctypes(), names)
+        finally:
+            frappe.db.rollback(save_point="link_doctype_settings")
+            frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)

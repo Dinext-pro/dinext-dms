@@ -670,3 +670,8 @@ Published,Опубликован,Document
 Approved,Утверждена,Document
 Rejected,Отклонена,Document
 This revision cannot be edited.,Эту редакцию нельзя редактировать.
+
+DMS Link DocTypes,Доктайпы для привязки DMS
+Leave empty to allow links to all supported DocTypes.,Пустой список разрешает привязку ко всем поддерживаемым доктайпам.
+Select each DMS link DocType once.,Выберите каждый доктайп для привязки DMS один раз.
+Could not save the revision. Retry the upload?,Не удалось сохранить редакцию. Повторить загрузку?

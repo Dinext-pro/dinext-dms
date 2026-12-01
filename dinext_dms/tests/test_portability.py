@@ -319,6 +319,17 @@ class TestArchiveTransfer(FrappeTestCase):
         operation_id = p.fingerprint([p.validated_operation("import-archive", operation), 0])
         ingest_key = p.validated_operation("ingest", operation_id)
         self.assertFalse(frappe.db.exists(c.REVISION, {"ingest_key": ingest_key}))
+        from dinext_dms.tests.fixtures import seed_attachment_project
+
+        frappe.set_user("Administrator")
+        project = seed_attachment_project("Synthetic ZIP link " + frappe.generate_hash(length=8))
+        frappe.set_user(AUTHOR)
+        linked = [{**mappings[0], "primary_doctype": "Project", "primary_name": project}, mappings[1]]
+        with patch("dinext_dms.link_rules.allowed_link_doctypes", return_value={"Task"}):
+            with self.assertRaises(frappe.PermissionError):
+                p.confirm_import(package_id, linked, operation)
+        self.assertFalse(frappe.db.exists(c.REVISION, {"ingest_key": ingest_key}))
+
         invalid = [mappings[0], {**mappings[1], "company": "Unknown Company"}]
         with self.assertRaises(frappe.PermissionError):
             p.confirm_import(package_id, invalid, operation)

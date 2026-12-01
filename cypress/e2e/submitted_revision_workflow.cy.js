@@ -67,12 +67,10 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		cy.get(`${picker} option:checked`).should("contain.text", "Rejected");
 		open(editor, reworkDocument, rework);
 		cy.get('.paperless-sidebar button[data-action="new-revision"]').click();
-		cy.contains('.modal:visible [data-fieldname="choose_original"] button', /^Upload$/).click();
 		selectUploadFiles({
 			contents: Cypress.Buffer.from("Synthetic replacement after rework"),
 			fileName: "reworked.txt",
 		});
-		cy.contains(".modal:visible button", /^Save Draft$/).click();
 		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Draft");
 		const requestReview = '.paperless-sidebar button[data-action="review"]';
 		cy.get(requestReview).should("be.visible");

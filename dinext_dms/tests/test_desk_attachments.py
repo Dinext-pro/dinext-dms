@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.desk.form.load import get_attachments
 from frappe.tests.utils import FrappeTestCase
@@ -91,7 +93,8 @@ class TestDeskAttachments(FrappeTestCase):
         first = self._new()
         register_archive(first.name, frappe.generate_hash(length=24))
         draft = self._new(document=first.document)
-        catalog.link(first.document, "File", self.source.name, revision=draft.name)
+        with patch("dinext_dms.link_rules.allowed_link_doctypes", return_value={"Project", "File"}):
+            catalog.link(first.document, "File", self.source.name, revision=draft.name)
         self.assertEqual(desk_attachments.resolve_file(self.source.name)["revision"], draft.name)
         self.assertEqual(self._context()["items"][0]["revision"], draft.name)
         self.assertEqual(catalog.list_documents(scope="related", target_doctype="Project",
@@ -99,6 +102,49 @@ class TestDeskAttachments(FrappeTestCase):
         frappe.set_user(READER)
         self.assertIsNone(desk_attachments.resolve_file(self.source.name))
         self.assertIsNone(self._context())
+
+    def test_type_filter_keeps_existing_attachments_and_blocks_new_file_contexts(self):
+        frappe.set_user(AUTHOR)
+        registered = self._register_source()
+        other = self._new()
+        with patch("dinext_dms.link_rules.allowed_link_doctypes", return_value={"File"}):
+            affected = self._context()
+            self.assertEqual([item["document"] for item in affected["items"]], [registered["document"]])
+            self.assertTrue(affected["items"][0]["can_detach"])
+            self.assertFalse(affected["can_attach"])
+            self.assertFalse(affected["can_create"])
+            with self.assertRaises(frappe.PermissionError):
+                attachments.candidates("Project", {"record": self.project})
+            with self.assertRaises(frappe.PermissionError):
+                catalog.link(other.document, "File", self.source.name)
+            desk_attachments.detach("Project", self.project, registered["document"])
+            with self.assertRaises(frappe.PermissionError):
+                desk_attachments.attach("Project", self.project, registered["document"])
+
+        frappe.set_user("Administrator")
+        note = frappe.get_doc({"doctype": "Note", "title": "Synthetic file move", "content": "Attachment test"}).insert()
+        with patch("dinext_dms.link_rules.allowed_link_doctypes", return_value={"Project", "File"}):
+            mapped = frappe.get_doc("File", self.source.name)
+            mapped.update({"attached_to_doctype": "Note", "attached_to_name": note.name})
+            with self.assertRaises(frappe.PermissionError):
+                mapped.save()
+            self.assertEqual(frappe.db.get_value("File", mapped.name, "attached_to_name"), self.project)
+            ordinary = frappe.get_doc("File", self.other.name)
+            ordinary.update({"attached_to_doctype": "Note", "attached_to_name": note.name})
+            ordinary.save()
+            self.assertEqual(frappe.db.get_value("File", ordinary.name, "attached_to_name"), note.name)
+
+    def test_native_document_file_cannot_move_to_an_excluded_type(self):
+        native = frappe.get_doc({"doctype": c.DOCUMENT, "title": "Synthetic native attachment"}).insert()
+        file = save_file("native-file.txt", b"Synthetic standalone original", c.DOCUMENT, native.name, is_private=1)
+        note = frappe.get_doc({
+            "doctype": "Note", "title": "Synthetic destination", "content": "Attachment test",
+        }).insert()
+        file.update({"attached_to_doctype": "Note", "attached_to_name": note.name})
+        with patch("dinext_dms.link_rules.allowed_link_doctypes", return_value={"Project"}):
+            with self.assertRaises(frappe.PermissionError):
+                file.save()
+        self.assertEqual(frappe.db.get_value("File", file.name, "attached_to_name"), native.name)
 
     def test_file_identity_and_target_access_are_rechecked(self):
         frappe.set_user(AUTHOR)

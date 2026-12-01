@@ -23,7 +23,7 @@ from dinext_dms.access import (
     target_permission,
 )
 from dinext_dms.attachment_sources import find_registration, local_attachment
-from dinext_dms.link_rules import can_link_target
+from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
 
 
 def _scope_links(target):
@@ -31,6 +31,15 @@ def _scope_links(target):
         yield row.document, row.revision
     for name in catalog.primary_documents(target):
         yield name, None
+
+
+def validate_file_context(file, method=None):
+    previous = file.get_doc_before_save()
+    destination = (file.attached_to_doctype, file.attached_to_name)
+    if not previous or not all(destination) or destination == (previous.attached_to_doctype, previous.attached_to_name):
+        return
+    if not link_doctypes_allowed(file.attached_to_doctype) and next(_file_documents(previous), None):
+        frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
 
 
 def _native_links(target, user):
@@ -56,10 +65,10 @@ def _native_links(target, user):
                 yield value, None
 
 
-def _file_links(file, user):
-    if file.is_folder or not file_allowed(file, "read", user=user):
+def _file_documents(file):
+    if file.is_folder:
         return
-    if file.attached_to_doctype == c.DOCUMENT:
+    if file.attached_to_doctype == c.DOCUMENT and file.attached_to_name:
         yield file.attached_to_name, None
     elif file.attached_to_doctype == "Document Version":
         row = frappe.db.get_value(
@@ -79,6 +88,11 @@ def _file_links(file, user):
     if local_attachment(file) and (mapping := find_registration(file)):
         yield mapping.document, mapping.name
     yield from _scope_links(file)
+
+
+def _file_links(file, user):
+    if file_allowed(file, "read", user=user):
+        yield from _file_documents(file)
 
 
 def _get_file(name):

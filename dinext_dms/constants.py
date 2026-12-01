@@ -40,6 +40,7 @@ ACK_DIGEST = "Documents for Acknowledgment"
 
 SETTINGS = "Document Management Settings"
 LINK_RULES = "custom_dinext_link_rules"
+LINK_DOCTYPES = "custom_dinext_link_doctypes"
 LINK_RULE = "Dinext DMS Link Rule"
 
 MANAGEMENT_MODE = "custom_management_mode"
