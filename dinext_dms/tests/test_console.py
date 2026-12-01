@@ -49,6 +49,34 @@ class TestConsole(FrappeTestCase):
         register_archive(revision.name, frappe.generate_hash(length=20))
         return revision
 
+    def test_new_document_number_follows_the_document_naming_rule(self):
+        token = frappe.generate_hash(length=10)
+        title = "DMS numbering " + token
+        prefix = "DMS-" + token + "-"
+        rule = frappe.get_doc({
+            "doctype": "Document Naming Rule",
+            "document_type": c.DOCUMENT,
+            "prefix": prefix,
+            "prefix_digits": 4,
+            "priority": 100,
+            "conditions": [{"field": "title", "condition": "=", "value": title}],
+        }).insert()
+        self.addCleanup(rule.clear_doctype_map)
+        frappe.set_user(AUTHOR)
+        values = {
+            "title": title, "filename": "numbering.txt", "content": b"Synthetic document numbering",
+            "operation_id": frappe.generate_hash(length=20), "company": COMPANY, "category": ARCHIVE_CATEGORY,
+        }
+
+        revision = ingest(**values)
+
+        self.assertEqual(revision.document, prefix + "0001")
+        self.assertEqual(revision.document_number, revision.document)
+        self.assertEqual(frappe.parse_json(revision.metadata_snapshot)["document_number"], revision.document)
+        self.assertEqual(frappe.db.get_value(c.DOCUMENT, revision.document, "document_code"), revision.document)
+        self.assertEqual(ingest(**values).name, revision.name)
+        self.assertEqual(frappe.db.get_value(rule.doctype, rule.name, "counter"), 1)
+
     def test_business_record_is_reused_only_during_one_catalog_call(self):
         project = seed_attachment_project("DMS Console scoped target " + frappe.generate_hash(length=10))
         revisions = [self.make_document(project=project) for _ in range(2)]

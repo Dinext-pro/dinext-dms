@@ -5,6 +5,7 @@ from datetime import date, time
 import frappe
 from frappe import _
 from frappe.model import no_value_fields, table_fields
+from frappe.model.naming import set_new_name
 from frappe.utils import cint, strip_html
 
 from dinext_dms import constants as c
@@ -450,12 +451,16 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
         from dinext_dms.lifecycle import document_dates
 
         document_dates(dates.get("expiry_date", parent.expiry_date), dates.get("review_date", parent.review_date))
+    if parent.is_new() and not number:
+        parent.update({**extras, **dates})
+        set_new_name(parent)
+        number = parent.document_code = parent.name
     proposed = validate_values(parent, {**extras, **dates, "title": title, "document_code": number}, rules, changes=entered)
     if parent.is_new():
         parent.update(snapshot_values(proposed, extras.keys() | dates.keys()))
     elif dates:
         frappe.db.set_value(c.DOCUMENT, parent.name, snapshot_values(proposed, dates))
-    return snapshot_values(proposed, extras)
+    return number, snapshot_values(proposed, extras)
 
 
 def edit_managed(document, revision_name, changes, expected, *, operation_id, legacy=False):

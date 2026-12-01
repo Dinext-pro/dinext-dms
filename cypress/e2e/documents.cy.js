@@ -14,6 +14,7 @@ function newDraft(title, category, project) {
 	visitDesk(consolePath);
 	cy.contains(".paperless-toolbar button", "New Document").click();
 	cy.get(".modal:visible").within(() => {
+		cy.get('[data-fieldname="document_number"]').should("not.exist");
 		cy.get('[data-fieldname="title"] input').type(title);
 		cy.get('[data-fieldname="category"] select').select(category);
 		cy.get('[data-fieldname="company"] select').select(company);
@@ -32,7 +33,11 @@ function newDraft(title, category, project) {
 		mimeType: "text/plain",
 	}, { dragDrop: true });
 	cy.contains(".modal:visible button", /^Save Draft$/).click();
-	cy.wait("@saveDraft").its("response.statusCode").should("eq", 200);
+	cy.wait("@saveDraft").then(({ response }) => {
+		expect(response.statusCode).to.eq(200);
+		const { document, document_number: number } = response.body.message;
+		expect(number).to.be.a("string").and.to.eq(document);
+	});
 	cy.get(revision).should("contain", "Working Revision");
 }
 
@@ -97,6 +102,8 @@ describe("Dinext document actions in the native console", () => {
 		cy.get(".paperless-toolbar .search-box input").type(title);
 		cy.get(".paperless-card .doc-title").contains(title).should("be.visible");
 		cy.get("@saveDraft").its("response.body.message.document").then((id) => {
+			cy.contains(".paperless-card .doc-title", title).should("contain.text", id)
+				.closest(".paperless-card").find(".doc-meta").should("not.exist");
 			const query = id.toLowerCase();
 			cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*", (request) => {
 				if (JSON.parse(request.query.filters).query === query) request.alias = "searchById";
@@ -150,9 +157,9 @@ describe("Dinext document actions in the native console", () => {
 
 	it("sends a fixed revision to the existing approval queue", () => {
 		newDraft("Controlled console " + Date.now(), controlled, fixture.project);
-		cy.get(sidebar).find('button[aria-label="Request Review"]').click();
+		cy.get(sidebar).find('button[data-action="review"]').click();
 		cy.get(revision).should("contain", "Revision 1 · Pending Approval");
-		cy.get(sidebar + " select").invoke("val").then((revisionId) => {
+		cy.get("#dms-console-revision").invoke("val").then((revisionId) => {
 			login(fixture.reviewer || "dms-reviewer-1@example.test");
 			visitDesk("/app/dinext-document-revision/" + revisionId);
 			cy.contains("Download Original").should("be.visible");

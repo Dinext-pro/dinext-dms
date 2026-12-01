@@ -26,7 +26,7 @@
 			action_revision: revision.action_revision,
 			action_revisions: revision.action_revisions || [],
 			document_name: revision.title,
-			document_code: revision.document_number,
+			document_code: revision.document_number === revision.document ? null : revision.document_number,
 			document_date: revision.document_date,
 			search_excerpt: revision.snippet,
 			category: document.category,
@@ -74,8 +74,6 @@
 		const reference = existing && (existing.effective || existing.history[0]);
 		const fields = [
 			{ fieldtype: "Data", fieldname: "title", label: __("Title"), reqd: 1, default: reference?.title },
-			{ fieldtype: "Data", fieldname: "document_number", label: __("Document Number"),
-				default: reference?.document_number },
 		];
 		if (!existing) {
 			fields.push(
@@ -90,7 +88,11 @@
 				})),
 			);
 		} else if (reference) {
-			fields.push({ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") });
+			fields.push(
+				{ fieldtype: "Data", fieldname: "document_number", label: __("Document Number"),
+					default: reference.document_number },
+				{ fieldtype: "Check", fieldname: "reuse_original", label: __("Reuse the previous original") },
+			);
 		}
 		const selectOriginal = async () => {
 			const buttons = dialog.get_primary_btn().add(dialog.fields_dict.choose_original.$input);
@@ -103,7 +105,7 @@
 				selectedFiles = files;
 				const batch = files.length > 1;
 				dialog.set_df_property("title", "reqd", !batch);
-				for (const name of ["title", "document_number"]) dialog.set_df_property(name, "hidden", batch);
+				dialog.set_df_property("title", "hidden", batch);
 				if (!batch && !dialog.get_value("title")) {
 					dialog.set_value("title", files[0].name.replace(/\.[^.]+$/, ""));
 				}
@@ -138,10 +140,10 @@
 					}
 					const metadata = {
 						title: files.length === 1 ? values.title : original.name.replace(/\.[^.]+$/, ""),
-						document_number: files.length === 1 ? values.document_number || "" : "",
 					};
 					if (existing) {
 						metadata.document = existing.name;
+						metadata.document_number = values.document_number || "";
 					} else {
 						Object.assign(metadata, {
 							category: values.category, company: values.company,

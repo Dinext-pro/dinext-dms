@@ -205,7 +205,7 @@ def ingest(
         title=title, document=document, company=company, category=category,
         primary_doctype=primary_doctype, primary_name=primary_name,
     )
-    fields = prepare_ingest(
+    number, fields = prepare_ingest(
         parent, title, number, field_values, original_sha256=original_hash,
         carry_ocr=carry_ocr, ocr_source_revision=ocr_source_revision,
     )

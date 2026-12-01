@@ -117,7 +117,8 @@ def version_for(document, version_name, *, for_update=False):
 def append_version(document, filename, content):
     if document.is_new():
         with provider_write(c.PROVIDER):
-            document.insert(ignore_permissions=True)
+            # Keep the name already assigned for the automatic document number.
+            document.insert(ignore_permissions=True, set_name=document.name)
 
     checksum = hashlib.sha256(content).hexdigest()
     version_name = frappe.db.get_value(
