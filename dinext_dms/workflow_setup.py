@@ -81,6 +81,7 @@ def create_approval_workflow(
     if assigned_approvers:
         condition += f" and doc.{c.APPROVAL_ASSIGNEES}"
         reviewer_role = "All"
+        reviewer_fields["allow_self_approval"] = 0
         reviewer_fields["condition"] = (
             "frappe.session.user in [row.get('user') for row in "
             f"(doc.get('{c.APPROVAL_ASSIGNEES}') or [])]"

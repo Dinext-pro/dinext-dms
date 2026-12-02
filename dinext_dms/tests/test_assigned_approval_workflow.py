@@ -1,4 +1,5 @@
 import frappe
+from frappe.client import save
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
@@ -8,7 +9,9 @@ from dinext_dms.approver_selection import assigned_users
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import snapshot_fields
 from dinext_dms.tests.fixtures import AUTHOR, COMPANY, READER, RESTRICTED, REVIEWER_1, REVIEWER_2, seed
-from dinext_dms.workflow_setup import ASSIGNED_APPROVAL, create_approval_workflow, next_selection_order
+from dinext_dms.workflow_setup import (
+    ASSIGNED_APPROVAL, _ensure_workflow_records, create_approval_workflow, next_selection_order,
+)
 
 
 class TestAssignedApprovalWorkflow(FrappeTestCase):
@@ -102,6 +105,164 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
         self.assertEqual(revision.reload().get("approval_outcome"), c.APPROVED)
         self.assertEqual(revision.publication_status, c.AWAITING_EFFECTIVE_DATE)
         self.assertEqual(revision.docstatus, 0)
+
+    def test_author_only_selection_leaves_an_editable_draft_without_tasks(self):
+        name = self._new_assigned_route()
+        reviewer_actions = [row for row in frappe.get_doc("Workflow", name).transitions
+                            if row.action in (c.APPROVE_ACTION, c.REJECT_ACTION)]
+        self.assertEqual([row.allow_self_approval for row in reviewer_actions], [0, 0])
+        revision = self._draft({c.APPROVAL_USERS: [{"user": AUTHOR}]})
+        self.assertEqual(assigned_users(revision), [AUTHOR])
+        self.assertEqual(
+            approvals.approval_route(frappe.get_doc(c.DOCUMENT, revision.document), revision).name,
+            name,
+        )
+        callbacks = tuple(frappe.db.after_commit._functions)
+        with self.assertRaisesRegex(frappe.ValidationError, "No eligible approvers"):
+            approvals.request_review(revision.name, self._request_id(), name)
+
+        revision.reload()
+        self.assertEqual(revision.workflow_state, c.DRAFT)
+        self.assertFalse(revision.sealed_at or revision.review_requested or revision.review_key)
+        self.assertEqual(assigned_users(revision), [AUTHOR])
+        self.assertEqual(tuple(frappe.db.after_commit._functions), callbacks)
+        reference = {"reference_doctype": c.REVISION, "reference_name": revision.name}
+        self.assertFalse(frappe.db.exists("Workflow Task", reference))
+        self.assertFalse(frappe.db.exists("Workflow Action", reference))
+        self.assertFalse(frappe.db.exists("Notification Log", {
+            "document_type": c.REVISION, "document_name": revision.name,
+        }))
+        parent = frappe.get_doc(c.DOCUMENT, revision.document)
+        self.assertEqual(parent.get(c.WORKING), revision.name)
+        self.assertIn(c.APPROVAL_USERS, document_fields.managed_payload(parent, revision)["editable"])
+        self.assertFalse(approvals.draft_lifecycle_actions(parent, revision)["can_submit"])
+
+    def test_reviewers_who_lose_access_leave_draft_and_can_retry_after_restoration(self):
+        revision = self._draft({c.APPROVAL_USERS: [{"user": REVIEWER_1}, {"user": REVIEWER_2}]})
+        key = self._request_id()
+        frappe.set_user("Administrator")
+        self.category.set("roles_with_access", [{"role": c.EDITOR}])
+        self.category.save()
+        frappe.set_user(AUTHOR)
+        with self.assertRaisesRegex(frappe.ValidationError, "No eligible approvers"):
+            approvals.request_review(revision.name, key, ASSIGNED_APPROVAL)
+
+        self.assertEqual(revision.reload().workflow_state, c.DRAFT)
+        self.assertFalse(revision.review_requested or revision.sealed_at or revision.review_key)
+        self.assertFalse(frappe.db.exists("Workflow Process", {
+            "reference_doctype": c.REVISION, "reference_name": revision.name,
+        }))
+        frappe.set_user("Administrator")
+        self.category.set("roles_with_access", [{"role": c.READER}])
+        self.category.save()
+        frappe.set_user(AUTHOR)
+        started = approvals.request_review(revision.name, key, ASSIGNED_APPROVAL)
+        self.assertEqual(started.workflow_state, c.PENDING)
+        self.assertEqual(set(self._review_tasks(started.name)), {REVIEWER_1, REVIEWER_2})
+
+    def test_repeating_send_and_vote_keeps_one_round_and_one_recorded_vote(self):
+        revision = self._draft({c.APPROVAL_USERS: [{"user": REVIEWER_1}, {"user": REVIEWER_2}]})
+        request = self._request_id()
+        first = approvals.request_review(revision.name, request, ASSIGNED_APPROVAL)
+        self.assertEqual(first.workflow_state, c.PENDING)
+        tasks = self._review_tasks(revision.name)
+        self.assertEqual(set(tasks), {REVIEWER_1, REVIEWER_2})
+        self.assertEqual(approvals.request_review(revision.name, request, ASSIGNED_APPROVAL).name, first.name)
+        self.assertEqual(self._review_tasks(revision.name), tasks)
+        with self.assertRaises(frappe.ValidationError):
+            approvals.request_review(revision.name, self._request_id(), ASSIGNED_APPROVAL)
+        self.assertEqual(self._review_tasks(revision.name), tasks)
+
+        frappe.set_user(REVIEWER_1)
+        vote_key = self._request_id()
+        first_vote = vote(tasks[REVIEWER_1], action=c.APPROVE_ACTION, request_id=vote_key)
+        saved = frappe.db.get_value("Workflow Task", tasks[REVIEWER_1], ["completed_at", "correlation_id"])
+        self.assertFalse(first_vote["transitioned"])
+        self.assertTrue(saved[0])
+        self.assertEqual(saved[1], vote_key)
+        # A completed task no longer grants the reviewer access to the working revision.
+        with self.assertRaises(frappe.PermissionError):
+            vote(tasks[REVIEWER_1], action=c.APPROVE_ACTION, request_id=vote_key)
+        self.assertEqual(frappe.db.get_value("Workflow Task", tasks[REVIEWER_1], ["completed_at", "correlation_id"]), saved)
+        self.assertEqual(self._review_tasks(revision.name), {REVIEWER_2: tasks[REVIEWER_2]})
+        self.assertEqual(revision.reload().workflow_state, c.PENDING)
+
+    def test_hidden_roster_cannot_be_set_directly_and_stale_edit_keeps_the_new_selection(self):
+        revision = self._draft({c.APPROVAL_USERS: [{"user": REVIEWER_1}]})
+        document = revision.document
+        parent = frappe.get_doc(c.DOCUMENT, document)
+        initial = document_fields.managed_payload(parent, revision)["stamp"]
+        with self.assertRaises(frappe.PermissionError):
+            document_fields.edit_managed(
+                document, revision.name, {c.APPROVAL_ASSIGNEES: [{"user": REVIEWER_2}]},
+                initial, operation_id=self._request_id(),
+            )
+        revision.set(c.APPROVAL_ASSIGNEES, [{"user": REVIEWER_2}])
+        with self.assertRaises(frappe.PermissionError):
+            save(revision.as_dict())
+        self.assertEqual(assigned_users(revision.reload()), [REVIEWER_1])
+
+        selection = [{"user": REVIEWER_2}]
+        document_fields.edit_managed(
+            document, revision.name, {c.APPROVAL_USERS: selection}, initial, operation_id=self._request_id(),
+        )
+        with self.assertRaises(frappe.TimestampMismatchError):
+            document_fields.edit_managed(
+                document, revision.name, {c.APPROVAL_USERS: [{"user": REVIEWER_1}]},
+                initial, operation_id=self._request_id(),
+            )
+        self.assertEqual(assigned_users(revision.reload()), [REVIEWER_2])
+        self.assertEqual(snapshot_fields(revision)[c.APPROVAL_USERS], selection)
+
+    def _new_assigned_route(self):
+        original_active = frappe.db.get_value("Workflow", ASSIGNED_APPROVAL, "is_active")
+        self.addCleanup(frappe.db.set_value, "Workflow", ASSIGNED_APPROVAL, "is_active", original_active)
+        frappe.db.set_value("Workflow", ASSIGNED_APPROVAL, "is_active", 0)
+        return create_approval_workflow(
+            "DMS Assigned QA Custom " + self.key, category=self.category.name,
+            assigned_approvers=True, selection_order=next_selection_order(),
+        )
+
+    def test_custom_quorum_action_and_comment_follow_configured_workflow(self):
+        name = self._new_assigned_route()
+        action = "DMS Confirm " + self.key
+        _ensure_workflow_records([], [action])
+        reviewer_choices = {c.APPROVAL_USERS: [{"user": REVIEWER_1}, {"user": REVIEWER_2}],
+                            c.EFFECTIVE_DATE: add_days(nowdate(), 2)}
+        for policy, count in (("Any", 1), ("Minimum", 2)):
+            with self.subTest(policy=policy):
+                frappe.set_user("Administrator")
+                route = frappe.get_doc("Workflow", name)
+                approve = next(row for row in route.transitions if row.next_state == c.APPROVED)
+                approve.update({
+                    "action": action, "custom_parallel_approval_policy": policy,
+                    "custom_minimum_approvals": count, "custom_comment_is_required": 1,
+                })
+                route.save()
+                revision = self._draft(reviewer_choices)
+                approvals.request_review(revision.name, self._request_id(), name)
+                tasks = self._review_tasks(revision.name)
+                frappe.set_user(REVIEWER_1)
+                with self.assertRaises(frappe.ValidationError):
+                    vote(tasks[REVIEWER_1], action=action, request_id=self._request_id(), comment="  ")
+                first = vote(tasks[REVIEWER_1], action=action, request_id=self._request_id(), comment="Checked")
+                self.assertEqual(first["transitioned"], count == 1)
+                if count > 1:
+                    frappe.set_user(REVIEWER_2)
+                    last = vote(tasks[REVIEWER_2], action=action, request_id=self._request_id(), comment="Confirmed")
+                    self.assertTrue(last["transitioned"])
+                self.assertEqual(revision.reload().approval_outcome, c.APPROVED)
+                self.assertEqual(revision.publication_status, c.AWAITING_EFFECTIVE_DATE)
+
+    @staticmethod
+    def _review_tasks(revision):
+        tasks = frappe.get_all("Workflow Task", filters={
+            "reference_doctype": c.REVISION, "reference_name": revision, "workflow_state": c.PENDING,
+            "status": "Working", "approver": ("in", [REVIEWER_1, REVIEWER_2]),
+        }, fields=["name", "approver"])
+        result = {row.approver: row.name for row in tasks}
+        assert len(result) == len(tasks), tasks
+        return result
 
     def test_a_saved_roster_does_not_block_submit_when_no_workflow_matches(self):
         revision = self._draft({c.APPROVAL_USERS: [{"user": REVIEWER_1}]})

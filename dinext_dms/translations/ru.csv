@@ -725,3 +725,4 @@ Enabled,Включено
 Assigned Approvers,Назначенные согласующие
 One of the selected approver records is unavailable.,Одна из выбранных записей согласующих недоступна.
 The assigned approvers are maintained by the server.,Состав согласующих заполняется сервером.
+No eligible approvers can advance this workflow.,Нет доступных согласующих для запуска маршрута.

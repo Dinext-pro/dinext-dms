@@ -1,5 +1,5 @@
 import {
-	expandDesktopSearch, loginDeskSession, selectDeskLink, selectUploadFiles, visitDesk,
+	expandDesktopSearch, loginDeskSession, selectDeskLink, selectUploadFiles, uploadModal, visitDesk,
 } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
@@ -29,22 +29,28 @@ function openDocument({ document, revision }, name = revision) {
 	cy.get(picker).should("have.value", name);
 }
 
-function findDocument(case_) {
-	visitDesk(consolePath);
+function searchDocument(case_) {
 	expandDesktopSearch();
 	cy.get(".paperless-toolbar .search-box input").clear().type(case_.title);
 	return card(case_).should("be.visible");
 }
 
 function openAssignment(case_, user, revision = case_.revision) {
-	if (user) loginDeskSession(user);
-	findDocument(case_).find(".doc-action-marker").should("be.visible").click();
+	if (user) {
+		loginDeskSession(user);
+		visitDesk(consolePath);
+	}
+	searchDocument(case_).find(".doc-action-marker").should("be.visible").click();
 	cy.get(picker).should("have.value", revision);
 }
 
-function switchToGroupApprover(data) {
+function switchToGroupApprover(data, case_) {
 	loginDeskSession(data.readers.unselected);
 	visitDesk(consolePath);
+	searchDocument(case_).find(".doc-action-marker").should("not.exist");
+	card(case_).click();
+	cy.get(picker).should("have.value", case_.effective);
+	cy.get(voteButtons).should("not.exist");
 	cy.intercept("POST", "**/api/method/frappe.core.doctype.user.user.impersonate").as("switchUser");
 	cy.get(".delegation-menu button[data-toggle='dropdown']").click();
 	cy.contains(".delegation-menu .dropdown-item", data.delegatorLabel).click();
@@ -57,12 +63,23 @@ function switchToGroupApprover(data) {
 	});
 }
 
+function approverPill(field, value) {
+	return cy.get(editorField(field)).find('.tb-selected-value[data-value="' + encodeURIComponent(value) + '"]');
+}
+
 function chooseApprover(field, value) {
 	const control = editorField(field);
 	cy.get(control).find(".table-multiselect").should("be.visible");
 	selectDeskLink(control, value);
-	cy.get(control).find('.tb-selected-value[data-value="' + encodeURIComponent(value) + '"]')
-		.should("be.visible");
+	approverPill(field, value).should("be.visible");
+	cy.get(control).find("input").blur();
+	cy.get(control).find("input").should("have.attr", "aria-expanded", "false");
+}
+
+function removeApprover(field, value) {
+	approverPill(field, value).find(".btn-remove").click();
+	approverPill(field, value).should("not.exist");
+	cy.get(editorField(field)).find("input").should("have.attr", "aria-expanded", "false");
 }
 
 function saveDraft() {
@@ -71,14 +88,15 @@ function saveDraft() {
 	button("edit").should("be.visible");
 }
 
+function requestedWorkflow({ body }) {
+	return typeof body === "string" ? new URLSearchParams(body).get("expected_workflow") : body.expected_workflow;
+}
+
 function sendForReview(workflow) {
 	button("review").should("have.attr", "aria-label", "Request Document Review").click();
 	cy.wait("@sendForReview").then(({ request, response }) => {
 		expect(response.statusCode, response.body._server_messages || response.body.exception).to.equal(200);
-		const selected = typeof request.body === "string"
-			? new URLSearchParams(request.body).get("expected_workflow")
-			: request.body.expected_workflow;
-		expect(selected).to.equal(workflow);
+		expect(requestedWorkflow(request)).to.equal(workflow);
 	});
 	cy.get(selectedRevision).should("contain.text", "Pending Approval");
 }
@@ -113,9 +131,16 @@ suite("Assigned approvers for managed Document revisions", () => {
 		cy.get(approversTab).should("be.visible").then(tab => expect(tab.text().trim()).to.equal("Approvers"));
 		button("edit").click();
 		cy.get(approversTab).click();
-		chooseApprover(fields.users, data.readers.direct);
-		chooseApprover(fields.groups, data.group);
-		chooseApprover(fields.departments, data.department);
+		const selections = [
+			[fields.users, data.readers.direct, data.readers.unselected],
+			[fields.groups, data.group, data.removedGroup],
+			[fields.departments, data.department, data.removedDepartment],
+		];
+		for (const [field, selected, removed] of selections) {
+			chooseApprover(field, selected);
+			chooseApprover(field, removed);
+			removeApprover(field, removed);
+		}
 		cy.get(detailsTab).click();
 		cy.window().then(win => {
 			const formatted = win.frappe.datetime.str_to_user(data.effectiveDate);
@@ -123,31 +148,31 @@ suite("Assigned approvers for managed Document revisions", () => {
 			cy.get(input).filter(":visible").should("have.length", 1).clear().type(formatted).blur();
 		});
 		saveDraft();
-		openDocument(case_);
-		cy.get(approversTab).should("be.visible");
+		button("edit").click();
+		cy.get(approversTab).click();
+		for (const [field, selected, removed] of selections) {
+			approverPill(field, selected).should("be.visible");
+			approverPill(field, removed).should("not.exist");
+		}
+		button("cancel-edit").click();
 		sendForReview(assignedWorkflow);
-
-		loginDeskSession(data.readers.unselected);
-		findDocument(case_).find(".doc-action-marker").should("not.exist");
-		openDocument(case_, case_.effective);
-		cy.get(voteButtons).should("not.exist");
 
 		openAssignment(case_, data.readers.direct);
 		vote(approve).click();
 		assertVote(false);
-		findDocument(case_).find(".doc-action-marker").should("not.exist");
+		card(case_).find(".doc-action-marker").should("not.exist");
 
-		switchToGroupApprover(data);
+		switchToGroupApprover(data, case_);
 		openAssignment(case_);
 		vote(approve).click();
 		assertVote(false);
 		cy.task("verifyAssignedApproverVote", null, { log: false, timeout: 80000 });
-		findDocument(case_).find(".doc-action-marker").should("not.exist");
+		card(case_).find(".doc-action-marker").should("not.exist");
 
 		openAssignment(case_, data.readers.department);
 		vote(approve).click();
 		assertVote(true);
-		findDocument(case_).find(".doc-action-marker").should("not.exist");
+		card(case_).find(".doc-action-marker").should("not.exist");
 
 		loginDeskSession(data.editor);
 		openDocument(case_);
@@ -179,7 +204,8 @@ suite("Assigned approvers for managed Document revisions", () => {
 		cy.get(".modal:visible [data-fieldname='comment'] textarea").type("Synthetic revision needs corrections").blur();
 		cy.contains(".modal:visible button", /^Apply$/).click();
 		assertVote(true);
-		findDocument(case_).find(".doc-action-marker").should("not.exist");
+		visitDesk(consolePath);
+		searchDocument(case_).find(".doc-action-marker").should("not.exist");
 
 		loginDeskSession(data.editor);
 		openDocument(case_);
@@ -187,7 +213,12 @@ suite("Assigned approvers for managed Document revisions", () => {
 		button("review").should("not.exist");
 		inspectRevision(case_.revision, { workflow_state: "Rejected", approval_outcome: "Rejected" });
 		cy.intercept("POST", "**/api/method/dinext_dms.api.ingest").as("newRevision");
-		button("new-revision").click();
+		button("new-revision").should("be.visible").and("be.enabled").click();
+		cy.window().should(win => {
+			const dialog = win.cur_dialog;
+			const title = dialog?.display ? dialog.$wrapper.find(".modal-title").text().trim() : "no open dialog";
+			expect(dialog?.$wrapper.is(uploadModal), "Upload dialog after New Revision (" + title + ")").to.equal(true);
+		});
 		selectUploadFiles({
 			contents: Cypress.Buffer.from(case_.title + " corrected"),
 			fileName: "assigned-approvers-corrected.txt",
@@ -199,15 +230,51 @@ suite("Assigned approvers for managed Document revisions", () => {
 			cy.get(picker).should("have.value", newRevision);
 			button("edit").click();
 			cy.get(approversTab).click();
-			const users = editorField(fields.users);
-			cy.get(users).find('.tb-selected-value[data-value="' + encodeURIComponent(data.readers.direct) + '"]')
-				.should("be.visible");
+			approverPill(fields.users, data.readers.direct).should("be.visible");
+			removeApprover(fields.users, data.readers.direct);
 			chooseApprover(fields.users, data.readers.group);
 			saveDraft();
 			sendForReview(assignedWorkflow);
 			openAssignment(case_, data.readers.group, newRevision);
 			inspectRevision(newRevision, { workflow_state: "Pending Approval" });
+			vote(approve).click();
+			assertVote(true);
+			cy.get(selectedRevision).should("contain.text", "Effective Revision");
 		});
+	});
+
+	it("keeps the revision editable when the selected approver lacks document access", () => {
+		const data = fixture();
+		const case_ = data.cases.inaccessible;
+		const message = "No eligible approvers can advance this workflow.";
+		loginDeskSession(data.editor);
+		openDocument(case_);
+		button("edit").click();
+		cy.get(approversTab).click();
+		chooseApprover(fields.users, data.inaccessibleUser);
+		saveDraft();
+
+		button("submit").should("not.exist");
+		button("review").click();
+		cy.wait("@sendForReview").then(({ request, response }) => {
+			expect(requestedWorkflow(request)).to.equal(assignedWorkflow);
+			expect(response.statusCode).to.equal(417);
+			expect(response.body._server_messages).to.contain(message);
+		});
+		cy.contains(".modal:visible .modal-body", message).should("be.visible")
+			.closest(".modal").find(".btn-modal-close").click();
+		cy.get(selectedRevision).should("contain.text", "Draft");
+		inspectRevision(case_.revision, { workflow_state: "Draft", docstatus: 0, review_requested: 0 });
+		button("edit").click();
+		cy.get(approversTab).click();
+		approverPill(fields.users, data.inaccessibleUser).should("be.visible");
+		button("save-edit").should("be.visible").and("be.enabled");
+		button("cancel-edit").click();
+		cy.task("verifyNoReviewTasks", null, { log: false, timeout: 80000 });
+
+		loginDeskSession(data.readers.legacy);
+		visitDesk(consolePath);
+		searchDocument(case_).find(".doc-action-marker").should("not.exist");
 	});
 
 	it("uses the matching role workflow when the assigned roster is empty", () => {

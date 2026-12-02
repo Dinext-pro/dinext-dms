@@ -10,6 +10,7 @@ from frappe.sessions import clear_sessions
 from frappe.utils import add_days, nowdate
 
 from dinext_dms import constants as c
+from dinext_dms.access import document_allowed
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
 from dinext_dms.storage import remove_blob
@@ -21,7 +22,7 @@ FIXTURE_KEY = "dmsAssignedApprovers"
 PREFIX = "DMS-LOCAL-DEMO Assigned Approvers"
 
 
-def make_user(run, name, roles):
+def make_user(run, name, roles, *, company_access=True):
     email = f"dms-assigned-{run}-{name}@example.test"
     frappe.get_doc({
         "doctype": "User",
@@ -34,7 +35,8 @@ def make_user(run, name, roles):
         "roles": [{"role": role} for role in roles],
     }).insert()
     frappe.db.set_value("Notification Settings", email, "enable_email_notifications", 0)
-    frappe.get_doc(doctype="User Permission", user=email, allow="Company", for_value=COMPANY).insert()
+    if company_access:
+        frappe.get_doc(doctype="User Permission", user=email, allow="Company", for_value=COMPANY).insert()
     return email
 
 
@@ -85,6 +87,8 @@ def make_fixture():
         for name in ("direct", "group", "department", "unselected")
     }
     readers["legacy"] = make_user(run, "legacy", [c.READER, c.APPROVER])
+    inaccessible_user = make_user(run, "inaccessible", ["Prepared Report User"], company_access=False)
+    assert frappe.db.get_value("User", inaccessible_user, ["enabled", "user_type"]) == (1, "System User")
     today = nowdate()
     delegation = frappe.get_doc(
         doctype="User Delegate", delegator=readers["group"], delegate=readers["unselected"],
@@ -95,19 +99,23 @@ def make_fixture():
     for user in readers.values():
         frappe.share.add("Project", project, user, read=1, notify=0)
 
-    department = frappe.get_doc(
-        doctype="Department", company=COMPANY, department_name=f"DMS Assignment {run}",
-    ).insert().name
+    departments = {
+        key: frappe.get_doc(
+            doctype="Department", company=COMPANY, department_name=f"DMS Assignment {key} {run}",
+        ).insert().name
+        for key in ("selected", "removed")
+    }
     employees = [
         frappe.get_doc(
             doctype="Employee", company=COMPANY, status="Active", user_id=readers[name],
-            department=department, first_name=f"DMS Assignment {name} {run}",
+            department=departments[key], first_name=f"DMS Assignment {name} {run}",
             gender="Male", date_of_birth="1990-01-01", date_of_joining="2025-01-01",
             create_user_permission=0,
         ).insert().name
-        for name in ("direct", "department")
+        for name, key in (("direct", "selected"), ("department", "selected"), ("unselected", "removed"))
     ]
     group = make_group(f"DMS Assignment {run}", [readers[name] for name in ("direct", "group")])
+    removed_group = make_group(f"DMS Assignment Removed {run}", [readers["unselected"]])
 
     categories = {
         case: frappe.get_doc({
@@ -122,7 +130,7 @@ def make_fixture():
     cases = {}
     try:
         frappe.set_user(editor)
-        for case in ("approve", "reject", "disabled", "empty"):
+        for case in ("approve", "reject", "disabled", "empty", "inaccessible"):
             policy = case if case == "disabled" else "enabled"
             # Save a selection before disabling the feature for this category.
             fields = {c.APPROVAL_USERS: [{"user": readers["direct"]}]} if case == "disabled" else None
@@ -130,6 +138,7 @@ def make_fixture():
     finally:
         frappe.set_user("Administrator")
 
+    assert not document_allowed(frappe.get_doc(c.DOCUMENT, cases["inaccessible"]["document"]), inaccessible_user)
     frappe.get_doc(c.CATEGORY, categories["disabled"]).update({
         c.APPROVAL_SELECTION_POLICY: "Disabled",
     }).save()
@@ -139,10 +148,13 @@ def make_fixture():
     return {
         "editor": editor,
         "readers": readers,
+        "inaccessibleUser": inaccessible_user,
         "project": project,
         "projectTitle": project_title,
         "group": group,
-        "department": department,
+        "removedGroup": removed_group,
+        "department": departments["selected"],
+        "removedDepartment": departments["removed"],
         "delegation": delegation,
         "delegatorLabel": frappe.db.get_value("User", readers["group"], "full_name"),
         "employees": employees,
@@ -216,9 +228,19 @@ def verify_delegated_vote(records_file):
     ), "The vote did not retain both identities"
 
 
+def verify_no_review_tasks(records_file):
+    fixture = json.loads(records_file.read_text())
+    reference = {
+        "reference_doctype": c.REVISION,
+        "reference_name": fixture["cases"]["inaccessible"]["revision"],
+    }
+    for doctype in ("Workflow Task", "Workflow Action"):
+        assert not frappe.db.exists(doctype, reference), f"Blocked review created a {doctype}"
+
+
 def cleanup(records_file, sessions_file):
     fixture = json.loads(records_file.read_text())
-    users = [fixture["editor"], *fixture["readers"].values()]
+    users = [fixture["editor"], *fixture["readers"].values(), fixture["inaccessibleUser"]]
     assert all(user.startswith("dms-assigned-") and user.endswith("@example.test") for user in users)
     for user in users:
         if frappe.db.exists("User", user):
@@ -239,9 +261,9 @@ def cleanup(records_file, sessions_file):
     delete_records("Workflow", [fixture["fallbackWorkflow"]])
     delete_records(c.CATEGORY, fixture["categories"].values())
     delete_records("User Delegate", [fixture["delegation"]])
-    delete_records("User Group", [fixture["group"]])
+    delete_records("User Group", [fixture["group"], fixture["removedGroup"]])
     delete_records("Employee", fixture["employees"])
-    delete_records("Department", [fixture["department"]])
+    delete_records("Department", [fixture["department"], fixture["removedDepartment"]])
     delete_records("Project", [fixture["project"]])
     delete_records("User", users)
     frappe.db.commit()
@@ -271,6 +293,8 @@ def main():
             create_sessions(fixture, sessions_file, key=FIXTURE_KEY, users=users)
         elif action == "verify-delegated-vote":
             verify_delegated_vote(records_file)
+        elif action == "verify-no-review-tasks":
+            verify_no_review_tasks(records_file)
         elif action == "cleanup":
             cleanup(records_file, sessions_file)
         else:

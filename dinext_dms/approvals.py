@@ -94,6 +94,10 @@ class ApprovalRouteChanged(frappe.ValidationError):
     pass
 
 
+class _ReviewWithoutApprovers(Exception):
+    pass
+
+
 def draft_lifecycle_actions(parent, record):
     actions = {"can_submit": False, "can_request_review": False, "review_workflow": None}
     if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
@@ -225,6 +229,7 @@ def _require_route(record, parent, route):
 
 def request_review(revision, request_id, expected_workflow=None, transition_uuid=None, comment=None):
     from dinext_common.workflow_approval import api
+    from dinext_common.workflow_approval.engine import NoEligibleApproversError, _atomic_workflow_attempt
 
     parent, record = lock_revision(revision)
     require_document(parent, "edit")
@@ -254,13 +259,19 @@ def request_review(revision, request_id, expected_workflow=None, transition_uuid
         record.set(c.APPROVAL_ASSIGNEES, [])
     if outcome_workflow(route):
         record.publication_status = c.RELEASE_IN_REVIEW
-    with allow_revision_write(mode="request"), preparing_round(record.name):
-        record.save(ignore_permissions=True)
-    api.apply_workflow(
-        {"doctype": c.REVISION, "name": record.name}, start.action,
-        request_id=key, workflow=route.name, transition_uuid=start.custom_transition_uuid, comment=comment,
-    )
-    return frappe.get_doc(c.REVISION, record.name)
+    try:
+        with _atomic_workflow_attempt(rollback_on=(_ReviewWithoutApprovers, NoEligibleApproversError)):
+            with allow_revision_write(mode="request"), preparing_round(record.name):
+                record.save(ignore_permissions=True)
+            api.apply_workflow(
+                {"doctype": c.REVISION, "name": record.name}, start.action,
+                request_id=key, workflow=route.name, transition_uuid=start.custom_transition_uuid, comment=comment,
+            )
+            record = frappe.get_doc(c.REVISION, record.name)
+            _require_actionable_review(record)
+    except (_ReviewWithoutApprovers, NoEligibleApproversError):
+        frappe.throw(_("No eligible approvers can advance this workflow."))
+    return record
 
 
 def _check_cohort(probe, parent, route):
@@ -287,18 +298,48 @@ def _check_cohort(probe, parent, route):
     frappe.throw(_("The document category has too few eligible approvers."))
 
 
+def _open_workflow_tasks(source, context, *, user=None):
+    if not context.get("workflow"):
+        return []
+    filters = {
+        "reference_doctype": c.REVISION, "reference_name": source.name,
+        "status": "Working", "round_status": "Open", "workflow": context["workflow"],
+        "workflow_state": context["state"], "source_created_at": source.creation,
+    }
+    if context["process_id"]:
+        filters["workflow_process"] = context["process_id"]
+    if user:
+        filters["approver"] = user
+    return frappe.get_all("Workflow Task", filters=filters, pluck="name")
+
+
+def _require_actionable_review(source):
+    if not source.review_requested:
+        return
+
+    from dinext_common.workflow_approval.scenarios.service import get_context
+
+    context = get_context(source)
+    tasks = _open_workflow_tasks(source, context)
+    if tasks:
+        route = frappe.get_cached_doc("Workflow", context["workflow"])
+        non_decisions = [route.states[0].state, context["state"], *(
+            row.state for row in route.states
+            if row.get("update_field") == "approval_outcome" and row.update_value == c.WITHDRAWN
+        )]
+        if frappe.db.exists("Available Workflow Transitions", {
+            "parenttype": "Workflow Task", "parent": ("in", tasks),
+            "next_state": ("not in", non_decisions),
+        }):
+            return
+    raise _ReviewWithoutApprovers
+
+
 def has_open_transition(source, user, next_state=None):
     from dinext_common.workflow_approval.scenarios.service import get_context
 
     context = get_context(source)
-    if not context.get("workflow"):
-        return False
-    filters = {"reference_doctype": c.REVISION, "reference_name": source.name, "approver": user,
-               "status": "Working", "round_status": "Open", "workflow": context["workflow"],
-               "workflow_state": context["state"], "source_created_at": source.creation}
-    if context["process_id"]:
-        filters["workflow_process"] = context["process_id"]
-    tasks = frappe.get_all("Workflow Task", filters=filters, pluck="name")
+    tasks = _open_workflow_tasks(source, context, user=user)
     if not tasks:
         return False
     available = set(frappe.get_all("Available Workflow Transitions", filters={"parent": ("in", tasks)},

@@ -69,7 +69,7 @@ class TestWorkflowSetup(TestCase):
             with self.subTest(action=action):
                 transition = transitions[action]
                 self.assertEqual(transition["allowed"], "All")
-                self.assertFalse(transition.get("allow_self_approval"))
+                self.assertEqual(transition["allow_self_approval"], 0)
                 for actor, allowed in (
                     ("first@example.test", True),
                     ("second@example.test", True),

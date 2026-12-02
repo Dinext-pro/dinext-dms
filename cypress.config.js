@@ -23,11 +23,15 @@ module.exports = defineConfig({
 			if (assignedApproversState) {
 				const bench = process.env.DINEXT_DMS_ASSIGNED_APPROVERS_BROWSER_BENCH;
 				Object.assign(config.env, JSON.parse(readFileSync(assignedApproversState, "utf8")));
+				const verify = (action) => runFixture(bench, "assigned_approvers_browser.py", [
+					action, dirname(assignedApproversState),
+				]);
 				on("task", {
 					verifyAssignedApproverVote() {
-						return runFixture(bench, "assigned_approvers_browser.py", [
-							"verify-delegated-vote", dirname(assignedApproversState),
-						]);
+						return verify("verify-delegated-vote");
+					},
+					verifyNoReviewTasks() {
+						return verify("verify-no-review-tasks");
 					},
 				});
 			}
