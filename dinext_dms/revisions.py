@@ -172,18 +172,26 @@ def was_published(revision):
     )
 
 
+def guard_assigned_approvers(revision, old):
+    from dinext_dms.approver_selection import assigned_users
+
+    if assigned_users(revision) != assigned_users(old):
+        frappe.throw(_("The assigned approvers are maintained by the server."), frappe.PermissionError)
+
+
 def validate_revision(revision):
     guard_current_fields(revision)
     old = revision.get_doc_before_save()
     finalizing = bool(frappe.flags.in_dinext_workflow_finalization and old and old.review_requested)
     if not (_WRITE.get() or finalizing):
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
-    from dinext_dms import release
+    from dinext_dms import approver_selection, release
 
     outcome_process = release.guard_release_fields(revision, old, finalizing, _WRITE.get())
     if not old:
         if revision.workflow_state != c.DRAFT or revision.sealed_at or revision.docstatus:
             frappe.throw(_("A new revision must start as a draft."))
+        approver_selection.sync_draft(revision)
         return
 
     protected = (
@@ -214,9 +222,12 @@ def validate_revision(revision):
         _WRITE.get() == "draft" and old.workflow_state == revision.workflow_state == c.DRAFT
         and not old.sealed_at and not old.review_requested and not old.docstatus and not revision.docstatus
     ):
+        approver_selection.sync_draft(revision)
         protected = tuple(field for field in protected if field not in {
             "title", "document_number", "metadata_snapshot", "content_fingerprint",
         })
+    elif not (_WRITE.get() == "request" and not old.sealed_at and not revision.get(c.APPROVAL_ASSIGNEES)):
+        guard_assigned_approvers(revision, old)
     if (
         _WRITE.get() and old.docstatus == 0 and revision.docstatus == 1
         and (revision.workflow_state == c.SUBMITTED or revision.get("publication_status") == c.EFFECTIVE_STATUS)
@@ -354,6 +365,9 @@ def standard_submit(revision):
         frappe.throw(_("Submit the unchanged working draft."))
     from dinext_dms.release import prepare_confirmation
 
+    # A native form omits these restricted fields. Use the locked revision.
+    revision.metadata_snapshot = source.metadata_snapshot
+    revision.set(c.APPROVAL_ASSIGNEES, [row.as_dict() for row in source.get(c.APPROVAL_ASSIGNEES) or ()])
     prepare_confirmation(revision)
     if revision.publication_status == c.AWAITING_EFFECTIVE_DATE:
         revision.docstatus = 0

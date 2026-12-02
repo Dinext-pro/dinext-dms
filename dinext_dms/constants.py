@@ -73,3 +73,12 @@ RELEASE_IN_REVIEW = "In Review"
 AWAITING_EFFECTIVE_DATE = "Awaiting Effective Date"
 EFFECTIVE_STATUS = "Effective"
 SUPERSEDED = "Superseded"
+
+APPROVAL_SELECTION_ENABLED = "custom_dinext_document_approvers"
+APPROVAL_SELECTION_POLICY = "custom_dinext_approver_policy"
+APPROVAL_TAB = "custom_dinext_approvers_tab"
+APPROVAL_USERS = "custom_dinext_approval_users"
+APPROVAL_GROUPS = "custom_dinext_approval_groups"
+APPROVAL_DEPARTMENTS = "custom_dinext_approval_departments"
+APPROVAL_FIELDS = frozenset({APPROVAL_USERS, APPROVAL_GROUPS, APPROVAL_DEPARTMENTS})
+APPROVAL_ASSIGNEES = "assigned_approvers"

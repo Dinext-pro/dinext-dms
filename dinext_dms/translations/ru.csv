@@ -714,3 +714,14 @@ Enter a valid effective date.,Введите корректную дату вв�
 Cannot evaluate the approval condition for action {0}: {1},Не удалось проверить условие действия «{0}». {1}
 Only a working draft can be sent for review.,На согласование можно отправить только рабочий черновик.
 The approval route has changed. Reload the document before continuing.,Маршрут согласования изменился. Обновите карточку документа.
+Approvers,Согласующие
+Approver Users,Пользователи
+Approver Groups,Группы пользователей
+Approver Departments,Подразделения
+Assign Approvers per Document,Выбор согласующих для документа
+Document Approver Selection,Выбор согласующих для документа
+Inherit,Наследовать
+Enabled,Включено
+Assigned Approvers,Назначенные согласующие
+One of the selected approver records is unavailable.,Одна из выбранных записей согласующих недоступна.
+The assigned approvers are maintained by the server.,Состав согласующих заполняется сервером.

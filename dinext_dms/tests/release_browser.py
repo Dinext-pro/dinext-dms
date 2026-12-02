@@ -169,13 +169,14 @@ def persist_manifest(path, manifest):
             scratch.unlink(missing_ok=True)
 
 
-def create_sessions(fixture, path):
+def create_sessions(fixture, path, *, key="dmsScheduledRelease", users=None):
     frappe.local.request = Request(EnvironBuilder(path="/app", base_url="http://localhost:8000").get_environ())
     frappe.local.form_dict = frappe._dict()
     frappe.local.request_ip = "127.0.0.1"
-    users = ["Administrator", fixture["editor"], *(row["email"] for row in fixture["reviewers"].values())]
+    if users is None:
+        users = ["Administrator", fixture["editor"], *(row["email"] for row in fixture["reviewers"].values())]
     sessions = {}
-    manifest = {"dmsScheduledRelease": fixture, "dmsSessions": sessions}
+    manifest = {key: fixture, "dmsSessions": sessions}
     expires = (datetime.now(timezone.utc) + timedelta(minutes=45)).isoformat()
     complete = False
     try:

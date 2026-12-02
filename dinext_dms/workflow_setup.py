@@ -6,13 +6,51 @@ from frappe import _
 from dinext_dms import constants as c
 
 DEFAULT_APPROVAL = "Dinext Document Revision Approval"
+ASSIGNED_APPROVAL = "Dinext Document Revision Assigned Approvers"
 DEFAULT_ACKNOWLEDGMENT = "Dinext Document Revision Acknowledgment"
 
 
 def configure_approval_route():
     # The standard Workflow form also looks up states of revisions submitted outside Workflow.
     _ensure_workflow_records([c.REGISTERED, c.SUBMITTED], [])
+    _configure_assigned_approval_route()
     create_approval_workflow(DEFAULT_APPROVAL, selection_order=next_selection_order())
+
+
+def _configure_assigned_approval_route():
+    if frappe.db.exists("Workflow", ASSIGNED_APPROVAL):
+        return
+
+    routes_by_order = dict(
+        frappe.db.get_values(
+            "Workflow",
+            {"document_type": c.REVISION},
+            ["custom_selection_order", "name"],
+            for_update=True,
+        )
+    )
+    if ASSIGNED_APPROVAL in routes_by_order.values():
+        return
+
+    first_free_order = 1
+    while first_free_order in routes_by_order:
+        first_free_order += 1
+
+    # Move from the free slot backwards to respect Common's unique order constraint.
+    moved = {}
+    for order in range(first_free_order - 1, 0, -1):
+        name = routes_by_order[order]
+        # Selection order is independent of the Workflow definition pinned by running processes.
+        frappe.db.set_value("Workflow", name, "custom_selection_order", order + 1, update_modified=False)
+        moved[name] = order + 1
+
+    create_approval_workflow(ASSIGNED_APPROVAL, selection_order=1, assigned_approvers=True)
+    if moved:
+        frappe.logger("dinext_dms").info(
+            "Reserved Workflow selection order 1 for %s. Shifted revision workflows to %s.",
+            ASSIGNED_APPROVAL,
+            moved,
+        )
 
 
 def next_selection_order():
@@ -22,7 +60,9 @@ def next_selection_order():
     return max([0, *(int(value or 0) for value in orders)]) + 10
 
 
-def create_approval_workflow(name="Dinext Document Review", category=None, minimum=0, *, selection_order=10):
+def create_approval_workflow(
+    name="Dinext Document Review", category=None, minimum=0, *, selection_order=10, assigned_approvers=False
+):
     frappe.only_for("System Manager")
     if frappe.db.exists("Workflow", name):
         return name
@@ -36,13 +76,23 @@ def create_approval_workflow(name="Dinext Document Review", category=None, minim
         if not frappe.db.exists(c.CATEGORY, category):
             frappe.throw(_("Create the document category first."))
         condition += " and doc.category == " + repr(category)
+    reviewer_role = c.APPROVER
+    reviewer_fields = {}
+    if assigned_approvers:
+        condition += f" and doc.{c.APPROVAL_ASSIGNEES}"
+        reviewer_role = "All"
+        reviewer_fields["condition"] = (
+            "frappe.session.user in [row.get('user') for row in "
+            f"(doc.get('{c.APPROVAL_ASSIGNEES}') or [])]"
+        )
+
     author = "doc.owner == frappe.session.user"
     route = frappe.get_doc(
         {
             "doctype": "Workflow",
             "workflow_name": name,
             "document_type": c.REVISION,
-            "is_active": int(bool(category)),
+            "is_active": int(bool(category or assigned_approvers)),
             "workflow_state_field": "workflow_state",
             "custom_activation_condition": condition,
             "custom_selection_order": selection_order,
@@ -65,11 +115,15 @@ def create_approval_workflow(name="Dinext Document Review", category=None, minim
                     c.PENDING,
                     c.APPROVE_ACTION,
                     c.APPROVED,
-                    c.APPROVER,
+                    reviewer_role,
                     custom_parallel_approval_policy="Minimum" if minimum else "All",
                     custom_minimum_approvals=minimum or 1,
+                    **reviewer_fields,
                 ),
-                _action(c.PENDING, c.REJECT_ACTION, c.REJECTED, c.APPROVER, custom_comment_is_required=1),
+                _action(
+                    c.PENDING, c.REJECT_ACTION, c.REJECTED, reviewer_role,
+                    custom_comment_is_required=1, **reviewer_fields,
+                ),
                 _action(
                     c.PENDING,
                     c.WITHDRAW_ACTION,

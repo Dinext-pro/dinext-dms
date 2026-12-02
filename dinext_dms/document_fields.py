@@ -46,7 +46,7 @@ def _workflow_state_fields():
 
 
 def _version_choice_fields():
-    excluded = SHARED_FIELDS | READ_ONLY | REVISION_IDENTITY_FIELDS | {c.EFFECTIVE_DATE} | _workflow_state_fields()
+    excluded = SHARED_FIELDS | READ_ONLY | REVISION_IDENTITY_FIELDS | {c.EFFECTIVE_DATE} | c.APPROVAL_FIELDS | _workflow_state_fields()
     return {
         df.fieldname for df in frappe.get_meta(c.DOCUMENT).fields
         if supported_field(df) and not df.read_only and not df.get("disabled")
@@ -88,11 +88,17 @@ def _current_revision_fields(*, lock=False):
 def _rules(category):
     if not category:
         return {}
+    from dinext_dms.approver_selection import enabled
+
     meta = frappe.get_meta(c.DOCUMENT)
-    return {
+    rules = {
         row.fieldname: row for row in frappe.get_cached_doc(c.CATEGORY, category).get(FIELD_RULES) or ()
         if meta.has_field(row.fieldname)
     }
+    if c.APPROVAL_FIELDS.intersection(rules) and not enabled(category):
+        for field in c.APPROVAL_FIELDS:
+            rules.pop(field, None)
+    return rules
 
 
 def validate_category(category, method=None):
@@ -135,7 +141,11 @@ def can_read_ocr(user=None):
 
 
 def _fields(parent, rules, right, *, managed=True):
+    from dinext_dms.approver_selection import enabled
+
     permitted = _permissions(parent.meta, right)
+    if c.APPROVAL_FIELDS & permitted and (not managed or not enabled(parent.category)):
+        permitted -= c.APPROVAL_FIELDS
     if right != "read":
         permitted -= _workflow_state_fields()
     return {
@@ -273,6 +283,7 @@ def managed_payload(parent, revision, *, current_fields=None):
         editable = {
             key: df for key, df in _fields(parent, rules, "write").items()
             if key in fields and _table_editable(df, "write")
+            and (key not in c.APPROVAL_FIELDS or not revision.sealed_at)
             and (edit_revision or key in SHARED_FIELDS or edit_current and key in current_fields)
         }
     values = _revision_values(parent, revision, {
@@ -327,6 +338,10 @@ def _normalized(parent, changes, editable, right):
 
             value = effective_date(value)
         result[key] = _value(parent.meta.get_field(key), value, right=right)
+    if c.APPROVAL_FIELDS.intersection(result):
+        from dinext_dms.approver_selection import check_links
+
+        check_links(result)
     return result
 
 
@@ -342,10 +357,19 @@ def validate_values(parent, values, rules=None, *, changes=None):
         if value is None or value == [] or isinstance(value, str) and not strip_html(value).strip():
             frappe.throw(_("Field {0} is required for category {1}.").format(
                 _(proposed.meta.get_label(fieldname)), frappe.bold(parent.category)), frappe.MandatoryError)
-    _validate_conditions(proposed, values if changes is None else changes)
+    changed = values if changes is None else changes
+    _validate_conditions(proposed, changed)
     proposed._validate_mandatory()
     proposed._action = "save"
+    # Choices in the previous snapshot can refer to a group that has since been deleted.
+    carried = {
+        field: proposed.get(field) for field in c.APPROVAL_FIELDS - changed.keys() if proposed.get(field)
+    }
+    for field in carried:
+        proposed.set(field, [])
     proposed._validate_links()
+    for field, rows in carried.items():
+        proposed.set(field, rows)
     for row in [proposed, *proposed.get_all_children()]:
         row._validate_data_fields()
         row._validate_selects()
@@ -383,6 +407,17 @@ def _carried_fields(parent, *, reuse_effective=False, reuse_revision=None, origi
     released = frappe.get_doc(c.REVISION, effective, for_update=lock) if effective else None
     previous = revision_fields(released) if released else {}
     previous.pop(c.EFFECTIVE_DATE, None)
+    if not parent.is_new():
+        latest = frappe.db.get_value(c.REVISION, {"document": parent.name}, ["name", "metadata_snapshot"],
+                                     as_dict=True, order_by="revision_number desc", for_update=lock)
+        if latest and (not released or latest.name != released.name):
+            from dinext_dms.revisions import snapshot_fields
+
+            choices = snapshot_fields(latest)
+            for field in c.APPROVAL_FIELDS:
+                previous.pop(field, None)
+                if field in choices:
+                    previous[field] = choices[field]
     ocr_source = released if reuse_effective else None
     if reuse_revision:
         ocr_source = (
@@ -475,6 +510,8 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
     if parent.is_new():
         parent.update(snapshot_values(proposed, extras.keys() | dates.keys()))
         parent.set(c.EFFECTIVE_DATE, None)
+        for name in c.APPROVAL_FIELDS:
+            parent.set(name, [])
     elif dates:
         frappe.db.set_value(c.DOCUMENT, parent.name, snapshot_values(proposed, dates))
     return number, snapshot_values(proposed, extras)
@@ -523,21 +560,22 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         parent, {**old_values, **revised, **shared, "title": title, "document_code": number}, changes=changes,
     )
     identity_changed = title != revision.title or number != (revision.document_number or "")
-    if revised or identity_changed:
-        if parent.get(c.WORKING) == revision.name and can_change_revision(parent, revision):
+    if parent.get(c.WORKING) == revision.name and can_change_revision(parent, revision):
+        if revised or identity_changed:
             revision.title, revision.document_number = title, number
             write_snapshot(parent, revision, snapshot_values(proposed, old_values.keys() | revised.keys()))
+        if revised or identity_changed or c.APPROVAL_FIELDS.intersection(old_values):
             with allow_revision_write(mode="draft"):
                 revision.save(ignore_permissions=True)
-        elif identity_changed or revised.keys() - current_fields:
-            filename, body = read_original(revision)
-            revision = ingest(
-                filename=filename, content=body, operation_id=operation_id, title=title, document_number=number,
-                document=parent.name, field_values=revised, carry_ocr=True,
-            )
-            parent.reload()
-        else:
-            save_current_fields(parent, revision, snapshot_values(proposed, revised))
+    elif identity_changed or revised.keys() - current_fields:
+        filename, body = read_original(revision)
+        revision = ingest(
+            filename=filename, content=body, operation_id=operation_id, title=title, document_number=number,
+            document=parent.name, field_values=revised, carry_ocr=True,
+        )
+        parent.reload()
+    elif revised:
+        save_current_fields(parent, revision, snapshot_values(proposed, revised))
     if shared:
         parent.update(snapshot_values(proposed, shared))
         parent.flags.ignore_mandatory = True  # The projection with revision values passed the standard check.

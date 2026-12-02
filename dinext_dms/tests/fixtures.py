@@ -110,7 +110,7 @@ def create_ui_escalation_workflow(category, *, name="DMS Upstream UI Escalation 
     return name
 
 
-def seed_attachment_project(title="DMS Acceptance Attachment Source"):
+def seed_attachment_project(title="DMS Acceptance Attachment Source", *, editor=AUTHOR):
     if not frappe.conf.allow_tests:
         frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
     frappe.only_for("System Manager")
@@ -127,7 +127,7 @@ def seed_attachment_project(title="DMS Acceptance Attachment Source"):
                 )
         explicit_name = "DMS-" + frappe.generate_hash(length=12) if project.meta.autoname.lower() == "prompt" else None
         name = project.insert(set_name=explicit_name).name
-    frappe.share.add("Project", name, AUTHOR, read=1, write=1)
+    frappe.share.add("Project", name, editor, read=1, write=1)
     return name
 
 

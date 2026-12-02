@@ -40,6 +40,20 @@ def configure():
                    hidden=0, read_only=0, no_copy=1,
                    depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'"),
             _field(c.TAGS_FIELD, "Tags", "Table", options=c.TAG_LINK, no_copy=1),
+            _field(c.APPROVAL_TAB, "Approvers", "Tab Break", insert_after="ocr_content", read_only=0),
+            _field(
+                c.APPROVAL_USERS, "Approver Users", "Table MultiSelect", options="User Group Member",
+                insert_after=c.APPROVAL_TAB, hidden=0, read_only=0, no_copy=1,
+            ),
+            _field(
+                c.APPROVAL_GROUPS, "Approver Groups", "Table MultiSelect", options="Dinext DMS Approval Group",
+                insert_after=c.APPROVAL_USERS, hidden=0, read_only=0, no_copy=1,
+            ),
+            _field(
+                c.APPROVAL_DEPARTMENTS, "Approver Departments", "Table MultiSelect",
+                options="Document Department Access",
+                insert_after=c.APPROVAL_GROUPS, hidden=0, read_only=0, no_copy=1,
+            ),
         ],
         c.SETTINGS: [
             _field(
@@ -59,6 +73,10 @@ def configure():
                 insert_after="custom_dinext_field_version_section", hidden=0, read_only=0,
                 description="Use the All Other Fields rule for fields without a specific rule.",
             ),
+            _field(
+                c.APPROVAL_SELECTION_ENABLED, "Assign Approvers per Document", "Check", default="0",
+                insert_after=FIELD_VERSION_RULES, hidden=0, read_only=0,
+            ),
         ],
         c.CATEGORY: [
             _field(
@@ -69,6 +87,11 @@ def configure():
             ),
             _field(FIELD_RULES, "Document Field Rules", "Table", options=FIELD_RULE,
                    insert_after="roles_with_access", hidden=0, read_only=0),
+            _field(
+                c.APPROVAL_SELECTION_POLICY, "Document Approver Selection", "Select",
+                options="Inherit\nEnabled\nDisabled", default="Inherit",
+                insert_after=FIELD_RULES, hidden=0, read_only=0,
+            ),
         ],
     }
     create_custom_fields(fields, update=True)

@@ -18,6 +18,7 @@ has_permission = {
 permission_query_conditions = {
     "Dinext Document Revision": "dinext_dms.access.revision_query",
     "Document Share Link": "dinext_dms.sharing.share_link_query",
+    "User Group Member": "dinext_dms.approver_selection.member_query",
 }
 for _internal in ("Dinext Document", "Dinext Document Reference", "Dinext Document Version", "Dinext Document Tag"):
     has_permission[_internal] = "dinext_dms.access.deny_internal"
@@ -48,6 +49,8 @@ workflow_approval_fingerprint_excluded_fields = [
         "Dinext Document Revision": [
             "review_requested", "sealed_at", "review_key", "register_key", "acknowledgment_state",
             "current_field_values", "approval_outcome", "publication_status", "superseded_by", "effective_date",
+            # The roster is set before review and protected by the revision controller.
+            "assigned_approvers",
         ],
     }
 ]

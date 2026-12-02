@@ -3,6 +3,7 @@
 	const preview = "dms_preview";
 	const structures = new Set(["Tab Break", "Section Break", "Column Break"]);
 	const dedicatedDetails = new Set(["party_type", "party_name", "tags"]);
+	const approverFields = ["custom_dinext_approval_users", "custom_dinext_approval_groups", "custom_dinext_approval_departments"];
 	const canInlineEdit = (payload) => payload?.editable.some(key => !dedicatedDetails.has(key));
 	const preparedScripts = new WeakSet();
 
@@ -14,12 +15,14 @@
 	function layoutFields(payload, editing, withPreview, meta) {
 		const readable = new Set(payload.fields);
 		const writable = new Set(payload.editable);
-		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype]);
+		const showApprovers = approverFields.some(field => readable.has(field));
+		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype])
+			.filter(df => showApprovers || df.fieldname !== "custom_dinext_approvers_tab");
 		const fields = definitions.filter(df => structures.has(df.fieldtype) || (readable.has(df.fieldname)
 			&& (!withPreview || !dedicatedDetails.has(df.fieldname)))).map(df => {
 			const rule = payload.rules[df.fieldname];
 			const field = { ...df, parent: doctype };
-			if (rule?.show) field.hidden = 0;
+			if (rule?.show || df.fieldname === "custom_dinext_approvers_tab") field.hidden = 0;
 			if (rule?.required) field.reqd = 1;
 			if (!editing || !writable.has(df.fieldname)) field.read_only = 1;
 			if (withPreview && df.fieldname === "status") {
@@ -31,8 +34,8 @@
 					return '<span class="indicator-pill no-indicator-dot ' + color + '">' + label + '</span>';
 				};
 			}
-			if (withPreview && ["description", "ocr_content"].includes(df.fieldname)) {
-				// Keep the read view of these fields available even when the revision has no value.
+			if (withPreview && ["description", "ocr_content", ...approverFields].includes(df.fieldname)) {
+				// Keep the available tabs visible even when the revision has no value.
 				field.get_status = control => frappe.perm.get_field_display_status(control.df, control.doc, control.perm);
 			}
 			if (df.fieldname === "versions" && withPreview) {

@@ -9,7 +9,7 @@ from frappe import _
 from frappe.model.workflow import has_approval_access, is_transition_condition_satisfied
 from frappe.utils import get_url, get_url_to_form, now_datetime
 
-from dinext_dms import constants as c
+from dinext_dms import approver_selection, constants as c
 from dinext_dms.access import (
     document_allowed, permission_user, require_document, require_revision, revision_allowed, roles,
 )
@@ -133,6 +133,8 @@ def _review_probe(record, review_key=None, sealed_at=None):
     probe.sealed_at = sealed_at or now_datetime()
     probe.review_key = review_key or validated_operation("review", "route-preview")
     probe.effective_date = snapshot_fields(record).get(c.EFFECTIVE_DATE) or None
+    if probe.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
+        probe.set(c.APPROVAL_ASSIGNEES, [])
     return probe
 
 
@@ -248,6 +250,8 @@ def request_review(revision, request_id, expected_workflow=None, transition_uuid
     record.sealed_at = sealed_at
     record.review_key = key
     record.effective_date = probe.effective_date
+    if record.get(c.APPROVAL_ASSIGNEES) and not probe.get(c.APPROVAL_ASSIGNEES):
+        record.set(c.APPROVAL_ASSIGNEES, [])
     if outcome_workflow(route):
         record.publication_status = c.RELEASE_IN_REVIEW
     with allow_revision_write(mode="request"), preparing_round(record.name):

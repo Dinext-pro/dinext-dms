@@ -25,6 +25,7 @@
   "predecessor",
   "sealed_at",
   "review_requested",
+  "assigned_approvers",
   "source_version_id",
   "original_file",
   "original_sha256",
@@ -187,6 +188,16 @@
    "read_only": 1,
    "default": "0",
    "hidden": 1
+  },
+  {
+   "fieldname": "assigned_approvers",
+   "label": "Assigned Approvers",
+   "fieldtype": "Table",
+   "options": "User Group Member",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "source_version_id",

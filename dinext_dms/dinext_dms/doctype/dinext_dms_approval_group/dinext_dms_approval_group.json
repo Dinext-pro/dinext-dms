@@ -1,0 +1,22 @@
+{
+ "doctype": "DocType",
+ "module": "Dinext DMS",
+ "name": "Dinext DMS Approval Group",
+ "engine": "InnoDB",
+ "istable": 1,
+ "editable_grid": 1,
+ "field_order": [
+  "user_group"
+ ],
+ "fields": [
+  {
+   "fieldname": "user_group",
+   "fieldtype": "Link",
+   "label": "User Group",
+   "options": "User Group",
+   "in_list_view": 1,
+   "reqd": 1
+  }
+ ],
+ "permissions": []
+}

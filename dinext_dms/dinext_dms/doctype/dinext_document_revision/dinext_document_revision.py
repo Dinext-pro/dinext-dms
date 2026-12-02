@@ -56,7 +56,9 @@ class DinextDocumentRevision(Document):
 
     def before_update_after_submit(self):
         guard_current_fields(self)
-        release.guard_release_fields(self, self.get_doc_before_save(), False, None)
+        previous = self.get_doc_before_save()
+        revisions.guard_assigned_approvers(self, previous)
+        release.guard_release_fields(self, previous, False, None)
         if self.has_value_changed(c.ACK_STATE) and not frappe.flags.in_dinext_workflow_finalization:
             frappe.throw(_("Use a Workflow action to change acknowledgment state."), frappe.PermissionError)
 
