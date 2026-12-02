@@ -439,6 +439,7 @@ def confirm_import(package_id, mappings, operation_key):
         # Any unhandled failure rolls back the request and runs append_version's private blob cleanup.
         for source, version, dest, operation_id, dates in entries:
             field_values = dict(version.get("field_values") or {})
+            field_values.pop(c.EFFECTIVE_DATE, None)
             if dates:
                 field_values.update({key: value for key, value in zip(("expiry_date", "review_date"), dates) if value})
             try:

@@ -26,7 +26,7 @@ from dinext_dms.access import (
 from dinext_dms.approvals import draft_lifecycle_actions
 from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
-from dinext_dms.revisions import is_published_revision
+from dinext_dms.revisions import can_discard_revision, display_state, was_published
 from dinext_dms.target_records import target_creation
 
 DOCUMENT_ID = re.compile(r"DOC-[0-9]{4}-[0-9]{4,}", re.IGNORECASE | re.ASCII)
@@ -53,7 +53,11 @@ def revision_view(revision):
         "document": revision.document,
         "number": revision.revision_number,
         "document_number": revision.document_number,
-        "state": revision.workflow_state,
+        "state": display_state(revision),
+        "workflow_state": revision.workflow_state,
+        "publication_status": revision.get("publication_status"),
+        "effective_date": revision.get("effective_date"),
+        "superseded_by": revision.get("superseded_by"),
         "acknowledgment_state": revision.get(c.ACK_STATE),
         "sealed_at": revision.sealed_at,
     }
@@ -79,7 +83,7 @@ def detail(name):
         if row == parent.get(c.WORKING):
             working = summary
             summary.update(draft_lifecycle_actions(parent, item))
-            summary["can_discard"] = item.workflow_state == c.DRAFT and document_allowed(parent, user, "edit")
+            summary["can_discard"] = can_discard_revision(item) and document_allowed(parent, user, "edit")
     if not effective and not working and not history:
         frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
 
@@ -143,7 +147,7 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         if pinned.document != document:
             frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
         require_revision(pinned, parent=parent)
-        if relation == "Evidence" and not is_published_revision(pinned):
+        if relation == "Evidence" and not was_published(pinned):
             frappe.throw(_("Evidence must refer to a published revision."))
     return insert_reference(document, target, revision, relation, check_rule=True)
 
@@ -327,6 +331,17 @@ def personal_revision_transitions(reference_names):
 
 
 def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=False):
+    from dinext_dms.approvals import outcome_workflow
+
+    target = next(iter(transition.get("targets") or ()), {})
+    workflow = target.get("workflow") or transition.get("workflow")
+    if workflow:
+        route = frappe.get_cached_doc("Workflow", workflow)
+        if outcome_workflow(route):
+            return any(
+                row.custom_transition_uuid == transition.get("transition_uuid") and row.allowed in user_roles
+                for row in route.transitions
+            )
     next_state = transition["next_state"]
     if next_state in {c.ACK_PENDING, c.WITHDRAWN}:
         return include_editor_actions and c.EDITOR in user_roles
@@ -345,7 +360,8 @@ def _personal_approval_revisions(reference_names=None):
     user_roles = roles(frappe.session.user)
     if reference_names is None:
         tasks = get_personal_queue({"reference_doctype": c.REVISION}, include_transitions=True)
-        assignments = ((task.reference_name, task.available_transitions) for task in tasks)
+        assignments = ((task.reference_name, [dict(row, workflow=task.workflow) for row in task.available_transitions])
+                       for task in tasks)
     else:
         assignments = personal_revision_transitions(sorted(reference_names)).items()
     return {

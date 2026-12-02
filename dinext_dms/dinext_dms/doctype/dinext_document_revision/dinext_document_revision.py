@@ -3,6 +3,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from dinext_dms import constants as c
+from dinext_dms import release, revisions
 from dinext_dms.access import permission_user
 from dinext_dms.revisions import guard_current_fields, publish_revision, standard_submit, validate_revision
 
@@ -10,7 +11,9 @@ from dinext_dms.revisions import guard_current_fields, publish_revision, standar
 class DinextDocumentRevision(Document):
     def has_permission(self, permtype="read", *, debug=False, user=None):
         user = user or frappe.session.user
-        if user == "Administrator" or self.flags.ignore_permissions:
+        from dinext_common.workflow_approval.scenarios.compat import is_authorized_finalization
+
+        if user == "Administrator" or self.flags.ignore_permissions or is_authorized_finalization(self, user=user):
             return super().has_permission(permtype, debug=debug, user=user)
         with permission_user(user):
             return frappe.has_permission(
@@ -24,11 +27,36 @@ class DinextDocumentRevision(Document):
     def validate(self):
         validate_revision(self)
 
+    def before_submit(self):
+        release.before_submit(self)
+
+    def before_cancel(self):
+        if revisions._WRITE.get() != "supersede":
+            frappe.throw(_("Submit a successor to supersede this revision."), frappe.PermissionError)
+
+    def get_invalid_links(self, is_submittable=False):
+        invalid, cancelled = super().get_invalid_links(is_submittable)
+        for field, name, message in cancelled.copy():
+            if field != "predecessor":
+                continue
+            previous = frappe.db.get_value(
+                c.REVISION, name, ["document", "revision_number", "publication_status", "superseded_by"],
+                as_dict=True,
+            )
+            if (
+                previous and previous.document == self.document and previous.revision_number < self.revision_number
+                and previous.publication_status == c.SUPERSEDED and previous.superseded_by
+                and frappe.db.get_value(c.REVISION, previous.superseded_by, "document") == self.document
+            ):
+                cancelled.remove((field, name, message))
+        return invalid, cancelled
+
     def on_update(self):
         publish_revision(self)
 
     def before_update_after_submit(self):
         guard_current_fields(self)
+        release.guard_release_fields(self, self.get_doc_before_save(), False, None)
         if self.has_value_changed(c.ACK_STATE) and not frappe.flags.in_dinext_workflow_finalization:
             frappe.throw(_("Use a Workflow action to change acknowledgment state."), frappe.PermissionError)
 

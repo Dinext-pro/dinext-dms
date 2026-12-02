@@ -10,6 +10,10 @@
   "document_number",
   "revision_number",
   "workflow_state",
+  "effective_date",
+  "approval_outcome",
+  "publication_status",
+  "superseded_by",
   "acknowledgment_state",
   "management_mode",
   "company",
@@ -65,6 +69,39 @@
    "read_only": 1,
    "default": "Draft",
    "in_list_view": 1
+  },
+  {
+   "fieldname": "effective_date",
+   "label": "Effective Date",
+   "fieldtype": "Date",
+   "search_index": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "approval_outcome",
+   "label": "Approval Outcome",
+   "fieldtype": "Select",
+   "options": "\nApproved\nRejected\nWithdrawn",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "publication_status",
+   "label": "Publication Status",
+   "fieldtype": "Select",
+   "options": "\nIn Review\nAwaiting Effective Date\nEffective\nWithdrawn\nSuperseded",
+   "search_index": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "superseded_by",
+   "label": "Superseded By",
+   "fieldtype": "Link",
+   "options": "Dinext Document Revision",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "acknowledgment_state",

@@ -19,7 +19,7 @@ from dinext_dms.attachment_sources import (
 )
 from dinext_dms.ingestion import ingest, validate_upload
 from dinext_dms.link_rules import can_link_target
-from dinext_dms.revisions import is_published_revision, submit_revision
+from dinext_dms.revisions import is_published_revision, submit_revision, was_published
 from dinext_dms.target_records import target_creation
 
 
@@ -89,7 +89,7 @@ def _migrate_one(name, company, category, *, actor, users, dry_run):
         "target_doctype": target.doctype,
         "target_name": target.name,
     }
-    if mapping and is_published_revision(mapping):
+    if mapping and was_published(mapping):
         return {
             **result,
             "status": "already_registered",

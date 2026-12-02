@@ -267,12 +267,14 @@ def _revision_policy(revision, user, *, parent=None):
     parent = parent or _revision_parent(revision.document)
     if not parent or not document_allowed(parent, user):
         return False
-    from dinext_dms.revisions import is_published_revision
+    from dinext_dms.revisions import was_published
 
-    if is_published_revision(revision):
+    if was_published(revision):
         return True
     if user == "Administrator" or document_allowed(parent, user, "edit"):
         return True
+    if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
+        return False
     if revision.workflow_state == c.DRAFT and not revision.review_requested:
         if parent.get(c.WORKING) != revision.name or not document_allowed(parent, user, "register"):
             return False
@@ -284,13 +286,19 @@ def _revision_policy(revision, user, *, parent=None):
             except frappe.ValidationError:
                 frappe.clear_last_message()
                 return False
-    if revision.review_requested and revision.sealed_at and document_allowed(parent, user, "approve"):
-        from dinext_dms.approvals import active_candidate
+    if revision.review_requested and revision.sealed_at:
+        from dinext_dms.approvals import active_candidate, building_round_for, has_open_transition, is_outcome_review
 
-        return active_candidate(revision, user)
+        if is_outcome_review(revision):
+            if building_round_for(revision.name):
+                return active_candidate(revision, user)
+            return has_open_transition(revision, user)
+        if document_allowed(parent, user, "approve"):
+            return active_candidate(revision, user)
     return bool(
         revision.sealed_at
-        and revision.workflow_state in {c.REJECTED, c.WITHDRAWN}
+        and (revision.get("publication_status") or revision.get("approval_outcome") or revision.workflow_state)
+        in {c.REJECTED, c.WITHDRAWN}
         and document_allowed(parent, user, "approve")
         and frappe.db.exists(
             "Workflow Task",
@@ -329,13 +337,16 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
         parent = _revision_parent(source.document)
         if source.workflow_state == c.DRAFT and not source.review_requested:
             return _revision_policy(source, user, parent=parent)
+        from dinext_dms.approvals import building_round_for
+
         return _revision_policy(source, user, parent=parent) and (
-            document_allowed(parent, user, "edit")
+            building_round_for(source.name)
+            or document_allowed(parent, user, "edit")
             or document_allowed(parent, user, "approve")
             or (
                 # Frappe checks submit permission also for a 1 → 1 update.
                 source.docstatus == 1
-                and source.workflow_state in {c.SUBMITTED, c.APPROVED}
+                and (source.get("publication_status") == c.EFFECTIVE_STATUS or source.workflow_state in {c.SUBMITTED, c.APPROVED})
                 and c.ACKNOWLEDGER in roles(user)
             )
         )

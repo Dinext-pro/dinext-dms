@@ -36,6 +36,9 @@ def configure():
             _field(c.TARGET_CREATION, "Primary Context Creation", "Datetime", no_copy=1),
             _field(c.EFFECTIVE, "Effective Revision", "Link", options=c.REVISION, no_copy=1),
             _field(c.WORKING, "Working Revision", "Link", options=c.REVISION, no_copy=1),
+            _field(c.EFFECTIVE_DATE, "Effective Date", "Date", insert_after="review_date",
+                   hidden=0, read_only=0, no_copy=1,
+                   depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'"),
             _field(c.TAGS_FIELD, "Tags", "Table", options=c.TAG_LINK, no_copy=1),
         ],
         c.SETTINGS: [

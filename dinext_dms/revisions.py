@@ -6,7 +6,6 @@ from functools import partial
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
 
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision
@@ -140,12 +139,37 @@ def verify_snapshot(parent, revision):
     read_original(revision)
 
 
+def display_state(revision):
+    publication = revision.get("publication_status")
+    if publication in {c.RELEASE_IN_REVIEW, c.EFFECTIVE_STATUS}:
+        return revision.workflow_state
+    return publication or revision.workflow_state
+
+
+def can_discard_revision(revision):
+    if revision.docstatus or revision.get("review_requested"):
+        return False
+    if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
+        return bool(revision.sealed_at)
+    return not revision.get("publication_status") and revision.workflow_state == c.DRAFT and not revision.sealed_at
+
+
 def is_published_revision(revision):
+    if revision.get("publication_status"):
+        return revision.publication_status == c.EFFECTIVE_STATUS and revision.docstatus == 1
+    if revision.get("review_requested") or revision.get("approval_outcome"):
+        return False
     if revision.workflow_state == c.SUBMITTED:
         return revision.docstatus == 1
     if revision.workflow_state == c.REGISTERED:
         return revision.docstatus == 0
     return revision.workflow_state == c.APPROVED and revision.docstatus in (0, 1)
+
+
+def was_published(revision):
+    return is_published_revision(revision) or bool(
+        revision.docstatus == 2 and revision.get("publication_status") == c.SUPERSEDED and revision.get("superseded_by")
+    )
 
 
 def validate_revision(revision):
@@ -154,6 +178,9 @@ def validate_revision(revision):
     finalizing = bool(frappe.flags.in_dinext_workflow_finalization and old and old.review_requested)
     if not (_WRITE.get() or finalizing):
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
+    from dinext_dms import release
+
+    outcome_process = release.guard_release_fields(revision, old, finalizing, _WRITE.get())
     if not old:
         if revision.workflow_state != c.DRAFT or revision.sealed_at or revision.docstatus:
             frappe.throw(_("A new revision must start as a draft."))
@@ -192,7 +219,8 @@ def validate_revision(revision):
         })
     if (
         _WRITE.get() and old.docstatus == 0 and revision.docstatus == 1
-        and revision.workflow_state == c.SUBMITTED and not old.get(c.ACK_STATE)
+        and (revision.workflow_state == c.SUBMITTED or revision.get("publication_status") == c.EFFECTIVE_STATUS)
+        and not old.get(c.ACK_STATE)
         and revision.get(c.ACK_STATE) == c.ACK_READY and revision.flags.workflow_scenario_prepared
     ):
         # The Workflow engine can prepare acknowledgment on the first Submit.
@@ -201,6 +229,18 @@ def validate_revision(revision):
         frappe.throw(_("Create a new revision to change the file or its approval details."))
     if old.sealed_at and revision.sealed_at != old.sealed_at:
         frappe.throw(_("A sealed revision cannot be reopened."))
+    if outcome_process:
+        if revision.approval_outcome:
+            revision.review_requested = 0
+            if revision.approval_outcome == c.APPROVED:
+                revision.publication_status = c.AWAITING_EFFECTIVE_DATE
+            else:
+                revision.publication_status = c.WITHDRAWN if revision.approval_outcome == c.WITHDRAWN else None
+        return
+    if _WRITE.get() in {"activate", "confirm", "discard"} or (
+        _WRITE.get() == "request" and revision.publication_status == c.RELEASE_IN_REVIEW
+    ):
+        return
     if old.workflow_state in c.TERMINAL and (
         revision.workflow_state != old.workflow_state or revision.review_requested
     ):
@@ -213,16 +253,19 @@ def validate_revision(revision):
 
 def publish_revision(revision):
     old = revision.get_doc_before_save()
-    if not old or old.workflow_state == revision.workflow_state:
+    if not old:
         return
-    if revision.workflow_state not in c.TERMINAL:
+    from dinext_dms import release
+
+    if release.apply_publication(revision, old, _WRITE.get()):
+        return
+    if old.workflow_state == revision.workflow_state or revision.workflow_state not in c.TERMINAL:
         return
     discarded = _WRITE.get() and old.workflow_state == c.DRAFT and revision.workflow_state == c.WITHDRAWN
     if not revision.sealed_at and not discarded:
         frappe.throw(_("Seal the revision before taking a final decision."))
     parent = frappe.get_doc(c.DOCUMENT, revision.document, for_update=True)
     assert_working(parent, revision)
-    updates = {c.WORKING: None}
     if revision.workflow_state == c.REGISTERED:
         frappe.throw(_("New revisions must be submitted to publish them."))
     if revision.workflow_state in {c.APPROVED, c.SUBMITTED}:
@@ -231,19 +274,9 @@ def publish_revision(revision):
         if revision.workflow_state == c.SUBMITTED and not (revision.docstatus == 1 and _WRITE.get()):
             frappe.throw(_("Submit the working revision to publish it."))
         verify_snapshot(parent, revision)
-        updates.update(
-            {
-                c.EFFECTIVE: revision.name,
-                "status": "Published",
-                "title": revision.title,
-            }
-        )
-    frappe.db.set_value(c.DOCUMENT, parent.name, updates)
-    if updates.get(c.EFFECTIVE):
-        from dinext_dms.tagging import enqueue_effective_tags
-
-        enqueue_effective_tags(parent.name, revision=revision.name)
-        frappe.db.after_commit.add(partial(_enqueue_index_update, revision.name))
+        release.publish(parent, revision)
+    else:
+        frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, None)
 
 
 def _enqueue_index_update(revision_name):
@@ -274,15 +307,28 @@ def submit_revision(revision, request_id):
     from dinext_dms.ingestion import validated_operation
 
     parent, record = lock_revision(revision)
-    require_revision(record, parent=parent)
     key = validated_operation("submit", request_id)
-    if record.register_key == key and record.workflow_state == c.SUBMITTED and record.docstatus == 1:
+    if record.register_key == key and record.publication_status == c.AWAITING_EFFECTIVE_DATE:
+        from dinext_dms.access import document_allowed
+
+        user = frappe.session.user
+        if document_allowed(parent, user, "register") and all(
+            frappe.has_permission(c.REVISION, right, user=user, ignore_share_permissions=True)
+            for right in ("write", "submit")
+        ):
+            return record
+    require_revision(record, parent=parent)
+    if record.register_key == key:
         return record
     prepare_direct_submit(parent, record)
-    record.workflow_state = c.SUBMITTED
-    record.sealed_at = now_datetime()
-    with allow_revision_write():
-        record.submit()
+    from dinext_dms.release import prepare_confirmation
+
+    prepare_confirmation(record)
+    with allow_revision_write(mode="confirm"):
+        if record.publication_status == c.AWAITING_EFFECTIVE_DATE:
+            record.save()
+        else:
+            record.submit()
     # Frappe checks the caller's field permissions during Submit. The key belongs to the server.
     frappe.db.set_value(c.REVISION, record.name, "register_key", key, update_modified=False)
     record.register_key = key
@@ -302,12 +348,16 @@ def standard_submit(revision):
     prepare_direct_submit(parent, source)
     if revision.workflow_state not in {c.DRAFT, c.SUBMITTED} or any(
         revision.get(field) != source.get(field)
-        for field in ("review_requested", "sealed_at", "review_key", "register_key")
+        for field in ("review_requested", "sealed_at", "review_key", "register_key",
+                      "approval_outcome", "publication_status", "effective_date", "superseded_by")
     ):
         frappe.throw(_("Submit the unchanged working draft."))
-    revision.workflow_state = c.SUBMITTED
-    revision.sealed_at = now_datetime()
-    with allow_revision_write():
+    from dinext_dms.release import prepare_confirmation
+
+    prepare_confirmation(revision)
+    if revision.publication_status == c.AWAITING_EFFECTIVE_DATE:
+        revision.docstatus = 0
+    with allow_revision_write(mode="confirm"):
         yield
 
 

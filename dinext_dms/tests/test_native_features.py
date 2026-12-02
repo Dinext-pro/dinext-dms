@@ -9,13 +9,14 @@ from dinext_dms.revisions import register_archive
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, COMPANY, CONTROLLED_CATEGORY, READER, seed
 
 
-def make_revision(mode=c.ARCHIVE, *, document=None, content=b"Synthetic portable DMS text"):
+def make_revision(mode=c.ARCHIVE, *, document=None, content=b"Synthetic portable DMS text", field_values=None):
     with patch("frappe.enqueue"):
         row = ingest(
             title="Native features " + frappe.generate_hash(length=8),
             operation_id=frappe.generate_hash(length=22),
             filename="native-feature.txt",
             content=content,
+            field_values=field_values,
             document=document,
             company=COMPANY if not document else None,
             category=(ARCHIVE_CATEGORY if mode == c.ARCHIVE else CONTROLLED_CATEGORY) if not document else None,

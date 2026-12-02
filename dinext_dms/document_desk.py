@@ -13,6 +13,7 @@ from frappe.utils import cint, evaluate_filters, get_filter
 from dinext_dms import console, constants as c, desk_attachments
 from dinext_dms.access import catalog_target_reads, document_allowed, is_managed_name, revision_allowed, roles
 from dinext_dms.link_permissions import _fallback
+from dinext_dms.revisions import display_state
 
 # Desk needs these arrays even when a document has no native timeline or attachments.
 DOCINFO_LISTS = (
@@ -28,7 +29,7 @@ def _project(parent, revision):
     # The parent's technical fields can refer to a draft the reader cannot see.
     return frappe._dict(
         doctype=c.DOCUMENT, name=parent.name, docstatus=0, title=revision.title,
-        document_code=revision.document_number, status=revision.workflow_state,
+        document_code=revision.document_number, status=display_state(revision),
         current_version=str(revision.revision_number), category=parent.category,
         creation=parent.creation, modified=revision.modified,
         party_type=parent.get(c.TARGET_DOCTYPE), party_name=parent.get(c.TARGET_NAME),

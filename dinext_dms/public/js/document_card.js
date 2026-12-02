@@ -355,7 +355,7 @@
 						task_name: action.task_name, transition_uuid: action.transition_uuid,
 						comment, request_id: requestId,
 					});
-					await afterSave(detail.name, revision.name);
+					await afterSave(detail.name, revision.name, true);
 				});
 			} catch (error) {
 				reportWorkflowError(error);
@@ -366,7 +366,7 @@
 	const operationIds = new Map();
 	function revisionOperation(detail, revision, afterSave, name, routeArgs = null) {
 		return async () => {
-			const key = `${revision.name}:${name}:${routeArgs?.expected_workflow || ""}`;
+			const key = `${revision.name}:${name}:${routeArgs?.transition_uuid || routeArgs?.expected_workflow || ""}`;
 			if (!operationIds.has(key)) operationIds.set(key, crypto.randomUUID());
 			try {
 				await api(name, {
@@ -406,7 +406,7 @@
 			add("retry-processing", __("Retry Processing"), "fa-refresh", revisionOperation(detail, revision, afterSave, "retry_processing"));
 		}
 		if (revision.can_discard) {
-			add("discard", __("Discard Draft"), "fa-trash", () => frappe.confirm(__("Discard this working revision?"), () => {
+			add("discard", revision.state === "Awaiting Effective Date" ? __("Discard") : __("Discard Draft"), "fa-trash", () => frappe.confirm(__("Discard this working revision?"), () => {
 				api("discard_draft", { revision: revision.name }, "POST")
 					.then(() => afterSave(detail.name)).catch(showError);
 			}));
@@ -474,8 +474,15 @@
 			actions.unshift({ key, label, html: styled.prop("outerHTML"), run });
 		};
 		if (item.can_request_review) {
-			addLifecycle("review", __("Request Review"), item.review_transition, "fa-paper-plane-o",
-				revisionOperation(detail, item, afterSave, "request_review", { expected_workflow: item.review_workflow }));
+			const starts = item.review_transitions || [item.review_transition];
+			for (const transition of [...starts].reverse()) {
+				const key = starts.length === 1 ? "review" : "review-" + transition.transition_uuid;
+				addLifecycle(key, __(transition.action), transition, "fa-paper-plane-o", () =>
+					frappe.dinext.withWorkflowComment(transition, comment =>
+						revisionOperation(detail, item, afterSave, "request_review", {
+							expected_workflow: item.review_workflow, transition_uuid: transition.transition_uuid, comment,
+						})()));
+			}
 		} else if (item.can_submit) {
 			addLifecycle("submit", __("Submit", null, "Dinext DMS Revision"), { action: "Submit", next_state: "Submitted" },
 				"fa-check", revisionOperation(detail, item, afterSave, "submit_revision", {}));

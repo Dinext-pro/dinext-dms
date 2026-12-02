@@ -394,7 +394,7 @@ def _document_details(document, *, include_workflow=True):
 
 @frappe.whitelist(methods=["GET"])
 @catalog_target_reads()
-def open_document(document: str, revision: str | None = None, sidebar: int = 0):
+def open_document(document: str, revision: str | None = None, sidebar: int = 0, preferred_revision: str | None = None):
     """Return the sidebar's fields with its card and load Workflow actions separately."""
     from dinext_dms.access import is_managed_name
     from dinext_dms.standalone_card import detail
@@ -403,10 +403,10 @@ def open_document(document: str, revision: str | None = None, sidebar: int = 0):
     try:
         if is_managed_name(document):
             result = _document_details(document, include_workflow=not sidebar)
-            selected = (
-                next((item for item in result["history"] if item["name"] == revision), None)
-                if revision else result["effective"] or result["working"] or result["history"][0]
-            )
+            requested = revision or preferred_revision
+            selected = next((item for item in result["history"] if item["name"] == requested), None)
+            if not selected and not revision:
+                selected = result["effective"] or result["working"] or next(iter(result["history"]), None)
             if not selected:
                 frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
             if sidebar:

@@ -61,7 +61,9 @@ class TestConsole(FrappeTestCase):
             "priority": 100,
             "conditions": [{"field": "title", "condition": "=", "value": title}],
         }).insert()
-        self.addCleanup(rule.clear_doctype_map)
+        # Frappe rolls back at class teardown. Remove the fixture before another test
+        # can repopulate the shared naming-rule map with this uncommitted row.
+        self.addCleanup(frappe.delete_doc, rule.doctype, rule.name, ignore_permissions=True)
         frappe.set_user(AUTHOR)
         values = {
             "title": title, "filename": "numbering.txt", "content": b"Synthetic document numbering",

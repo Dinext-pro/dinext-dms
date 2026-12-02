@@ -93,8 +93,9 @@ def ingest(
 
 
 @frappe.whitelist(methods=["POST"])
-def request_review(revision: str, operation_id: str, expected_workflow: str | None = None):
-    return catalog.revision_view(approvals.request_review(revision, operation_id, expected_workflow))
+def request_review(revision: str, operation_id: str, expected_workflow: str | None = None,
+                   transition_uuid: str | None = None, comment: str | None = None):
+    return catalog.revision_view(approvals.request_review(revision, operation_id, expected_workflow, transition_uuid, comment))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -113,10 +114,14 @@ def discard_draft(revision: str):
     require_document(parent, "edit")
     require_revision(record, parent=parent)
     assert_working(parent, record)
-    if record.workflow_state != c.DRAFT or record.sealed_at:
-        frappe.throw(_("Only a draft can be discarded."))
-    record.workflow_state = c.WITHDRAWN
-    with allow_revision_write():
+    from dinext_dms.revisions import can_discard_revision
+
+    if not can_discard_revision(record):
+        frappe.throw(_("Only a draft or a revision awaiting its effective date can be discarded."))
+    if not record.approval_outcome:
+        record.workflow_state = c.WITHDRAWN
+    record.publication_status = c.WITHDRAWN
+    with allow_revision_write(mode="discard"):
         record.save(ignore_permissions=True)
     return catalog.revision_view(record)
 

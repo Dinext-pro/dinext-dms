@@ -203,6 +203,7 @@
 		const fields = layoutFields(payload, editing, withPreview, meta);
 		const name = "dms-local-" + frappe.utils.get_random(12);
 		const doc = { ...valuesForLayout(fields, payload.values, name), doctype, name, docstatus: 0 };
+		if (payload.provider) doc.custom_document_management_provider = payload.provider;
 		frappe.model.sync(doc);
 
 		const form = new frappe.ui.form.Form(doctype, parent);

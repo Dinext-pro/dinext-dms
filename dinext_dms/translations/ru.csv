@@ -689,3 +689,28 @@ Sales Documents,Документы продаж,Document Category
 Incorporation and Corporate Documents,Учредительные и корпоративные документы,Document Category
 Incoming Correspondence,Входящая корреспонденция,Document Category
 Outgoing Correspondence,Исходящая корреспонденция,Document Category
+Effective Date,Дата ввода в действие
+Awaiting Effective Date,Ожидает ввода в действие
+Effective,Действующая
+Superseded,Заменена
+Superseded By,Следующая действующая редакция
+Approval Outcome,Результат согласования
+Publication Status,Статус ввода в действие
+Discard,Отбросить
+This approval action is not assigned to you.,Это действие согласования вам не назначено.
+The document revision was superseded.,Редакцию документа заменила новая редакция.
+Document revision activation failed,Не удалось ввести редакцию документа в действие
+The effective revision belongs to a different document.,Действующая редакция принадлежит другому документу.
+Set Doc Status to 0 for approval state {0}. DMS submits the revision on its effective date.,Укажите Doc Status 0 для этапа согласования «{0}». DMS проведёт редакцию в дату ввода в действие.
+Set a valid approval outcome for final state {0}.,Укажите результат согласования для конечного этапа «{0}».
+Approval outcome can only be set at a final state. Check {0}.,Результат согласования можно указать только для конечного этапа. Проверьте этап «{0}».
+Workflow {0} needs a reachable final state with the Approved outcome.,В маршруте «{0}» нужен достижимый конечный этап с результатом Approved.
+Select an available starting action for this approval route.,Выберите доступное начальное действие маршрута согласования.
+Workflow state {0} is unreachable.,Ни один переход не ведёт к этапу «{0}».
+Submit a successor to supersede this revision.,"Чтобы заменить эту редакцию, проведите следующую."
+Only a draft or a revision awaiting its effective date can be discarded.,"Отбросить можно черновую редакцию или редакцию, ожидающую ввода в действие."
+In Review,На рассмотрении
+Enter a valid effective date.,Введите корректную дату ввода в действие.
+Cannot evaluate the approval condition for action {0}: {1},Не удалось проверить условие действия «{0}». {1}
+Only a working draft can be sent for review.,На согласование можно отправить только рабочий черновик.
+The approval route has changed. Reload the document before continuing.,Маршрут согласования изменился. Обновите карточку документа.

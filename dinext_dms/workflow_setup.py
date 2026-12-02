@@ -10,6 +10,8 @@ DEFAULT_ACKNOWLEDGMENT = "Dinext Document Revision Acknowledgment"
 
 
 def configure_approval_route():
+    # The standard Workflow form also looks up states of revisions submitted outside Workflow.
+    _ensure_workflow_records([c.REGISTERED, c.SUBMITTED], [])
     create_approval_workflow(DEFAULT_APPROVAL, selection_order=next_selection_order())
 
 
@@ -47,7 +49,9 @@ def create_approval_workflow(name="Dinext Document Review", category=None, minim
             "states": [
                 {
                     "state": state,
-                    "doc_status": "1" if state == c.APPROVED else "0",
+                    "doc_status": "0",
+                    **({"update_field": "approval_outcome", "update_value": state}
+                       if state in {c.APPROVED, c.REJECTED, c.WITHDRAWN} else {}),
                     "allow_edit": c.EDITOR if state == c.DRAFT else c.APPROVER,
                     "is_optional_state": int(state in {c.DRAFT, c.REJECTED, c.WITHDRAWN}),
                 }
@@ -114,7 +118,8 @@ def configure_acknowledgment_route():
             "is_active": 1,
             "workflow_state_field": c.ACK_STATE,
             "custom_activation_condition": (
-                "doc.docstatus == 1 and doc.workflow_state in ('Approved', 'Submitted') "
+                "doc.docstatus == 1 and (doc.publication_status == 'Effective' "
+                "or doc.workflow_state in ('Approved', 'Submitted')) "
                 f"and doc.{c.ACK_STATE} != {c.ACK_COMPLETED!r}"
             ),
             "custom_selection_order": next_selection_order(),
@@ -146,7 +151,7 @@ def configure_acknowledgment_route():
 
 
 def _ensure_workflow_records(states, actions):
-    styles = {c.ACK_PENDING: "Info", c.ACK_COMPLETED: "Success"}
+    styles = {c.REGISTERED: "Success", c.SUBMITTED: "Success", c.ACK_PENDING: "Info", c.ACK_COMPLETED: "Success"}
     icons = {c.ACK_START: "arrow-right", c.ACK_CONFIRM: "check", c.APPROVE_ACTION: "check", c.REJECT_ACTION: "close"}
     for doctype, field, names in (
         ("Workflow State", "workflow_state_name", states),

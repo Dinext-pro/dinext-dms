@@ -7,6 +7,9 @@ from dinext_dms import constants as c
 DEFAULT_DOCUMENT_STATES = {
     c.DRAFT: "Gray",
     "Obsolete": "Gray",
+    c.AWAITING_EFFECTIVE_DATE: "Orange",
+    c.SUPERSEDED: "Gray",
+    c.EFFECTIVE_STATUS: "Green",
     c.PENDING: "Orange",
     "Published": "Green",
     c.REGISTERED: "Green",

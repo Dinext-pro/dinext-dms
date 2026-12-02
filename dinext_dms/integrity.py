@@ -19,7 +19,8 @@ def verify_recovery():
             if not pointer:
                 continue
             revision = frappe.db.get_value(
-                c.REVISION, pointer, ["document", "workflow_state", "docstatus", "sealed_at"], as_dict=True
+                c.REVISION, pointer, ["document", "workflow_state", "docstatus", "sealed_at", "publication_status",
+                                      "approval_outcome", "review_requested", "superseded_by"], as_dict=True
             )
             if (
                 not revision or revision.document != name

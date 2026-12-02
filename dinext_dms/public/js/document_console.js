@@ -789,7 +789,7 @@
 			setDocumentUrl(document.name, pinRevision ? document.revision : null, document.search_page);
 		}
 
-		async function loadDocument(name, revisionName, title) {
+		async function loadDocument(name, revisionName, title, preferRevision = false) {
 			const selection = startDetailRequest();
 			const previous = selected_doc.value;
 			if (displayedDocument !== name) activeTab.value = "dms_preview";
@@ -807,7 +807,7 @@
 			if (!name) return;
 			try {
 				const result = await readCard("open_document", {
-					document: name, sidebar: 1, ...(revisionName ? { revision: revisionName } : {}),
+					document: name, sidebar: 1, ...(revisionName ? { [preferRevision ? "preferred_revision" : "revision"]: revisionName } : {}),
 				}, selection);
 				if (selection !== detailRequest) return;
 				cardFields.value = result.card_fields;
@@ -880,10 +880,10 @@
 			}], ({ revision: name }) => open(name), __("Choose Assigned Revision"), __("Open"));
 		}
 
-		async function afterSave(name, revisionName) {
+		async function afterSave(name, revisionName, preferRevision = false) {
 			if (window.location.pathname !== documentUrl()) return;
 			setDocumentUrl(name, revisionName, selected_doc.value?.search_page);
-			await Promise.all([loadDocument(name, revisionName), fetchDocuments()]);
+			await Promise.all([loadDocument(name, revisionName, undefined, preferRevision), fetchDocuments()]);
 		}
 
 		function openReference({ doctype, name }) {

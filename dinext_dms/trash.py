@@ -29,7 +29,8 @@ def _locked(document, *, deleted):
 def _revisions(document):
     return frappe.db.get_values(
         c.REVISION, {"document": document},
-        ["name", "workflow_state", "sealed_at", "docstatus"], as_dict=True, for_update=True,
+        ["name", "workflow_state", "review_requested", "approval_outcome", "publication_status", "sealed_at", "docstatus"],
+        as_dict=True, for_update=True,
     )
 
 
@@ -118,7 +119,8 @@ def list_trashed(start=0, query="", filters=None):
 def move_to_trash(document: str):
     parent = _locked(document, deleted=False)
     revisions = _revisions(document)
-    if any(r.workflow_state == c.PENDING for r in revisions) or _workflow_task(document, revisions, active=True):
+    if any(r.review_requested or (r.workflow_state == c.PENDING and not r.approval_outcome and not r.publication_status)
+           for r in revisions) or _workflow_task(document, revisions, active=True):
         frappe.throw(_("Finish the open approval or acknowledgment before moving this document to trash."))
     frappe.db.set_value(c.DOCUMENT, parent.name, {
         "is_deleted": 1, "deleted_at": now_datetime(), "deleted_by": frappe.session.user,

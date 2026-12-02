@@ -37,6 +37,8 @@ class TestRevisionLifecycle(TestCase):
     def test_route_error_keeps_both_actions_disabled(self):
         record = frappe._dict(docstatus=0, workflow_state=c.DRAFT)
         with (
+            patch.object(approvals, "document_allowed", return_value=True),
+            patch.object(frappe, "session", frappe._dict(user="author@example.test")),
             patch.object(approvals, "approval_route", side_effect=frappe.ValidationError("Broken condition")),
             patch.object(frappe, "clear_last_message"),
         ):
@@ -86,6 +88,7 @@ class TestRevisionLifecycle(TestCase):
             patch.object(frappe, "throw", side_effect=fail),
             patch("dinext_dms.access._", side_effect=lambda text: text),
             patch("dinext_dms.access.document_allowed", return_value=True) as editable,
+            patch.object(approvals, "is_outcome_review", return_value=False),
             patch.object(approvals, "verify_snapshot") as verify,
         ):
             approvals.validate_vote(record, c.WITHDRAWN)

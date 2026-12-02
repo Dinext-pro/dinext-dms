@@ -38,13 +38,16 @@ document_management_reminder_permission = {"dinext_dms": "dinext_dms.lifecycle.c
 
 workflow_approval_lock_dependencies = ["dinext_dms.approvals.lock_dependencies"]
 workflow_approval_domain_handlers = {
-    "Dinext Document Revision": {"validate_vote": "dinext_dms.approvals.validate_vote"},
+    "Dinext Document Revision": {
+        "validate_vote": "dinext_dms.approvals.validate_vote",
+        "vote_context": "dinext_dms.approvals.vote_context",
+    },
 }
 workflow_approval_fingerprint_excluded_fields = [
     {
         "Dinext Document Revision": [
             "review_requested", "sealed_at", "review_key", "register_key", "acknowledgment_state",
-            "current_field_values",
+            "current_field_values", "approval_outcome", "publication_status", "superseded_by", "effective_date",
         ],
     }
 ]
@@ -121,5 +124,6 @@ after_request = [
 ]
 after_job = ["dinext_dms.tagging.after_ocr_job"]
 scheduler_events = {
+    "cron": {"*/5 * * * *": ["dinext_dms.release.activate_due_revisions"]},
     "hourly": ["dinext_dms.portability.cleanup_expired_packages", "dinext_dms.processing.recover_stale_versions"],
 }

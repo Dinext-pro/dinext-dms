@@ -219,16 +219,24 @@ class TestArchiveTransfer(FrappeTestCase):
     def test_export_denies_mixed_revision_permissions_and_download_after_revocation(self):
         first = make_revision(content=b"Portable first revision")
         register(first)
-        second = make_revision(document=first.document, content=b"Portable second revision")
+        from frappe.utils import add_days, getdate
+        second = make_revision(document=first.document, content=b"Portable second revision",
+                               field_values={c.EFFECTIVE_DATE: str(add_days(getdate(), 1))})
         register(second)
+        user = frappe.get_doc("User", READER)
+        editor = user.append("roles", {"role": c.EDITOR})
+        editor.db_insert()
+        self.addCleanup(frappe.clear_cache, user=READER)
+        frappe.clear_cache(user=READER)
         frappe.set_user(READER)
         rows = [{"document": first.document, "revision": record.name} for record in (first, second)]
         public = p.export_package([{"document": first.document}])
         with ZipFile(BytesIO(p.download_package(public["package_id"]).data)) as zf:
-            self.assertEqual([v["version"] for v in p._inspect(zf)[0]["versions"]], ["2"])
+            self.assertEqual([v["version"] for v in p._inspect(zf)[0]["versions"]], ["1"])
         mixed = p.export_package(rows)
 
-        frappe.db.set_value(c.REVISION, second.name, "workflow_state", c.REJECTED)
+        frappe.db.delete("Has Role", {"name": editor.name})
+        frappe.clear_cache(user=READER)
         with self.assertRaises(frappe.PermissionError):
             p.export_package(rows)
         with self.assertRaises(frappe.PermissionError):
@@ -257,11 +265,14 @@ class TestArchiveTransfer(FrappeTestCase):
                          [b"V2 interoperability first", b"V2 interoperability second"])
 
     def test_dates_restore_once_for_new_documents_and_stay_local_for_existing_targets(self):
-        source = make_revision(content=b"Synthetic dated archive")
+        from dinext_dms.revisions import snapshot_fields
+        source = make_revision(content=b"Synthetic dated archive", field_values={c.EFFECTIVE_DATE: "2024-02-29"})
         register(source)
         set_document_dates(source.document, "2028-02-29", "2027-05-30")
         exported = p.export_package([{"document": source.document}])
         content = p.download_package(exported["package_id"]).data
+        with ZipFile(BytesIO(content)) as zf:
+            self.assertEqual(p._inspect(zf)[0]["versions"][0]["field_values"][c.EFFECTIVE_DATE], "2024-02-29")
         request = Request.from_values(method="POST", data={"file": (BytesIO(content), "dated.zip")})
         with patch.object(frappe, "request", request):
             reviewed = p.preview_import()
@@ -277,6 +288,7 @@ class TestArchiveTransfer(FrappeTestCase):
         operation = frappe.generate_hash(length=22)
         created = p.confirm_import(identifier, mapping, operation)
         new_parent = created["documents"][0]["document"]
+        self.assertFalse(snapshot_fields(frappe.get_doc(c.REVISION, created["documents"][0]["revision"])).get(c.EFFECTIVE_DATE))
         self.assertEqual(dates(new_parent), ("2028-02-29", "2027-05-30"))
         set_document_dates(new_parent, "2030-01-02", "")
         self.assertEqual(p.confirm_import(identifier, mapping, operation), created)
@@ -289,6 +301,7 @@ class TestArchiveTransfer(FrappeTestCase):
         operation = frappe.generate_hash(length=22)
         appended = p.confirm_import(identifier, mapping, operation)
         self.assertEqual(appended["documents"][0]["document"], target.document)
+        self.assertFalse(snapshot_fields(frappe.get_doc(c.REVISION, appended["documents"][0]["revision"])).get(c.EFFECTIVE_DATE))
         self.assertEqual(dates(target.document), (None, "2031-02-03"))
         set_document_dates(target.document, "", "2032-03-04")
         self.assertEqual(p.confirm_import(identifier, mapping, operation), appended)

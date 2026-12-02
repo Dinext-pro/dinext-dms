@@ -23,6 +23,10 @@ REVISION_FIELDS = (
     "original_sha256",
     "sealed_at",
     "workflow_state",
+    "publication_status",
+    "approval_outcome",
+    "review_requested",
+    "superseded_by",
     "docstatus",
 )
 

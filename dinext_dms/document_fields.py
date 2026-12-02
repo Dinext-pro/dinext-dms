@@ -46,7 +46,7 @@ def _workflow_state_fields():
 
 
 def _version_choice_fields():
-    excluded = SHARED_FIELDS | READ_ONLY | REVISION_IDENTITY_FIELDS | _workflow_state_fields()
+    excluded = SHARED_FIELDS | READ_ONLY | REVISION_IDENTITY_FIELDS | {c.EFFECTIVE_DATE} | _workflow_state_fields()
     return {
         df.fieldname for df in frappe.get_meta(c.DOCUMENT).fields
         if supported_field(df) and not df.read_only and not df.get("disabled")
@@ -142,6 +142,7 @@ def _fields(parent, rules, right, *, managed=True):
         df.fieldname: df
         for df in parent.meta.fields
         if df.fieldname in permitted and supported_field(df)
+        and (managed or df.fieldname != c.EFFECTIVE_DATE)
         and (not managed and df.fieldname in STANDALONE_DETAILS_FIELDS or _visible(df, rules.get(df.fieldname)))
         and (right == "read" or (
             not df.read_only and not df.get("disabled") and (df.fieldname not in READ_ONLY or not managed)
@@ -208,7 +209,7 @@ def _shape(fields, rules, editable, values, *, stamp=None):
 
 
 def _revision_values(parent, revision, base):
-    from dinext_dms.revisions import revision_fields, revision_text
+    from dinext_dms.revisions import display_state, revision_fields, revision_text
     from dinext_dms.storage import version_content
 
     version = version_content(parent.name, revision.source_version_id)
@@ -216,7 +217,7 @@ def _revision_values(parent, revision, base):
         **base, **revision_fields(revision),
         "title": revision.title,
         "document_code": revision.document_number,
-        "status": revision.workflow_state,
+        "status": display_state(revision),
         "current_version": str(revision.revision_number),
         "party_type": parent.get(c.TARGET_DOCTYPE),
         "party_name": parent.get(c.TARGET_NAME),
@@ -240,6 +241,14 @@ def _can_start_working_revision(parent, revision):
     return can_edit_current_fields(parent, revision) and not parent.get(c.WORKING)
 
 
+def _withdrawn(revision):
+    publication = revision.get("publication_status")
+    outcome = revision.get("approval_outcome")
+    if publication or outcome:
+        return c.WITHDRAWN in (publication, outcome)
+    return not revision.review_requested and revision.workflow_state == c.WITHDRAWN
+
+
 def can_change_revision(parent, revision):
     return bool(
         not revision.sealed_at and not revision.docstatus and not revision.review_requested
@@ -258,7 +267,7 @@ def managed_payload(parent, revision, *, current_fields=None):
     if current_fields is None:
         current_fields = _current_revision_fields()
     editable = {}
-    if revision.workflow_state != c.WITHDRAWN and revision.docstatus != 2 and document_allowed(parent, user, "edit"):
+    if not _withdrawn(revision) and revision.docstatus != 2 and document_allowed(parent, user, "edit"):
         edit_revision = can_change_revision(parent, revision)
         edit_current = can_edit_current_fields(parent, revision)
         editable = {
@@ -271,6 +280,7 @@ def managed_payload(parent, revision, *, current_fields=None):
     })
     values["versions"] = []
     payload = _shape(fields, rules, editable, values, stamp=stamp(parent, revision, current_fields=current_fields))
+    payload["provider"] = c.PROVIDER
     payload["new_revision_fields"] = (
         [key for key in editable if key not in SHARED_FIELDS | current_fields]
         if _can_start_working_revision(parent, revision) else []
@@ -312,6 +322,10 @@ def _normalized(parent, changes, editable, right):
         if key not in editable:
             frappe.throw(_("Field {0} cannot be edited.").format(frappe.bold(frappe.utils.escape_html(key))),
                          frappe.PermissionError)
+        if key == c.EFFECTIVE_DATE:
+            from dinext_dms.release import effective_date
+
+            value = effective_date(value)
         result[key] = _value(parent.meta.get_field(key), value, right=right)
     return result
 
@@ -368,6 +382,7 @@ def _carried_fields(parent, *, reuse_effective=False, reuse_revision=None, origi
     effective = parent.get(c.EFFECTIVE)
     released = frappe.get_doc(c.REVISION, effective, for_update=lock) if effective else None
     previous = revision_fields(released) if released else {}
+    previous.pop(c.EFFECTIVE_DATE, None)
     ocr_source = released if reuse_effective else None
     if reuse_revision:
         ocr_source = (
@@ -406,10 +421,11 @@ def creation_payload(category=None, company=None, document=None, reuse_original=
     rules = _rules(parent.category)
     fields = _fields(parent, rules, "read")
     editable = _creation_fields(parent, rules, right=right)
-    values = {**parent.as_dict(), **previous}
+    values = {**parent.as_dict(), **previous, c.EFFECTIVE_DATE: None}
     if document and "ocr_content" not in previous:
         values["ocr_content"] = None
     payload = _shape(fields, rules, editable, values)
+    payload["provider"] = c.PROVIDER
     payload["required"] = [
         key for key, df in editable.items()
         if df.reqd or cint(rules.get(key, {}).get("required"))
@@ -458,6 +474,7 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
     proposed = validate_values(parent, {**extras, **dates, "title": title, "document_code": number}, rules, changes=entered)
     if parent.is_new():
         parent.update(snapshot_values(proposed, extras.keys() | dates.keys()))
+        parent.set(c.EFFECTIVE_DATE, None)
     elif dates:
         frappe.db.set_value(c.DOCUMENT, parent.name, snapshot_values(proposed, dates))
     return number, snapshot_values(proposed, extras)
@@ -475,7 +492,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
     revision = frappe.get_doc(c.REVISION, revision_name, for_update=True)
     current_fields = _current_revision_fields(lock=True)
     payload = managed_payload(parent, revision, current_fields=current_fields)
-    if revision.workflow_state == c.WITHDRAWN or revision.docstatus == 2:
+    if _withdrawn(revision) or revision.docstatus == 2:
         frappe.throw(_("This revision cannot be edited."), frappe.PermissionError)
     if expected != payload["stamp"]:
         frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
