@@ -726,3 +726,22 @@ Assigned Approvers,Назначенные согласующие
 One of the selected approver records is unavailable.,Одна из выбранных записей согласующих недоступна.
 The assigned approvers are maintained by the server.,Состав согласующих заполняется сервером.
 No eligible approvers can advance this workflow.,Нет доступных согласующих для запуска маршрута.
+Approval comments,Замечания согласующих
+Approval comments could not be loaded.,Не удалось загрузить замечания согласующих.
+Check document status,Проверить состояние
+Reload document,Перечитать карточку
+Reload this document and discard unsaved changes?,Перечитать карточку и сбросить несохранённые изменения?
+Retry loading,Повторить загрузку
+The approval task is no longer available.,Задание на согласование больше недоступно.
+The document changed while saving. Reload it to check the result.,"Документ изменился во время сохранения. Перечитайте карточку, чтобы проверить результат."
+The document could not be saved. Try again.,Не удалось сохранить документ. Повторите попытку.
+The revision could not be submitted. Try again.,Не удалось провести редакцию. Повторите попытку.
+The save could not be confirmed. Check the document before trying again.,Сохранение не подтверждено. Проверьте состояние документа перед повтором.
+The save could not be confirmed. The document is unchanged. You can retry.,Сохранение не подтверждено. Документ не изменился. Можно повторить попытку.
+The vote could not be confirmed. Check the task again before retrying.,Голосование не подтверждено. Проверьте состояние задания перед повтором.
+The vote could not be confirmed. The task is open. You can retry.,Голосование не подтверждено. Задание открыто. Можно повторить действие.
+The workflow action could not be applied. Try again.,Не удалось выполнить действие согласования. Повторите попытку.
+The workflow could not be started. Try again.,Не удалось запустить согласование. Повторите попытку.
+Workflow action is still being processed. Check its status before retrying.,Действие ещё обрабатывается. Проверьте его состояние перед повтором.
+The workflow result could not be confirmed. Check this revision before trying again.,Результат действия не подтверждён. Проверьте редакцию перед повтором.
+The workflow action has changed. Check the current revision.,Действие согласования изменилось. Проверьте текущую редакцию.

@@ -552,9 +552,30 @@
     padding: 8px 12px;
 }
 
-.managed-sidebar .sidebar-footer .dms-routing-error {
-    flex-basis: 100%;
-    overflow-wrap: anywhere;
+.dms-card-feedback {
+	margin: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-line;
+}
+
+.managed-sidebar .sidebar-footer .dms-card-feedback {
+	flex: 1 0 100%;
+}
+
+.modal .dms-card-feedback {
+	margin-bottom: var(--margin-sm);
+}
+
+.managed-sidebar .dms-workflow-comments {
+	margin: var(--margin-sm) var(--margin-md);
+	max-height: min(36vh, 16rem);
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.managed-sidebar .dms-workflow-comments p {
+	margin: 0 0 var(--margin-xs);
+	white-space: pre-wrap;
 }
 
 .managed-sidebar .sidebar-footer .dms-sidebar-workflow,

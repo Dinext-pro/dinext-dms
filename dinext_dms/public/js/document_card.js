@@ -4,6 +4,42 @@
 	const api = (name, args, type) => request("api", name, args, type);
 	const consoleRequest = (name, args, type) => request("console", name, args, type);
 
+	// Card operations render errors in their own controls, including when Desk would show a global dialog.
+	async function cardRequest(method, args, { write = false, signal } = {}) {
+		const params = new URLSearchParams(Object.entries(args).filter(([, value]) => value != null));
+		const response = await fetch("/api/method/" + method + (write ? "" : "?" + params), {
+			method: write ? "POST" : "GET", signal, cache: "no-store",
+			headers: { Accept: "application/json", ...(write ? { "X-Frappe-CSRF-Token": frappe.csrf_token } : {}) },
+			body: write ? params : undefined,
+		});
+		const result = await response.json().catch(() => null);
+		if (response.ok && result && Object.hasOwn(result, "message") && !result.exc_type) return result.message;
+		if (response.status === 401 || result?.session_expired) frappe.app.handle_session_expired();
+		throw Object.assign(new Error("DMS card request failed"), { status: response.status, responseJSON: result });
+	}
+
+	function parseJSON(value) {
+		try { return JSON.parse(value); } catch { return null; }
+	}
+
+	function failureMessage(error, fallback) {
+		const data = error?.responseJSON;
+		const messages = parseJSON(data?._server_messages);
+		const template = document.createElement("template");
+		const text = value => {
+			template.innerHTML = typeof value === "string" ? value : "";
+			return template.content.textContent.trim();
+		};
+		const reasons = Array.isArray(messages)
+			? messages.map(entry => text((parseJSON(entry) || entry)?.message || entry)).filter(Boolean)
+			: [];
+		return reasons.join("\n") || text(data?._error_message) || fallback;
+	}
+
+	function unconfirmed(error) {
+		return !error.status || error.status >= 500 || error.status < 400;
+	}
+
 	function documentUrl(name, revision, page) {
 		const params = {};
 		if (name) params.document = name;
@@ -341,26 +377,121 @@
 		return result;
 	}
 
-	function vote(action, detail, revision, afterSave) {
-		const { withWorkflowComment, runWorkflowOperation, workflowRequest, reportWorkflowError } = frappe.dinext;
-		let lastComment, requestId;
-		return withWorkflowComment(action, async (comment) => {
-			if (!requestId || comment !== lastComment) {
-				lastComment = comment;
-				requestId = crypto.randomUUID();
-			}
+	class WorkflowFeedback extends Error {
+		constructor(message, closed = false) {
+			super(message);
+			this.closed = closed;
+		}
+	}
+
+	function workflowCommand(transition, submit, report, fallback) {
+		function message(error) {
+			return error instanceof WorkflowFeedback ? error.message : failureMessage(error, fallback);
+		}
+		return async () => {
+			report("");
 			try {
-				await runWorkflowOperation(null, async () => {
-					await workflowRequest("dinext_common.workflow_approval.api.vote", {
-						task_name: action.task_name, transition_uuid: action.transition_uuid,
-						comment, request_id: requestId,
-					});
-					await afterSave(detail.name, revision.name, true);
+				const dialog = transition ? await frappe.dinext.withWorkflowComment(transition, submit) : await submit("");
+				if (!dialog?.primary_action) return;
+				const apply = dialog.primary_action;
+				const alert = $("<div>", {
+					class: "alert alert-danger dms-card-feedback", role: "alert", "data-dms-vote-error": "",
+				}).hide().prependTo(dialog.$body);
+				dialog.set_primary_action(dialog.primary_action_label, async (values) => {
+					alert.hide();
+					try {
+						await apply.call(dialog, values);
+					} catch (error) {
+						alert.text(message(error)).show();
+						if (error.closed) {
+							dialog.get_primary_btn().hide();
+							dialog.fields_dict.comment?.$input.prop("readonly", true);
+						}
+					}
 				});
 			} catch (error) {
-				reportWorkflowError(error);
+				report(message(error));
 			}
-		});
+		};
+	}
+
+	function workflowRequest(method, args, write = false) {
+		const name = "dinext_common.workflow_approval.api." + method;
+		const options = frappe.dinext.prepareWorkflowRequest?.(name, args) || args;
+		return cardRequest(name, options, { write });
+	}
+
+	// The task can be reached through several transitions and reopened dialogs.
+	const unconfirmedVotes = new Map();
+
+	function vote(action, refresh, report) {
+		const { normalizeWorkflowComment, runWorkflowOperation } = frappe.dinext;
+		const taskName = action.task_name;
+		const key = JSON.stringify([frappe.session.user, frappe.boot.user?.impersonated_by, taskName]);
+		let lastAttempt;
+		const retryMessage = () => new WorkflowFeedback(__("The vote could not be confirmed. The task is open. You can retry."));
+		const checkMessage = () => new WorkflowFeedback(__("The vote could not be confirmed. Check the task again before retrying."));
+		const waitMessage = () => new WorkflowFeedback(__("Workflow action is still being processed. Check its status before retrying."));
+
+		async function closeTask(error) {
+			unconfirmedVotes.delete(key);
+			await refresh();
+			throw new WorkflowFeedback(failureMessage(error, __("The approval task is no longer available.")), true);
+		}
+
+		async function verifyTask(attempt) {
+			let state;
+			try {
+				state = await workflowRequest("get_vote_status", { task_name: taskName });
+			} catch (error) {
+				if ([403, 404].includes(error.status)) return closeTask();
+				throw checkMessage();
+			}
+			if (state?.pending_submission) throw waitMessage();
+			if (!state?.status || !state.round_status) throw checkMessage();
+			if (state.submission_status === "Failed" || state.status !== "Working" || state.round_status !== "Open") {
+				return closeTask();
+			}
+			attempt.needsCheck = false;
+			throw retryMessage();
+		}
+
+		async function submit(comment) {
+			const pending = unconfirmedVotes.get(key);
+			if (pending?.needsCheck) return verifyTask(pending);
+			const normalized = normalizeWorkflowComment(comment);
+			const previous = pending || lastAttempt;
+			const transition = action.transition_uuid;
+			const attempt = lastAttempt = previous?.transition === transition && previous.comment === normalized
+				? previous : { transition, comment: normalized, id: crypto.randomUUID() };
+			let result;
+			try {
+				result = await runWorkflowOperation(null, () => workflowRequest("vote", {
+					task_name: taskName, transition_uuid: transition, comment, request_id: attempt.id,
+				}, true));
+			} catch (error) {
+				if (unconfirmed(error)) {
+					attempt.needsCheck = true;
+					unconfirmedVotes.set(key, attempt);
+					return verifyTask(attempt);
+				}
+				if ([403, 404, 409].includes(error.status) || error.responseJSON?.exc_type === "WorkflowApprovalConflictError") {
+					return closeTask(error);
+				}
+				unconfirmedVotes.delete(key);
+				await refresh();
+				throw error;
+			}
+			if (!result || result.pending_submission) {
+				attempt.needsCheck = true;
+				unconfirmedVotes.set(key, attempt);
+				throw waitMessage();
+			}
+			unconfirmedVotes.delete(key);
+			await refresh();
+		}
+
+		return workflowCommand(action, submit, report, __("The workflow action could not be applied. Try again."));
 	}
 
 	const operationIds = new Map();
@@ -369,16 +500,20 @@
 			const key = `${revision.name}:${name}:${routeArgs?.transition_uuid || routeArgs?.expected_workflow || ""}`;
 			if (!operationIds.has(key)) operationIds.set(key, crypto.randomUUID());
 			try {
-				await api(name, {
-					revision: revision.name, operation_id: operationIds.get(key), ...routeArgs,
-				}, "POST");
-			} catch (error) {
+				const args = { revision: revision.name, operation_id: operationIds.get(key), ...routeArgs };
 				if (routeArgs) {
-					try {
-						await afterSave(detail.name, revision.name);
-					} catch {
-						// Frappe already displays the original server error.
-					}
+					await cardRequest("dinext_dms.api." + name, args, { write: true });
+				} else {
+					await api(name, args, "POST");
+				}
+			} catch (error) {
+				if (routeArgs && (unconfirmed(error) || [403, 404, 409].includes(error.status)
+					|| error.responseJSON?.exc_type === "ApprovalRouteChanged")) {
+					await afterSave(detail.name, revision.name);
+					const fallback = unconfirmed(error)
+						? __("The workflow result could not be confirmed. Check this revision before trying again.")
+						: __("The workflow action has changed. Check the current revision.");
+					throw new WorkflowFeedback(failureMessage(error, fallback), true);
 				}
 				throw error;
 			}
@@ -458,13 +593,13 @@
 		return available;
 	}
 
-	function workflowActions(detail, item, afterSave) {
+	function workflowActions(detail, item, refresh, report) {
 		if (!detail || !item) return [];
 		const actions = (item.approval_actions || []).map((action) => ({
 			key: `vote-${action.transition_uuid}`,
 			label: action.label,
 			html: frappe.dinext.workflowTransitionLabel(action, action.label),
-			run: () => vote(action, detail, item, afterSave),
+			run: vote(action, refresh, report),
 		}));
 		const addLifecycle = (key, label, transition, icon, run) => {
 			const styled = $(frappe.dinext.workflowTransitionLabel(transition, label));
@@ -477,15 +612,16 @@
 			const starts = item.review_transitions || [item.review_transition];
 			for (const transition of [...starts].reverse()) {
 				const key = starts.length === 1 ? "review" : "review-" + transition.transition_uuid;
-				addLifecycle(key, __(transition.action), transition, "fa-paper-plane-o", () =>
-					frappe.dinext.withWorkflowComment(transition, comment =>
-						revisionOperation(detail, item, afterSave, "request_review", {
-							expected_workflow: item.review_workflow, transition_uuid: transition.transition_uuid, comment,
-						})()));
+				addLifecycle(key, __(transition.action), transition, "fa-paper-plane-o",
+					workflowCommand(transition, comment => revisionOperation(detail, item, refresh, "request_review", {
+						expected_workflow: item.review_workflow, transition_uuid: transition.transition_uuid, comment,
+					})(), report, __("The workflow could not be started. Try again.")));
 			}
 		} else if (item.can_submit) {
-			addLifecycle("submit", __("Submit", null, "Dinext DMS Revision"), { action: "Submit", next_state: "Submitted" },
-				"fa-check", revisionOperation(detail, item, afterSave, "submit_revision", {}));
+			const transition = { action: "Submit", next_state: "Submitted" };
+			addLifecycle("submit", __("Submit", null, "Dinext DMS Revision"), transition, "fa-check",
+				workflowCommand(null, revisionOperation(detail, item, refresh, "submit_revision", {}),
+					report, __("The revision could not be submitted. Try again.")));
 		}
 		return actions;
 	}
@@ -503,8 +639,16 @@
 	`;
 
 	const actionTemplate = `
-		<div v-if="currentRevision?.routing_error" class="dms-routing-error text-danger" role="status">
-			{{ currentRevision.routing_error }}
+		<div v-if="workflowError || currentRevision?.routing_error || workflowActionsError"
+			data-dms-workflow-error class="alert alert-danger dms-card-feedback" role="alert">
+			<div v-if="workflowError || currentRevision?.routing_error">
+				{{ workflowError || currentRevision.routing_error }}
+			</div>
+			<div v-if="workflowActionsError">
+				{{ __("Workflow actions could not be loaded.") }}
+				<button type="button" class="btn btn-default btn-sm" data-action="retry-workflow-actions"
+					:disabled="busy" @click="retryWorkflowActions">{{ __("Retry loading") }}</button>
+			</div>
 		</div>
 		<div v-if="discardActions.length || workflowActions.length || workflowHelpAvailable" class="dms-sidebar-workflow">
 			<div v-if="workflowActions.length > 2" class="dropup actions-btn-group">
@@ -551,7 +695,8 @@
 
 	frappe.provide("frappe.dinext_dms");
 	frappe.dinext_dms.documentCard = {
-		request, api, consoleRequest, documentUrl, present, showDialog, showError, upload,
+		request, api, consoleRequest, cardRequest, failureMessage, unconfirmed,
+		documentUrl, present, showDialog, showError, upload,
 		shareMethods, revisionLabel, documentActions, workflowActions, createFromDesk, actionTemplate,
 		relatedRecords, standaloneDetails, standaloneActions,
 	};

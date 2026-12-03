@@ -385,7 +385,8 @@
 		open_native_upload, load_text_preview }) {
 		const { computed, ref } = Vue;
 		const card = frappe.dinext_dms.documentCard;
-		const { request, consoleRequest, documentUrl, present, showDialog, showError, upload } = card;
+		const { request, consoleRequest, cardRequest, failureMessage, unconfirmed,
+			documentUrl, present, showDialog, showError, upload } = card;
 		const defaultFilters = {
 			scope: "effective", processing_errors: false, my_approvals: false, related_records: [],
 		};
@@ -397,6 +398,9 @@
 		const cardLayout = Vue.shallowRef(null);
 		const editSession = Vue.shallowRef(null);
 		const savingEdit = ref(false);
+		const editFeedback = ref(null);
+		const editBlocked = computed(() => ["conflict", "check"].includes(editFeedback.value?.kind));
+		let editAttempt;
 		const showEditWarning = ref(false);
 		const showDraftCreationNotice = ref(false);
 		const standalone = Vue.shallowRef(null);
@@ -412,6 +416,11 @@
 		const blocked = ref(false);
 		const listError = ref("");
 		const detailError = ref("");
+		const workflowError = ref("");
+		const workflowActionsError = ref(false);
+		const workflowActionsLoading = ref(false);
+		const workflowComments = ref([]);
+		const workflowCommentsError = ref(false);
 		const busy = ref(false);
 		const trashMode = ref(false);
 		const semanticMode = ref(false);
@@ -681,24 +690,48 @@
 		function startDetailRequest() {
 			detailRequest?.abort();
 			detailRequest = new AbortController();
+			workflowError.value = "";
+			workflowActionsError.value = false;
+			workflowActionsLoading.value = false;
+			workflowComments.value = [];
+			workflowCommentsError.value = false;
 			return detailRequest;
 		}
 
-		async function readCard(method, args, selection) {
-			const response = await fetch("/api/method/dinext_dms.console." + method + "?" + new URLSearchParams(args),
-				{ cache: "no-store", signal: selection.signal });
-			if (!response.ok) throw new Error("Document unavailable");
-			return (await response.json()).message;
+		function readCard(method, args, selection) {
+			return cardRequest("dinext_dms.console." + method, args, { signal: selection?.signal });
 		}
 
 		async function loadRevisionActions(item, selection) {
+			workflowActionsLoading.value = true;
+			workflowActionsError.value = false;
 			item.approval_actions = [];
 			try {
 				const actions = await readCard("get_revision_actions", { document: item.document, revision: item.name }, selection);
 				if (selection === detailRequest) item.approval_actions = actions;
 			} catch {
-				if (selection === detailRequest && !detailError.value) {
-					detailError.value = __("Workflow actions could not be loaded.");
+				if (selection === detailRequest) workflowActionsError.value = true;
+			} finally {
+				if (selection === detailRequest) workflowActionsLoading.value = false;
+			}
+		}
+
+		function retryWorkflowActions() {
+			if (currentRevision.value && !workflowActionsLoading.value) {
+				void loadRevisionActions(currentRevision.value, detailRequest);
+			}
+		}
+
+		async function loadRevisionComments(item, selection) {
+			if (!item.sealed_at) return;
+			try {
+				const comments = await cardRequest("dinext_common.workflow_approval.api.get_workflow_comments", {
+					doctype: "Dinext Document Revision", name: item.name,
+				}, { signal: selection.signal });
+				if (selection === detailRequest) workflowComments.value = comments;
+			} catch (error) {
+				if (selection === detailRequest && ![403, 404].includes(error.status)) {
+					workflowCommentsError.value = true;
 				}
 			}
 		}
@@ -724,6 +757,7 @@
 			revision.value = name;
 			showCard(present(item, detail.value));
 			void loadRevisionActions(item, selection);
+			void loadRevisionComments(item, selection);
 			try {
 				const fields = await readCard("get_revision_fields", { document: item.document, revision: name }, selection);
 				if (selection === detailRequest) cardFields.value = fields;
@@ -741,10 +775,15 @@
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingRevisionSearch = null;
 			openedSearchRevision = null;
-			editSession.value = { document: selected.name, revision: selected.revision, payload: cardFields.value };
+			editSession.value = {
+				document: selected.name, revision: selected.revision, payload: cardFields.value,
+				workingRevision: detail.value?.working?.name,
+			};
 		}
 
 		function endEdit() {
+			editFeedback.value = null;
+			editAttempt = null;
 			editSession.value = null;
 			showEditWarning.value = false;
 			showDraftCreationNotice.value = false;
@@ -760,26 +799,93 @@
 			return true;
 		}
 
-		async function saveEdits() {
-			const session = editSession.value;
-			if (!session || savingEdit.value) return;
-			const changes = cardLayout.value?.changes();
-			if (!changes) return;
-			if (!Object.keys(changes).length) return endEdit();
+		async function verifyEditState(session) {
+			try {
+				const current = await readCard("open_document", {
+					document: session.document, revision: session.revision, sidebar: 1,
+				}, detailRequest);
+				if (session !== editSession.value) return;
+				if (current.card_fields.stamp !== session.payload.stamp || current.working?.name !== session.workingRevision) {
+					editFeedback.value = {
+						kind: "conflict", revision: current.working?.name || session.revision,
+						message: __("The document changed while saving. Reload it to check the result."),
+					};
+					return;
+				}
+				editFeedback.value = {
+					kind: "retry",
+					message: __("The save could not be confirmed. The document is unchanged. You can retry."),
+				};
+			} catch (error) {
+				if (session !== editSession.value) return;
+				editFeedback.value = [403, 404].includes(error.status)
+					? { kind: "conflict", message: __("Document is unavailable.") }
+					: { kind: "check", message: __("The save could not be confirmed. Check the document before trying again.") };
+			}
+		}
 
+		async function checkEdit() {
+			if (!editSession.value || savingEdit.value) return;
 			savingEdit.value = true;
 			try {
-				const result = await consoleRequest("edit_document", {
-					document: session.document, revision: session.revision, changes: JSON.stringify(changes),
-					expected: session.payload.stamp, operation_id: crypto.randomUUID(),
-				}, "POST");
-				endEdit();
-				await afterSave(result.document, result.revision);
-			} catch (error) {
-				if (!error?.responseJSON) showError();
+				await verifyEditState(editSession.value);
 			} finally {
 				savingEdit.value = false;
 			}
+		}
+
+		function cancelEdit() {
+			const session = editSession.value;
+			if (!session || savingEdit.value) return;
+			const reload = editBlocked.value;
+			const target = editFeedback.value?.revision || session.revision;
+			endEdit();
+			if (reload) void afterSave(session.document, target, true);
+		}
+
+		function reloadEditedCard() {
+			const session = editSession.value;
+			frappe.confirm(__("Reload this document and discard unsaved changes?"), () => {
+				if (session === editSession.value) cancelEdit();
+			});
+		}
+
+		async function saveEdits() {
+			const session = editSession.value;
+			if (!session || savingEdit.value || editBlocked.value) return;
+			editFeedback.value = null;
+			const changes = cardLayout.value?.changes();
+			if (!changes) return;
+			if (!Object.keys(changes).length) return endEdit();
+			const payload = JSON.stringify(changes);
+			if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
+
+			savingEdit.value = true;
+			let result;
+			try {
+				result = await cardRequest("dinext_dms.console.edit_document", {
+					document: session.document, revision: session.revision, changes: payload,
+					expected: session.payload.stamp, operation_id: editAttempt.id,
+				}, { write: true });
+			} catch (error) {
+				if (error.responseJSON?.exc_type === "TimestampMismatchError" || error.status === 409) {
+					editFeedback.value = {
+						kind: "conflict",
+						message: failureMessage(error, __("The document changed. Reopen it before saving.")),
+					};
+				} else if (unconfirmed(error)) {
+					await verifyEditState(session);
+				} else {
+					editFeedback.value = {
+						kind: "error", message: failureMessage(error, __("The document could not be saved. Try again.")),
+					};
+				}
+				return;
+			} finally {
+				savingEdit.value = false;
+			}
+			endEdit();
+			await afterSave(result.document, result.revision);
 		}
 
 		function showCard(document, pinRevision = true) {
@@ -826,6 +932,7 @@
 				if (!item) throw new Error("Revision unavailable");
 				showCard(present(item, result), Boolean(revisionName));
 				void loadRevisionActions(item, selection);
+				void loadRevisionComments(item, selection);
 			} catch {
 				if (selection !== detailRequest) return;
 				selected_doc.value = null;
@@ -911,7 +1018,20 @@
 		const discardActions = computed(() => availableActions.value.filter(action => action.key === "discard"));
 		const utilityActions = computed(() => availableActions.value.filter(action => action.key !== "discard" && !edgeKeys.has(action.key)));
 		const edgeActions = computed(() => availableActions.value.filter(action => edgeKeys.has(action.key)));
-		const workflowActions = computed(() => card.workflowActions(detail.value, currentRevision.value, afterSave));
+		const workflowActions = computed(() => {
+			const item = currentRevision.value;
+			let selection = detailRequest;
+			const refresh = async () => {
+				if (selection !== detailRequest) return;
+				const refreshCard = afterSave(item.document, item.name, true);
+				selection = detailRequest;
+				await refreshCard;
+			};
+			const report = message => {
+				if (selection === detailRequest) workflowError.value = message;
+			};
+			return card.workflowActions(detail.value, item, refresh, report);
+		});
 		const workflowForm = {
 			get doc() {
 				const revision = currentRevision.value;
@@ -1401,6 +1521,17 @@
 								</div>
 							</Teleport>
 						</div>
+						<section v-if="workflowComments.length" data-dms-workflow-comments
+							class="alert alert-warning dms-workflow-comments" :aria-label="__('Approval comments')">
+							<h6>{{ __("Approval comments") }}</h6>
+							<div v-for="row in workflowComments" :key="row.task_name">
+								<strong>{{ row.author_name || row.author }}</strong>
+								<p>{{ row.comment }}</p>
+							</div>
+						</section>
+						<p v-else-if="workflowCommentsError" class="alert alert-warning dms-workflow-comments" role="status">
+							{{ __("Approval comments could not be loaded.") }}
+						</p>
 						<div ref="fieldsHost" class="dms-card-layout" :inert="savingEdit" :aria-busy="savingEdit"></div>
 						<Teleport v-if="detailsHost && sidebarDetails" :to="detailsHost">
 							<div class="dms-sidebar-details">
@@ -1497,6 +1628,7 @@
 						Vue.onUnmounted(() => headerTarget.value?.remove());
 						return { __, text, anchor, fieldsHost, detailsHost, headerTarget, detail, revision, currentRevision, revisionLabel,
 							sidebarDetails, relatedRecords, openReference,
+							workflowComments, workflowCommentsError,
 							selectRevision, activeTab, openingDocument, savingEdit, document: selected_doc };
 					},
 				},
@@ -1515,15 +1647,28 @@
 							{{ __("Saving these changes will create a new draft revision.") }}
 						</span>
 						<span v-if="showEditWarning" class="dms-inline-edit-notice" role="status">{{ __("Save or cancel your changes.") }}</span>
+						<div v-if="editFeedback" data-dms-edit-feedback class="alert dms-card-feedback"
+							:class="editFeedback.kind === 'retry' ? 'alert-warning' : 'alert-danger'" role="alert">
+							{{ editFeedback.message }}
+							<button v-if="editFeedback.kind === 'conflict'" type="button" class="btn btn-default btn-sm"
+								data-action="reload-edit" :disabled="savingEdit" @click="reloadEditedCard">
+								{{ __("Reload document") }}
+							</button>
+							<button v-else-if="editFeedback.kind === 'check'" type="button" class="btn btn-default btn-sm"
+								data-action="check-edit" :disabled="savingEdit" @click="checkEdit">
+								{{ __("Check document status") }}
+							</button>
+						</div>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
-							:disabled="savingEdit" @click="endEdit">{{ __("Cancel") }}</button>
+							:disabled="savingEdit" @click="cancelEdit">{{ __("Cancel") }}</button>
 						<button type="button" class="btn btn-primary" data-action="save-edit"
-							:disabled="savingEdit || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
+							:disabled="savingEdit || editBlocked || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
 					</div>
 					<template v-else>${card.actionTemplate}</template>
-				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, endEdit,
+				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, cancelEdit,
 					currentRevision, discardActions, workflowActions, utilityActions, edgeActions, busy, runAction,
-					workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),
+					editFeedback, editBlocked, reloadEditedCard, checkEdit, workflowError, workflowActionsError,
+					retryWorkflowActions, workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),
 			},
 		};
 	}

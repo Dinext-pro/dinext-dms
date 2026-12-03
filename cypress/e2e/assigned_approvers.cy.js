@@ -19,6 +19,20 @@ const assignedWorkflow = "Dinext Document Revision Assigned Approvers";
 const voteButtons = sidebar + ' button[data-action^="vote-"]';
 const approve = "Approve";
 const reject = "Reject";
+const editEndpoint = "**/api/method/dinext_dms.console.edit_document";
+const cardReadEndpoint = "**/api/method/dinext_dms.console.open_document*";
+const voteEndpoint = "**/api/method/dinext_common.workflow_approval.api.vote";
+const voteStatusEndpoint = "**/api/method/dinext_common.workflow_approval.api.get_vote_status*";
+const editFeedback = sidebar + " [data-dms-edit-feedback]";
+const workflowError = sidebar + " [data-dms-workflow-error]";
+const voteError = ".modal:visible [data-dms-vote-error]";
+const workflowComments = sidebar + " [data-dms-workflow-comments]";
+const noteTab = sidebar + ' [role="tab"][data-fieldname="tab_notes"]';
+const titleInput = sidebar + ' input[data-fieldname="title"]';
+const descriptionInput = editorField("description") + " .ql-editor[contenteditable=true]";
+const commentInput = ".modal:visible [data-fieldname='comment'] textarea";
+const requestValue = (body, key) => typeof body === "string" ? new URLSearchParams(body).get(key) : body[key];
+
 const fixture = () => Cypress.env("dmsAssignedApprovers");
 const button = action => cy.get(sidebar + ' button[data-action="' + action + '"]');
 const vote = label => cy.get(voteButtons + '[aria-label="' + label + '"]');
@@ -123,6 +137,78 @@ suite("Assigned approvers for managed Document revisions", () => {
 		cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("vote");
 	});
 
+
+	for (const [width, theme] of [[1440, "light"], [390, "dark"]]) {
+		it("keeps edits across tabs after a conflict on " + width + "px " + theme + " Desk", () => {
+			const { editor, cases } = fixture();
+			const case_ = cases.feedback;
+			cy.viewport(width, 900);
+			loginDeskSession(editor);
+			openDocument(case_);
+			cy.document().then(doc => doc.documentElement.setAttribute("data-theme", theme));
+			button("edit").click();
+			cy.get(noteTab).click();
+			cy.get(descriptionInput).clear().type("Unsaved synthetic description");
+			cy.get(detailsTab).click();
+			cy.get(titleInput).clear().blur();
+			button("save-edit").click();
+			cy.focused().should("have.attr", "data-fieldname", "title");
+			cy.contains(sidebar, "Fill in Title").should("be.visible");
+			cy.get(titleInput).type("Unsaved synthetic title").blur();
+
+			cy.intercept("POST", editEndpoint, {
+				statusCode: 409, body: { exc_type: "TimestampMismatchError" },
+			}).as("conflict");
+			button("save-edit").click();
+			cy.wait("@conflict");
+			cy.get(editFeedback).should("be.visible").and("contain.text", "document changed");
+			cy.get(titleInput).should("have.value", "Unsaved synthetic title");
+			cy.get(noteTab).click();
+			cy.get(descriptionInput).should("have.text", "Unsaved synthetic description");
+			button("save-edit").should("be.disabled");
+			button("reload-edit").click();
+			cy.contains(".modal:visible button", /^No$/).click();
+			cy.get(descriptionInput).should("have.text", "Unsaved synthetic description");
+			button("reload-edit").click();
+			cy.contains(".modal:visible button", /^Yes$/).click();
+			cy.get(picker).should("have.value", case_.revision);
+			button("edit").should("be.enabled");
+			button("save-edit").should("not.exist");
+		});
+	}
+
+	it("checks the document before retrying a save with a lost response", () => {
+		const { editor, cases } = fixture();
+		loginDeskSession(editor);
+		openDocument(cases.feedback);
+		button("edit").click();
+		cy.get(noteTab).click();
+		cy.get(descriptionInput).clear().type("Synthetic save after verification");
+		cy.intercept("GET", cardReadEndpoint).as("verifySave");
+		cy.intercept({ method: "GET", url: cardReadEndpoint, times: 1 }, {
+			statusCode: 503, body: {},
+		}).as("failedSaveCheck");
+		cy.intercept({ method: "POST", url: editEndpoint, times: 1 }, { statusCode: 504, body: {} }).as("lostSave");
+		button("save-edit").click();
+		cy.wait("@lostSave").then(({ request }) => {
+			cy.wrap(requestValue(request.body, "operation_id")).as("operation");
+		});
+		cy.wait("@failedSaveCheck");
+		cy.get(editFeedback).should("be.visible");
+		button("save-edit").should("be.disabled");
+		cy.get(descriptionInput).should("have.text", "Synthetic save after verification");
+		button("check-edit").click();
+		cy.wait("@verifySave").its("response.statusCode").should("eq", 200);
+		button("save-edit").should("be.enabled").click();
+		cy.wait("@saveDraft").then(({ request, response }) => {
+			expect(response.statusCode).to.equal(200);
+			cy.get("@operation").should("eq", requestValue(request.body, "operation_id"));
+		});
+		button("edit").should("be.visible");
+		cy.get(noteTab).click();
+		cy.contains(editorField("description"), "Synthetic save after verification").should("be.visible");
+	});
+
 	it("assigns one vote to each selected user and waits for all before scheduling release", () => {
 		const data = fixture();
 		const case_ = data.cases.approve;
@@ -198,12 +284,61 @@ suite("Assigned approvers for managed Document revisions", () => {
 		saveDraft();
 		sendForReview(assignedWorkflow);
 
-		openAssignment(case_, data.readers.direct);
-		vote(reject).click();
-		cy.contains(".modal:visible button", /^Apply$/).should("be.disabled");
-		cy.get(".modal:visible [data-fieldname='comment'] textarea").type("Synthetic revision needs corrections").blur();
-		cy.contains(".modal:visible button", /^Apply$/).click();
-		assertVote(true);
+		loginDeskSession(data.readers.direct);
+		const actionsEndpoint = "**/api/method/dinext_dms.console.get_revision_actions*";
+		cy.intercept("GET", actionsEndpoint).as("workflowActions");
+		cy.intercept({ method: "GET", url: actionsEndpoint, query: { revision: case_.revision }, times: 1 }, {
+			statusCode: 503, body: {},
+		}).as("unavailableActions");
+		openDocument(case_);
+		cy.wait("@unavailableActions");
+		button("retry-workflow-actions").should("be.visible").click();
+		cy.wait("@workflowActions").its("response.statusCode").should("eq", 200);
+
+		const remark = "Synthetic revision needs corrections";
+		const apply = () => cy.contains(".modal:visible button", /^Apply$/);
+		const openReject = () => {
+			vote(reject).click();
+			apply().should("be.disabled");
+			cy.get(commentInput).type(remark).blur();
+		};
+		openReject();
+		cy.intercept({ method: "POST", url: voteEndpoint, times: 1 }, {
+			statusCode: 417, body: { exc_type: "WorkflowApprovalConflictError" },
+		}).as("staleVote");
+		apply().click();
+		cy.wait("@staleVote");
+		cy.get(voteError).should("be.visible").and("contain.text", "task is no longer available");
+		cy.get(commentInput).should("have.value", remark).and("have.attr", "readonly");
+		cy.get(".modal:visible button.btn-primary").should("not.be.visible");
+		cy.get(".modal:visible .btn-modal-close").click();
+
+		openReject();
+		cy.intercept("GET", voteStatusEndpoint).as("verifyVote");
+		cy.intercept({ method: "GET", url: voteStatusEndpoint, times: 1 }, {
+			statusCode: 503, body: {},
+		}).as("failedVoteCheck");
+		cy.intercept({ method: "POST", url: voteEndpoint, times: 1 }, { statusCode: 504, body: {} }).as("lostVote");
+		apply().click();
+		cy.wait("@lostVote").then(({ request }) => {
+			cy.wrap(requestValue(request.body, "request_id")).as("voteOperation");
+		});
+		cy.wait("@failedVoteCheck");
+		cy.get(voteError).should("be.visible");
+		cy.get(commentInput).should("have.value", remark);
+		cy.get(".modal:visible .btn-modal-close").click();
+		vote(approve).click();
+		cy.wait("@verifyVote").its("response.body.message.status").should("eq", "Working");
+		cy.get(workflowError).should("be.visible").and("contain.text", "You can retry");
+		cy.get("@vote.all").should("have.length", 0);
+		openReject();
+		apply().click();
+		cy.wait("@vote").then(({ request, response }) => {
+			expect(response.statusCode).to.equal(200);
+			expect(response.body.message.transitioned).to.equal(true);
+			cy.get("@voteOperation").should("eq", requestValue(request.body, "request_id"));
+		});
+		cy.get(commentInput).should("not.exist");
 		visitDesk(consolePath);
 		searchDocument(case_).find(".doc-action-marker").should("not.exist");
 
@@ -212,6 +347,26 @@ suite("Assigned approvers for managed Document revisions", () => {
 		cy.get(selectedRevision).should("contain.text", "Rejected");
 		button("review").should("not.exist");
 		inspectRevision(case_.revision, { workflow_state: "Rejected", approval_outcome: "Rejected" });
+		cy.get(workflowComments).should("be.visible").and("contain.text", remark);
+		cy.get(workflowComments).invoke("text").should("match", /DMS Assignment Direct/i);
+		cy.viewport(390, 900);
+		cy.reload();
+		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
+		cy.get(workflowComments).should("be.visible").and("contain.text", remark);
+		cy.viewport(1440, 900);
+
+		loginDeskSession(data.readers.unselected);
+		openDocument(case_, case_.effective);
+		cy.get(workflowComments).should("not.exist");
+		cy.request({
+			url: "/api/method/dinext_common.workflow_approval.api.get_workflow_comments?" + new URLSearchParams({
+				doctype: "Dinext Document Revision", name: case_.revision,
+			}),
+			failOnStatusCode: false,
+		}).its("status").should("eq", 403);
+		loginDeskSession(data.editor);
+		openDocument(case_);
+
 		cy.intercept("POST", "**/api/method/dinext_dms.api.ingest").as("newRevision");
 		button("new-revision").should("be.visible").and("be.enabled").click();
 		cy.window().should(win => {
@@ -228,6 +383,11 @@ suite("Assigned approvers for managed Document revisions", () => {
 			const newRevision = response.body.message.name;
 			expect(newRevision).not.to.equal(case_.revision);
 			cy.get(picker).should("have.value", newRevision);
+			cy.get(workflowComments).should("not.exist");
+			cy.get(picker).select(case_.revision);
+			cy.get(workflowComments).should("be.visible").and("contain.text", remark);
+			cy.get(picker).select(newRevision);
+			cy.get(workflowComments).should("not.exist");
 			button("edit").click();
 			cy.get(approversTab).click();
 			approverPill(fields.users, data.readers.direct).should("be.visible");
@@ -261,8 +421,8 @@ suite("Assigned approvers for managed Document revisions", () => {
 			expect(response.statusCode).to.equal(417);
 			expect(response.body._server_messages).to.contain(message);
 		});
-		cy.contains(".modal:visible .modal-body", message).should("be.visible")
-			.closest(".modal").find(".btn-modal-close").click();
+		cy.get(workflowError).should("be.visible").and("contain.text", message);
+		cy.get(".modal:visible").should("not.exist");
 		cy.get(selectedRevision).should("contain.text", "Draft");
 		inspectRevision(case_.revision, { workflow_state: "Draft", docstatus: 0, review_requested: 0 });
 		button("edit").click();
@@ -285,6 +445,42 @@ suite("Assigned approvers for managed Document revisions", () => {
 		sendForReview(data.fallbackWorkflow);
 		openAssignment(case_, data.readers.legacy);
 		vote(approve).should("be.visible");
+		vote(reject).click();
+		cy.get(commentInput).should("not.exist");
+		assertVote(true);
+		loginDeskSession(data.editor);
+		openDocument(case_);
+		cy.get(selectedRevision).should("contain.text", "Rejected");
+		cy.get(workflowComments).should("not.exist");
+	});
+
+	it("checks a task that closed while the approval buttons were on screen", () => {
+		const { editor, cases, readers, fallbackWorkflow } = fixture();
+		const case_ = cases.closed;
+		loginDeskSession(editor);
+		openDocument(case_);
+		sendForReview(fallbackWorkflow);
+
+		loginDeskSession(readers.legacy);
+		cy.intercept({ method: "GET", url: "**/api/method/dinext_dms.console.get_revision_actions*",
+			query: { revision: case_.revision } }).as("ownTask");
+		openDocument(case_);
+		cy.wait("@ownTask").then(({ response }) => {
+			const action = response.body.message.find(item => item.decision === "reject");
+			expect(action?.task_name).to.be.a("string");
+			cy.window({ log: false }).then(win => cy.request({
+				method: "POST", url: "/api/method/dinext_common.workflow_approval.api.vote",
+				body: { task_name: action.task_name, transition_uuid: action.transition_uuid, request_id: win.crypto.randomUUID() },
+				headers: { "X-Frappe-CSRF-Token": win.frappe.csrf_token }, log: false,
+			})).its("body.message.status").should("eq", "Completed");
+		});
+		cy.intercept("GET", voteStatusEndpoint).as("closedVoteStatus");
+		cy.intercept({ method: "POST", url: voteEndpoint, times: 1 }, { statusCode: 504, body: {} }).as("lostClosedVote");
+		vote(approve).click();
+		cy.wait("@lostClosedVote");
+		cy.wait("@closedVoteStatus").its("response.body.message.status").should("eq", "Completed");
+		cy.get(workflowError).should("be.visible").and("contain.text", "task is no longer available");
+		cy.get(voteButtons).should("not.exist");
 	});
 
 	it("hides the tab and keeps standard Submit for a disabled category", () => {

@@ -130,7 +130,7 @@ def make_fixture():
     cases = {}
     try:
         frappe.set_user(editor)
-        for case in ("approve", "reject", "disabled", "empty", "inaccessible"):
+        for case in ("approve", "reject", "disabled", "empty", "inaccessible", "feedback", "closed"):
             policy = case if case == "disabled" else "enabled"
             # Save a selection before disabling the feature for this category.
             fields = {c.APPROVAL_USERS: [{"user": readers["direct"]}]} if case == "disabled" else None
@@ -145,6 +145,11 @@ def make_fixture():
     workflow = create_approval_workflow(
         f"DMS Assignment Fallback {run}", category=categories["enabled"], selection_order=next_selection_order(),
     )
+    optional_comment_route = frappe.get_doc("Workflow", workflow)
+    for transition in optional_comment_route.transitions:
+        if transition.action == c.REJECT_ACTION:
+            transition.custom_comment_is_required = 0
+    optional_comment_route.save()
     return {
         "editor": editor,
         "readers": readers,
