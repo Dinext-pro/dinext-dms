@@ -33,6 +33,10 @@ revision=$(bench --site "$site" execute dinext_dms.ingestion.ingest --kwargs "{
 bench --site "$site" execute dinext_dms.revisions.register_archive --args "['$revision', 'ci-recovery-register']" >/dev/null
 
 env/bin/python "$src/encrypted-recovery.py" verify "$site" "$revision" | tee "$results/source-original.json"
+bench --site "$site" execute dinext_dms.tests.recovery_case.prepare > "$results/recovery-case.json"
+doc=$(jq -er .document "$results/recovery-case.json")
+args=$(jq -nc --arg doc "$doc" '[[$doc]]')
+bench --site "$site" execute dinext_dms.integrity.recovery_manifest --args "$args" | jq -S . > "$results/source-history.json"
 
 bench --site "$site" backup --with-files --ignore-backup-conf \
     --backup-path-db "$backup/database.sql.gz" \
@@ -51,7 +55,14 @@ env/bin/python "$src/encrypted-recovery.py" restore-key "$restored" "$backup/sit
 env/bin/python "$src/encrypted-recovery.py" verify "$restored" "$revision" | tee "$results/restored-original.json"
 cmp "$results/source-original.json" "$results/restored-original.json"
 bench --site "$restored" execute dinext_dms.integrity.verify_recovery | tee "$results/recovery.json"
-jq -e '.sealed_revisions == 1 and .issues == []' "$results/recovery.json" >/dev/null
+jq -e '.sealed_revisions >= 3 and .issues == []' "$results/recovery.json" >/dev/null
+bench --site "$restored" execute dinext_dms.integrity.recovery_manifest --args "$args" | jq -S . > "$results/restored-history.json"
+cmp "$results/source-history.json" "$results/restored-history.json"
+bench --site "$restored" set-config enable_parallel_workflow_approval True --parse
+bench --site "$restored" set-config mute_emails True --parse
+bench --site "$restored" execute dinext_dms.tests.recovery_case.resume \
+    --kwargs "$(jq -c '{case:.}' "$results/recovery-case.json")" | tee "$results/resumed.json"
+jq -e '.continued == true' "$results/resumed.json" >/dev/null
 
 "env/bin/python" -m pip install unittest-xml-reporting==3.2.0
 CI=true bench --site "$site" run-tests --app dinext_dms --junit-xml-output "$results/server-tests.xml"

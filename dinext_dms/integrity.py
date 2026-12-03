@@ -59,6 +59,55 @@ def verify_recovery():
     return {"sealed_revisions": count, "issues": issues}
 
 
+def recovery_manifest(documents):
+    """Capture stable decision evidence and verify the files against their recorded hashes."""
+    from dinext_dms.storage import read_verified_blob
+
+    frappe.only_for("System Manager")
+    if isinstance(documents, str):
+        documents = frappe.parse_json(documents)
+    if not isinstance(documents, list) or any(not isinstance(name, str) for name in documents):
+        raise ValueError("Expected a list of managed document names")
+    evidence = []
+    for name in sorted(set(documents)):
+        parent = frappe.get_doc(c.DOCUMENT, name)
+        if parent.get(c.OWNER_FIELD) != c.PROVIDER:
+            raise ValueError("Expected a managed DMS document")
+        revisions = frappe.get_all(c.REVISION, filters={"document": name}, fields=[
+            "name", "revision_number", "predecessor", "superseded_by", "workflow_state", "approval_outcome",
+            "publication_status", "docstatus", "effective_date", "sealed_at", "source_version_id",
+            "original_sha256", "content_fingerprint",
+        ], order_by="revision_number, name")
+        for row in revisions:
+            if row.sealed_at:
+                verify_snapshot(parent, frappe.get_doc(c.REVISION, row.name))
+        source = {"reference_doctype": c.REVISION, "reference_name": ("in", [row.name for row in revisions])}
+        versions = frappe.get_all(c.VERSION, filters={"document": name}, fields=[
+            "name", "original_id", "file_name", "file_checksum", "preview_checksum",
+        ], order_by="name")
+        for version in versions:
+            for kind, checksum in (("original", version.file_checksum), ("preview", version.preview_checksum)):
+                if checksum:
+                    read_verified_blob(version.name, kind, checksum)
+        evidence.append({
+            "document": name, "effective": parent.get(c.EFFECTIVE), "working": parent.get(c.WORKING),
+            "revisions": revisions, "versions": versions,
+            "references": frappe.get_all(c.REFERENCE, filters={"document": name}, fields=[
+                "name", "target_doctype", "target_name", "target_creation", "revision", "relation",
+            ], order_by="name"),
+            "processes": frappe.get_all("Workflow Process", filters=source, fields=[
+                "name", "reference_name", "workflow", "definition_revision", "status",
+                "current_state", "entered_states", "started_by",
+            ], order_by="name"),
+            "tasks": frappe.get_all("Workflow Task", filters=source, fields=[
+                "name", "reference_name", "workflow_process", "approval_round_id", "status", "workflow_state",
+                "approver", "action", "transition_uuid", "vote_comment", "performed_by", "performed_as",
+                "completed_at", "completion_source", "round_status", "policy", "threshold",
+            ], order_by="name"),
+        })
+    return evidence
+
+
 def _managed_files():
     for version in frappe.get_all(c.VERSION, fields=["name", "document", "file_checksum", "preview_checksum"]):
         for kind, digest in (("original", version.file_checksum), ("preview", version.preview_checksum)):

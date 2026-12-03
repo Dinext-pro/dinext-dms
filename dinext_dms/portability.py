@@ -255,15 +255,15 @@ def _export_source(document, revision=None):
     return parent, record
 
 
-def _visible_export_fields(parent, revision):
+def _export_projection(parent, revision):
     from dinext_dms.document_fields import managed_payload
     from dinext_dms.revisions import revision_fields
 
-    saved = revision_fields(revision)
-    if not saved:
-        return {}
     visible = managed_payload(parent, revision)["values"]
-    return {key: visible[key] for key in saved if key in visible}
+    return {
+        "dates": {key: visible[key] for key in ("expiry_date", "review_date") if key in visible},
+        "fields": {key: visible[key] for key in revision_fields(revision) if key in visible},
+    }
 
 
 def _export_versions(zf, rows, previews):
@@ -280,9 +280,10 @@ def _export_versions(zf, rows, previews):
         seen.add(revision.name)
         number = _component(str(revision.revision_number))
         source = _component(revision.document)
+        projection = _export_projection(parent, revision)
         entry = documents.setdefault(source, {
             "source_name": source, "creation": str(revision.creation), "modified": str(revision.sealed_at),
-            "metadata": {"title": revision.title, **document_dates(parent.expiry_date, parent.review_date)},
+            "metadata": {"title": revision.title, **projection["dates"]},
             "versions": [],
         })
         filename, content = read_original(revision)
@@ -291,9 +292,8 @@ def _export_versions(zf, rows, previews):
         size += len(content)
         if size > _MAX_TOTAL:
             _invalid()
-        fields = _visible_export_fields(parent, revision)
-        if fields:
-            version["document_fields"] = fields
+        if projection["fields"]:
+            version["document_fields"] = projection["fields"]
         version["original"] = archive.write_archive_member(zf, source, number, "original", filename, content, revision.original_sha256)
         if previews:
             stored = version_for(source, revision.source_version_id)
@@ -311,7 +311,7 @@ def _export_versions(zf, rows, previews):
                     zf, source, number, "preview", Path(filename).stem + ".pdf", preview
                 )
         entry["versions"].append(version)
-        pins.append([source, revision.name, revision.original_sha256, fingerprint(fields)])
+        pins.append([source, revision.name, revision.original_sha256, fingerprint(projection)])
     for entry in documents.values():
         entry["versions"].sort(key=lambda version: int(version["version_number"]))
         entry["metadata"]["title"] = entry["versions"][-1]["title"]
@@ -334,6 +334,7 @@ def export_package(selection, include_previews=0):
         _invalid()
     with _new_package("export") as (key, path, meta):
         with ZipFile(path, "w", ZIP_DEFLATED) as zf:
+            meta["field_projection_version"] = 2
             meta["revisions"] = _export_versions(zf, rows, include_previews in (1, "1"))
         if path.stat().st_size > c.MAX_ZIP_SIZE:
             frappe.throw(_("The generated document archive is too large."))
@@ -344,6 +345,8 @@ def export_package(selection, include_previews=0):
 @frappe.whitelist(methods=["GET"])
 def download_package(package_id):
     path, meta = _get_package(package_id, "export")
+    if meta.get("field_projection_version") != 2:
+        frappe.throw(_("Prepare a new archive to download it with your current field permissions."), frappe.PermissionError)
     pins = meta.get("revisions")
     if not isinstance(pins, list) or not pins:
         _denied()
@@ -355,7 +358,7 @@ def download_package(package_id):
         parent, record = _export_source(document, revision)
         if (
             record.original_sha256 != checksum
-            or fingerprint(_visible_export_fields(parent, record)) != fields_fingerprint
+            or fingerprint(_export_projection(parent, record)) != fields_fingerprint
         ):
             _denied()
     response = Response(path.read_bytes(), content_type="application/zip")

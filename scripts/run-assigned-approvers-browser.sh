@@ -12,7 +12,9 @@ repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 python="$bench/env/bin/python"
 fixture="$repo/dinext_dms/tests/assigned_approvers_browser.py"
 test -x "$python"
-test -x "$bench/apps/frappe/node_modules/.bin/cypress"
+modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench/apps/frappe/node_modules}
+cypress="$modules/.bin/cypress"
+test -x "$cypress"
 state=$(mktemp -d)
 export DINEXT_DMS_ASSIGNED_APPROVERS_BROWSER_BENCH="$bench"
 export DINEXT_DMS_ASSIGNED_APPROVERS_BROWSER_STATE="$state/fixture.json"
@@ -33,12 +35,12 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-export NODE_PATH="$bench/apps/frappe/node_modules"
+export NODE_PATH="$modules"
 export DEV_SERVER=1
 unset CYPRESS_RECORD_KEY
 run_fixture seed
-cd -- "$bench/apps/dinext_dms"
-bench --site localhost run-ui-tests dinext_dms --headless --browser electron \
-    --spec cypress/e2e/assigned_approvers.cy.js \
-    --config 'baseUrl=http://localhost:8000,viewportWidth=1440,viewportHeight=900,defaultCommandTimeout=45000,pageLoadTimeout=90000,responseTimeout=90000,screenshotOnRunFailure=false' \
+cd -- "$repo"
+"$cypress" run --project "$repo" --headless --browser electron \
+    --spec "$repo/cypress/e2e/assigned_approvers.cy.js" \
+    --config "baseUrl=http://localhost:${DINEXT_DMS_BROWSER_PORT:-8000},viewportWidth=1440,viewportHeight=900,defaultCommandTimeout=45000,pageLoadTimeout=90000,responseTimeout=90000,screenshotOnRunFailure=false" \
     "$@"

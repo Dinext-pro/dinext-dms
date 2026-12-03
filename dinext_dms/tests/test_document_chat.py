@@ -32,7 +32,9 @@ class TestDocumentChat(FrappeTestCase):
         site_path = frappe.get_site_path
 
         def get_path(*parts):
-            if parts[:2] == ("private", "dinext_dms_semantic"):
+            if len(parts) >= 2 and parts[0] == "private" and parts[1] in {
+                "dinext_dms_semantic", "dinext_dms", "dinext_dms_search",
+            }:
                 return str(Path(directory, *parts))
             return site_path(*parts)
 
@@ -93,13 +95,31 @@ class TestDocumentChat(FrappeTestCase):
     def test_reader_chat_and_excerpt_use_v1_while_v2_is_under_review(self):
         from dinext_common.workflow_approval.api import vote
 
-        from dinext_dms import approvals, catalog
+        from document_management.frappe_document_management.utils import ocr_worker
+
+        from dinext_dms import approvals, catalog, processing
+        from dinext_dms.ingestion import ingest
         from dinext_dms.tests.fixtures import AUTHOR, CONTROLLED_CATEGORY, REVIEWER_1, REVIEWER_2
+        from dinext_dms.tests.test_managed_ocr import COVER, SCAN, sample_pdf
 
         seed(with_workflow=True)
         frappe.set_user(AUTHOR)
-        first = make_revision(c.CONTROLLED, content=b"Synthetic public edition")
-        frappe.db.set_value(c.VERSION, first.source_version_id, "ocr_content", "Synthetic public edition")
+        first = ingest(
+            title="Synthetic public edition", operation_id=frappe.generate_hash(length=22), filename="inspection.pdf",
+            content=sample_pdf((COVER, False), (SCAN, True)), company=COMPANY, category=CONTROLLED_CATEGORY,
+            management_mode=c.CONTROLLED,
+        )
+        config = ocr_worker.OCRConfig("auto", "auto", "eng", 1)
+        with patch.object(ocr_worker, "_ocr_config", return_value=config), patch.object(frappe.db, "commit"):
+            processing.process_version(first.document, first.source_version_id)
+        self.assertEqual(frappe.db.get_value(c.VERSION, first.source_version_id, "ocr_content"), COVER + "\f" + SCAN)
+
+        def vectors_for_scan(texts, config, *, before_send, query=False):
+            for text in texts:
+                before_send()
+            return np.asarray([[1, 0] if "cobalt" in text.lower() else [0, 1] for text in texts], dtype="float32")
+
+        self.embed.side_effect = vectors_for_scan
         approvals.request_review(first.name, frappe.generate_hash(length=22))
         for approver in (REVIEWER_1, REVIEWER_2):
             frappe.set_user(approver)
@@ -118,18 +138,20 @@ class TestDocumentChat(FrappeTestCase):
 
         frappe.set_user(READER)
         filters = {"company": COMPANY, "category": CONTROLLED_CATEGORY}
-        hits = catalog.list_documents(**filters, query='"public edition" -withheld')["items"]
-        self.assertTrue(any(row["name"] == first.name and "public edition" in row["snippet"] for row in hits))
+        hits = catalog.list_documents(**filters, query='"cobalt ledger" -withheld')["items"]
+        self.assertTrue(any(row["name"] == first.name and "cobalt ledger" in row["snippet"] for row in hits))
         self.assertFalse(any(row["document"] == first.document for row in catalog.list_documents(
             **filters, query="withheld"
         )["items"]))
         session = chat.open_session(filters=filters)["session"]
-        answer = chat.get_message(self.turn(session, "Which edition is available?"))
-        self.assertEqual([ref["revision"] for ref in answer["references"]], [first.name])
+        result = semantic.search("cobalt", filters=filters)["results"]
+        self.assertEqual([(hit["revision"], hit["page"]) for hit in result], [(first.name, 2)])
+        answer = chat.get_message(self.turn(session, "What does the cobalt ledger say?"))
+        self.assertEqual([(ref["revision"], ref["page"]) for ref in answer["references"]], [(first.name, 2)])
         payload = json.dumps([answer, self.complete.call_args.args[0]])
         self.assertNotIn(pending.name, payload)
         self.assertNotIn("withheld revision", payload)
-        self.assertIn("public edition", payload)
+        self.assertIn(SCAN, payload)
 
     def test_pinned_working_revision_never_enters_general_index(self):
         row = make_revision()

@@ -18,7 +18,7 @@ jobs:
   install:
     name: Clean v15 install and restore
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100
     defaults:
       run:
         shell: bash
@@ -58,27 +58,68 @@ jobs:
         with:
           node-version: '22'
       - name: Install Bench and system dependencies
+        id: dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq jq mariadb-client libmariadb-dev libmariadb-dev-compat \
             libxml2-dev libxslt1-dev libffi-dev libjpeg-dev zlib1g-dev redis-tools \
-            ghostscript tesseract-ocr tesseract-ocr-rus
+            ghostscript tesseract-ocr tesseract-ocr-rus libreoffice-writer xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64 xauth
           python -m pip install frappe-bench==5.31.0
           npm install --global yarn@1.22.22
           MYSQL_PWD="$DINEXT_DMS_DB_ROOT_PASSWORD" mariadb -h 127.0.0.1 -u root \
             -e "SET GLOBAL character_set_server='utf8mb4'; SET GLOBAL collation_server='utf8mb4_unicode_ci';"
       - name: Install pinned applications
+        id: install
         run: |
-          mkdir -p "$RUNNER_TEMP/dms-install-results"
-          bash scripts/install.sh "$RUNNER_TEMP/dinext-dms-bench" ci.test |& tee "$RUNNER_TEMP/dms-install-results/install.log"
+          install -d -m 700 "$RUNNER_TEMP/dms-install-results"
+          bash scripts/install.sh "$RUNNER_TEMP/dinext-dms-bench" ci.test > "$RUNNER_TEMP/dms-install-results/install.log" 2>&1
       - name: Upgrade a standalone document and its original from 2221535
-        run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench"
+        id: upgrade
+        run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/upgrade.log" 2>&1
       - name: Verify DMS tests and recovery
-        run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench"
+        id: verify
+        run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/verification.log" 2>&1
+      - name: Install isolated browser test dependencies
+        id: browser_dependencies
+        run: npm install --prefix "$RUNNER_TEMP/dms-cypress" --no-audit --no-fund cypress@13.17.0
+      - name: Verify concurrent operations and browser contracts
+        id: browser
+        env:
+          DINEXT_DMS_TEST_SITE: ci.test
+        run: |
+          repo="$GITHUB_WORKSPACE"
+          export DINEXT_DMS_CYPRESS_NODE_MODULES="$RUNNER_TEMP/dms-cypress/node_modules"
+          reports="$RUNNER_TEMP/dms-install-results"
+          cd "$RUNNER_TEMP/dinext-dms-bench"
+          bench --site ci.test set-config host_name http://localhost:8000
+          bench --site ci.test serve --port 8000 --noreload > "$reports/web.log" 2>&1 &
+          web=$!
+          bench worker --queue short,default,long > "$reports/worker.log" 2>&1 &
+          worker=$!
+          trap 'kill "$web" "$worker" 2>/dev/null || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 2 -fsS http://localhost:8000/api/method/ping
+          bench --site ci.test execute dinext_dms.tests.concurrent_use_cases.run > "$reports/concurrent.json" 2> "$reports/concurrent.log"
+          bench --site ci.test execute dinext_dms.tests.test_release_concurrency.run > "$reports/activation-race.json" 2> "$reports/activation-race.log"
+          bash "$repo/.github/ci/verify-browser.sh" "$PWD" "$reports"
+      - name: Prepare shareable acceptance reports
+        if: always()
+        env:
+          DMS_DEPENDENCIES_OUTCOME: ${{ steps.dependencies.outcome }}
+          DMS_INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          DMS_UPGRADE_OUTCOME: ${{ steps.upgrade.outcome }}
+          DMS_VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          DMS_BROWSER_DEPENDENCIES_OUTCOME: ${{ steps.browser_dependencies.outcome }}
+          DMS_BROWSER_OUTCOME: ${{ steps.browser.outcome }}
+        run: |
+          python3 -m unittest discover -s .github/ci -p test_ci_reports.py
+          python3 .github/ci/ci_reports.py publish "$RUNNER_TEMP/dms-install-results" "$RUNNER_TEMP/dms-acceptance-public"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: dms-install-results
-          path: ${{ runner.temp }}/dms-install-results/
+          path: |
+            ${{ runner.temp }}/dms-acceptance-public/acceptance.json
+            ${{ runner.temp }}/dms-acceptance-public/browser-tests.xml
+            ${{ runner.temp }}/dms-acceptance-public/server-tests.xml
           if-no-files-found: warn
           retention-days: 14

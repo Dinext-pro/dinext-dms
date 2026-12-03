@@ -125,7 +125,9 @@
 			});
 			const result = await response.json().catch(() => null);
 			if (!response.ok || !result?.message?.document) {
-				throw Object.assign(new Error("Upload failed"), { status: response.status, type: result?.exc_type });
+				throw Object.assign(new Error("Upload failed"), {
+					status: response.status, type: result?.exc_type, responseJSON: result,
+				});
 			}
 			return result.message;
 		};
@@ -169,7 +171,7 @@
 			}
 		}
 
-		async function saveFiles(values, fieldValues = {}) {
+		async function saveFiles(values, fieldValues = {}, completeDetails) {
 			const failed = [];
 			let saved;
 			for (const file of selectedFiles) {
@@ -183,8 +185,12 @@
 						primary_name: context?.name || values.primary_name || "",
 					}, fieldValues);
 					saved = request.saved;
-				} catch {
-					failed.push(file.name);
+				} catch (error) {
+					if (completeDetails && error.type === "MandatoryError") {
+						await completeDetails(file);
+						return false;
+					}
+					failed.push(failureMessage(error, file.name));
 				}
 			}
 			if (failed.length) {
@@ -203,12 +209,17 @@
 				return false;
 			}
 			const payload = await consoleRequest("get_creation_fields", { category: values.category, company: values.company });
-			if (!payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
-				|| Array.isArray(payload.values[key]) && !payload.values[key].length)) return saveFiles(values);
-			await frappe.dinext_dms.documentLayout.edit(payload, null, async fields => {
-				if (await saveFiles(values, fields) === false) throw new Error("Upload failed");
-				dialog.hide();
-			}, true);
+			const completeDetails = async file => {
+				payload.values.title = selectedFiles.length === 1 ? values.title : file.name.replace(/\.[^.]+$/, "");
+				await frappe.dinext_dms.documentLayout.edit(payload, null, async fields => {
+					if (await saveFiles(values, fields) === false) throw new Error("Upload failed");
+					dialog.hide();
+				}, true);
+				return false;
+			};
+			const missing = payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
+				|| Array.isArray(payload.values[key]) && !payload.values[key].length);
+			return missing ? completeDetails(selectedFiles[0]) : saveFiles(values, {}, completeDetails);
 		});
 		const status = dialog.fields_dict.original.$wrapper.attr("role", "status").get(0);
 		dialog.show();

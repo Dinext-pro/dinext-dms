@@ -193,3 +193,41 @@ class TestYandexProvider(TestCase):
              patch.object(frappe, "throw", side_effect=frappe.ValidationError):
             with self.assertRaises(frappe.ValidationError):
                 stock.get_rag_config()
+
+    def test_settings_schedule_managed_index_only_for_relevant_saved_changes(self):
+        from dinext_dms import hooks
+
+        enqueued = self.enterContext(patch.object(frappe, "enqueue"))
+        def save(changed):
+            self.settings.has_value_changed.side_effect = lambda field: field in changed
+            for method in hooks.doc_events["Document Management Settings"].get("on_update", ()):
+                frappe.get_attr(method)(self.settings, "on_update")
+
+        for field in ("embedding_model", "rag_chunk_size", "rag_chunk_overlap", "enable_semantic_search"):
+            with self.subTest(field=field):
+                enqueued.reset_mock()
+                save({field})
+                self.assertEqual(enqueued.call_count, 1)
+                self.assertEqual(enqueued.call_args.args, ("dinext_dms.semantic.rebuild_index",))
+                self.assertTrue(enqueued.call_args.kwargs["enqueue_after_commit"])
+        enqueued.reset_mock()
+        save({"rag_min_semantic_score", "rag_model", "ocr_language"})
+        self.settings.enable_semantic_search = 0
+        save({"enable_semantic_search"})
+        self.assertFalse(enqueued.called)
+
+    def test_manual_rebuild_requires_a_system_manager(self):
+        from dinext_dms import semantic
+
+        rebuild = getattr(semantic, "enqueue_rebuild_index", None)
+        self.assertTrue(callable(rebuild))
+        enqueued = self.enterContext(patch.object(frappe, "enqueue"))
+        with patch.object(frappe, "only_for", side_effect=frappe.PermissionError):
+            with self.assertRaises(frappe.PermissionError):
+                rebuild()
+        self.assertFalse(enqueued.called)
+        with patch.object(frappe, "only_for") as authorize:
+            rebuild()
+        authorize.assert_called_once_with("System Manager")
+        self.assertEqual(enqueued.call_args.args, ("dinext_dms.semantic.rebuild_index",))
+        self.assertTrue(enqueued.call_args.kwargs["enqueue_after_commit"])

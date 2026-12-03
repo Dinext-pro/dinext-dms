@@ -2,12 +2,12 @@
 
 import shutil
 import subprocess
-import sys
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import frappe
+from document_management.frappe_document_management.utils import ocr_worker
 from frappe import _
 from frappe.utils import get_datetime, now_datetime
 
@@ -16,8 +16,7 @@ from dinext_dms.storage import read_blob, version_for, write_blob
 
 _OFFICE = {".docx", ".xlsx", ".pptx"}
 _IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
-_TIMEOUT = 900
-_PROCESSING_LEASE = timedelta(seconds=_TIMEOUT + 60)
+_OFFICE_TIMEOUT = 180
 _FAILURE = {"ocr_status": "Failed", "preview_status": "Failed"}
 
 
@@ -34,11 +33,20 @@ def _job_fields(document, version_name):
     return values
 
 
+def _job_timeout():
+    # Office conversion and local OCR can run successively in the same worker.
+    return _OFFICE_TIMEOUT + 60 * ocr_worker._ocr_timeout_minutes()
+
+
+def _lease_cutoff():
+    return now_datetime() - timedelta(seconds=_job_timeout() + 60)
+
+
 def _active(values):
     return (
         values.ocr_status == "Processing"
         and values.processing_started_at
-        and get_datetime(values.processing_started_at) >= now_datetime() - _PROCESSING_LEASE
+        and get_datetime(values.processing_started_at) >= _lease_cutoff()
     )
 
 
@@ -60,18 +68,32 @@ def enqueue_processing(document, version_name, *, retry=False):
     frappe.enqueue(
         process_version,
         queue=frappe.conf.get("dinext_dms_ocr_queue") or "long",
-        timeout=_TIMEOUT,
+        timeout=_job_timeout(),
         enqueue_after_commit=True,
         document=document,
         version_name=version_name,
     )
 
 
-def _pdf_text(path):
-    import pdfplumber
-
-    with pdfplumber.open(path) as pdf:
-        return "\f".join(page.extract_text() or "" for page in pdf.pages)[:2_000_000]
+def _recognize_pdf(pdf, extension, directory):
+    config = ocr_worker._ocr_config()
+    pages = ocr_worker._extract_pdf_pages(pdf)
+    needs_ocr = extension in _IMAGES or ocr_worker._pdf_needs_ocr(pages, config.min_text_chars)
+    if ocr_worker._should_run_local_ocr(config, needs_ocr):
+        result, output, recognized_pages = ocr_worker._run_local_ocr(
+            str(pdf), "pdf", directory, config,
+            timeout_seconds=max(60, 60 * ocr_worker._ocr_timeout_minutes() - 30),
+        )
+        result.check_returncode()
+        if not Path(output).is_file():
+            raise RuntimeError("OCR produced no PDF")
+        if any(page.strip() for page in recognized_pages):
+            pages = recognized_pages
+        elif not any(page.strip() for page in pages):
+            raise RuntimeError("OCR produced no text")
+        if ocr_worker._should_store_archive(config, "pdf", needs_ocr, True):
+            pdf = Path(output)
+    return "\f".join(pages)[:2_000_000], pdf
 
 
 def _process_original(file_name, content):
@@ -95,7 +117,7 @@ def _process_original(file_name, content):
             subprocess.run(
                 [executable, f"-env:UserInstallation={(scratch / 'profile').as_uri()}",
                  "--headless", "--convert-to", "pdf", "--outdir", directory, str(source)],
-                check=True, capture_output=True, timeout=180,
+                check=True, capture_output=True, timeout=_OFFICE_TIMEOUT,
             )
             pdf = source.with_suffix(".pdf")
         elif extension in _IMAGES:
@@ -108,16 +130,7 @@ def _process_original(file_name, content):
         elif extension != ".pdf":
             raise ValueError("Unsupported document format")
 
-        text = _pdf_text(pdf)
-        if not text.strip():
-            scanned = scratch / "ocr.pdf"
-            subprocess.run(
-                [sys.executable, "-m", "ocrmypdf", "--skip-text", "--output-type", "pdf", "--jobs", "1", "-l",
-                 frappe.conf.get("dinext_dms_ocr_languages") or "eng+rus", str(pdf), str(scanned)],
-                check=True, capture_output=True, timeout=600,
-            )
-            pdf = scanned
-            text = _pdf_text(pdf)
+        text, pdf = _recognize_pdf(pdf, extension, directory)
         if pdf == source:
             return text, None
         with pdf.open("rb") as stream:
@@ -182,7 +195,7 @@ def recover_stale_versions():
         c.VERSION,
         filters={"ocr_status": "Processing"},
         or_filters=[
-            [c.VERSION, "processing_started_at", "<", now_datetime() - _PROCESSING_LEASE],
+            [c.VERSION, "processing_started_at", "<", _lease_cutoff()],
             [c.VERSION, "processing_started_at", "is", "not set"],
         ],
         fields=["name", "document"],

@@ -12,7 +12,6 @@ from dinext_dms.document_fields import (
     FIELD_VERSION_RULE,
     FIELD_VERSION_RULES,
 )
-from dinext_dms.navigation import configure_navigation
 
 
 def configure():
@@ -102,7 +101,6 @@ def configure():
     from dinext_dms.sharing import configure as configure_sharing
 
     configure_sharing()
-    configure_navigation()
     configure_approval_route()
     configure_acknowledgment_route()
 

@@ -49,12 +49,15 @@ def _workflow_task(document, revisions, *, active=False):
         if active and filters["reference_doctype"] == c.REVISION:
             # The initial action offers to start acknowledgment. No recipients are waiting yet.
             workflow = frappe.qb.DocType("Workflow")
-            acknowledgment = frappe.qb.from_(workflow).select(workflow.name).where(
-                (workflow.document_type == c.REVISION) & (workflow.workflow_state_field == c.ACK_STATE)
+            initial = frappe.qb.DocType("Workflow Document State")
+            process = frappe.qb.DocType("Workflow Process")
+            acknowledgment = (
+                frappe.qb.from_(workflow).join(initial).on(initial.parent == workflow.name).select(workflow.name)
+                .where((workflow.document_type == c.REVISION) & (workflow.workflow_state_field == c.ACK_STATE))
+                .where((initial.idx == 1) & (initial.state == tasks.workflow_state))
             )
-            state = Coalesce(tasks.workflow_state, "")
-            route = Coalesce(tasks.workflow, "")
-            query = query.where((state != c.ACK_READY) | route.notin(acknowledgment))
+            running = frappe.qb.from_(process).select(process.name).where(process.status == "Running")
+            query = query.where(Coalesce(tasks.workflow, "").notin(acknowledgment) | tasks.workflow_process.isin(running))
         if query.run():
             return True
     return False

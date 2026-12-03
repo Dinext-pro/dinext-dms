@@ -16,6 +16,32 @@ READER = "dms-reader@example.test"
 RESTRICTED = "dms-restricted@example.test"
 
 
+def acceptance_site():
+    """Use the main local test site or the isolated clean-install CI site."""
+    import os
+
+    site = os.environ.get("DINEXT_DMS_TEST_SITE", "localhost")
+    if site != "localhost" and not (site == "ci.test" and os.environ.get("CI") == "true"):
+        raise ValueError("Unrecognized DMS acceptance site")
+    return site
+
+
+def acceptance_url():
+    import os
+
+    port = int(os.environ.get("DINEXT_DMS_BROWSER_PORT", "8000"))
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid DMS acceptance port")
+    return f"http://localhost:{port}"
+
+
+def employee_gender():
+    gender = frappe.db.get_value("Gender", {}, "name", order_by="name")
+    if gender:
+        return gender
+    return frappe.get_doc(doctype="Gender", gender="Male").insert(ignore_if_duplicate=True).name
+
+
 def seed(password=None, *, with_workflow=True):
     if not frappe.conf.allow_tests:
         frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
@@ -110,7 +136,7 @@ def create_ui_escalation_workflow(category, *, name="DMS Upstream UI Escalation 
     return name
 
 
-def seed_attachment_project(title="DMS Acceptance Attachment Source", *, editor=AUTHOR):
+def seed_attachment_project(title="DMS Acceptance Attachment Source", *, editor=AUTHOR, unique_name=False):
     if not frappe.conf.allow_tests:
         frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
     frappe.only_for("System Manager")
@@ -125,10 +151,82 @@ def seed_attachment_project(title="DMS Acceptance Attachment Source", *, editor=
                     frappe.db.get_value("Project", "DMS-LOCAL-DEMO", fieldname)
                     or frappe.db.get_value(field.options, {}, "name"),
                 )
-        explicit_name = "DMS-" + frappe.generate_hash(length=12) if project.meta.autoname.lower() == "prompt" else None
+        # A queued Frappe cleanup can still refer to a previous synthetic project's series number.
+        explicit_name = None
+        if unique_name or project.meta.autoname.lower() == "prompt":
+            explicit_name = "DMS-" + frappe.generate_hash(length=12)
         name = project.insert(set_name=explicit_name).name
     frappe.share.add("Project", name, editor, read=1, write=1)
     return name
+
+
+def create_configured_acknowledgment(name, category, role, selection_order, done):
+    from dinext_dms.workflow_setup import _ensure_workflow_records
+
+    ready, reading, training = "Notice prepared", "Read the policy", "Confirm training"
+    start, confirm, finish = "Issue notices", "Record reading", "Record training"
+    _ensure_workflow_records((ready, reading, training, done), (start, confirm, finish))
+    return frappe.get_doc({
+        "doctype": "Workflow", "workflow_name": name, "document_type": c.REVISION,
+        "is_active": 1, "workflow_state_field": c.ACK_STATE, "custom_selection_order": selection_order,
+        "custom_activation_condition": f"doc.docstatus == 1 and doc.category == {category!r} and doc.{c.ACK_STATE} != {done!r}",
+        "states": [
+            {"state": state, "doc_status": "1", "allow_edit": c.EDITOR if state == ready else role,
+             "is_optional_state": int(state == ready), "send_email": int(state in (reading, training))}
+            for state in (ready, reading, training, done)
+        ],
+        "transitions": [
+            _action(ready, start, reading, c.REGISTRAR, allow_self_approval=1),
+            _action(reading, confirm, training, role, allow_self_approval=1,
+                    custom_parallel_approval_policy="All", custom_comment_is_required=1),
+            _action(training, finish, done, role, condition=f"frappe.session.user == {READER!r}"),
+        ],
+    }).insert()
+
+
+def seed_configured_acknowledgment(password=None):
+    """Prepare a running two-stage notice on an isolated project for the console scenario."""
+    from dinext_common.workflow_approval.api import vote
+    from dinext_dms.api import submit_revision
+    from dinext_dms.ingestion import ingest
+
+    seed(password, with_workflow=False)
+    run = frappe.generate_hash(length=12)
+    project = seed_attachment_project("DMS-LOCAL-DEMO Configured Notice " + run)
+    category = "DMS-LOCAL-DEMO Configured Notices"
+    role = "DMS-LOCAL-DEMO Notice Recipient"
+    if not frappe.db.exists(c.CATEGORY, category):
+        frappe.get_doc({"doctype": c.CATEGORY, "category_name": category,
+                        "roles_with_access": [{"role": c.READER}]}).insert()
+    if not frappe.db.exists("Role", role):
+        frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
+    for user in (READER, REVIEWER_1):
+        frappe.share.add("Project", project, user, read=1)
+        if role not in frappe.get_roles(user):
+            frappe.get_doc("User", user).add_roles(role)
+    if not frappe.db.exists("Workflow", category):
+        orders = frappe.get_all("Workflow", filters={"document_type": c.REVISION}, pluck="custom_selection_order")
+        first_free = next(order for order in range(1, len(orders) + 2) if order not in orders)
+        create_configured_acknowledgment(category, category, role, first_free, c.ACK_COMPLETED)
+    previous = frappe.session.user
+    try:
+        frappe.set_user(AUTHOR)
+        revision = ingest(
+            title="DMS-LOCAL-DEMO Configured Notice " + run, document_number="NOTICE-" + run,
+            operation_id=frappe.generate_hash(length=25), filename="notice.txt", content=b"Local notice",
+            company=COMPANY, category=category, primary_doctype="Project", primary_name=project,
+        )
+        submit_revision(revision.name, frappe.generate_hash(length=25))
+        task = frappe.get_doc("Workflow Task", {
+            "reference_doctype": c.REVISION, "reference_name": revision.name, "workflow": category,
+            "workflow_state": "Notice prepared", "status": "Working", "approver": AUTHOR,
+        })
+        decision = vote(task.name, action="Issue notices", request_id=frappe.generate_hash(length=25))
+        if not decision["transitioned"]:
+            raise AssertionError(decision)
+        return {"document": revision.document, "revision": revision.name, "title": revision.title}
+    finally:
+        frappe.set_user(previous)
 
 
 def seed_revision_workflow_scenarios(password=None):
@@ -354,6 +452,17 @@ def seed_document_metadata_scenarios():
     project = seed_attachment_project(f"DMS-LOCAL-DEMO Metadata {run}")
     names = [f"DMS-LOCAL-DEMO Metadata {mode} {run}" for mode in ("Show", "Hide")]
     condition = f"eval:{frappe.as_json(names)}.includes(doc.category)"
+    line_type = "DMS Test Metadata Line"
+    if not frappe.db.exists("DocType", line_type):
+        frappe.get_doc({
+            "doctype": "DocType", "name": line_type, "module": "Custom", "custom": 1, "istable": 1, "editable_grid": 1,
+            "fields": [
+                {"fieldname": "item", "label": "Item", "fieldtype": "Data", "in_list_view": 1},
+                {"fieldname": "quantity", "label": "Quantity", "fieldtype": "Int", "in_list_view": 1},
+                {"fieldname": "amount", "label": "Amount", "fieldtype": "Int", "read_only": 1,
+                 "default": "8", "in_list_view": 1},
+            ],
+        }).insert()
     create_custom_fields({c.DOCUMENT: [
         {"fieldname": "custom_dms_test_layout", "label": "Test Metadata", "fieldtype": "Tab Break",
          "insert_after": "description", "depends_on": condition},
@@ -364,7 +473,19 @@ def seed_document_metadata_scenarios():
          "depends_on": "custom_dms_test_mode",
          "mandatory_depends_on": "eval:doc.custom_dms_test_mode === 'Editable'",
          "read_only_depends_on": "fn:dms_test_reference_locked"},
+        {"fieldname": "custom_dms_test_lines", "label": "Test Lines", "fieldtype": "Table", "hidden": 1,
+         "insert_after": "custom_dms_test_reference", "options": line_type},
     ]}, update=True)
+    validator = "dms_test_reference_locked"
+    if not frappe.db.exists("Server Script", validator):
+        frappe.get_doc({
+            "doctype": "Server Script", "name": validator, "script_type": "DocType Event", "reference_doctype": c.DOCUMENT,
+            "doctype_event": "Before Save",
+            "script": "before = doc.get_doc_before_save()\n"
+                      "original = before.custom_dms_test_reference if before else None\n"
+                      "if doc.custom_dms_test_mode == 'Locked' and (doc.custom_dms_test_reference or '') != (original or ''):\n"
+                      "    frappe.throw('The test reference is locked.')",
+        }).insert()
     script = "DMS-LOCAL-DEMO metadata dependency"
     if not frappe.db.exists("Client Script", script):
         frappe.get_doc({
@@ -377,7 +498,8 @@ def seed_document_metadata_scenarios():
             frappe.set_user(actor)
             category = frappe.get_doc({
                 "doctype": c.CATEGORY, "category_name": name, c.CATEGORY_MODE: c.ARCHIVE,
-                FIELD_RULES: [{"fieldname": "custom_dms_test_reference", "visibility": visibility}],
+                FIELD_RULES: [{"fieldname": field, "visibility": visibility}
+                              for field in ("custom_dms_test_reference", "custom_dms_test_lines")],
             }).insert()
             frappe.set_user(AUTHOR)
             revision = ingest(
@@ -388,6 +510,16 @@ def seed_document_metadata_scenarios():
             )
             register_archive(revision.name, frappe.generate_hash(length=24))
             result[visibility.lower()] = {"document": revision.document, "revision": revision.name}
+            if visibility == "Show":
+                grid = ingest(
+                    filename="metadata-lines.txt", content=b"DMS-LOCAL-DEMO editable lines",
+                    operation_id=frappe.generate_hash(length=24), title=name + " Lines", company=COMPANY,
+                    category=category.name, primary_doctype="Project", primary_name=project,
+                    field_values={"custom_dms_test_lines": [{"item": "First", "quantity": 2},
+                                                          {"item": "Second", "quantity": 3}]},
+                )
+                register_archive(grid.name, frappe.generate_hash(length=24))
+                result["grid"] = {"document": grid.document, "revision": grid.name}
         return result
     finally:
         frappe.set_user(actor)

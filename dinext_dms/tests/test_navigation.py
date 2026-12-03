@@ -48,6 +48,60 @@ class TestNavigation(FrappeTestCase):
             configure_navigation()
             self.assertEqual(frappe.db.get_value("Dinext Workspace Settings Item", item, "description"), expected)
 
+    def test_reconfiguration_preserves_the_site_administrators_settings(self):
+        from dinext_dms import constants as c
+        from dinext_dms.document_fields import CURRENT_REVISION, FIELD_VERSION_RULES
+        from dinext_dms.navigation import ATTACHMENT_PAGE, SETTINGS_WORKSPACE
+        from dinext_dms.setup import configure
+        from dinext_dms.workflow_setup import DEFAULT_ACKNOWLEDGMENT
+
+        frappe.set_user("Administrator")
+        frappe.db.set_value("Workspace", "Documents", "title", "Our library")
+        workspace = frappe.get_doc("Workspace", SETTINGS_WORKSPACE)
+        shortcut_labels = {row.label for row in workspace.shortcuts if row.link_to == ATTACHMENT_PAGE}
+        content = [
+            block for block in frappe.parse_json(workspace.content) or ()
+            if block.get("id") != "dinext-dms-import"
+            and not (block.get("type") == "shortcut" and block.get("data", {}).get("shortcut_name") in shortcut_labels)
+        ]
+        frappe.db.set_value("Workspace", workspace.name, {
+            "parent_page": "Accounting", "content": frappe.as_json(content),
+        })
+        shortcut = {"parent": workspace.name, "link_to": ATTACHMENT_PAGE}
+        frappe.db.delete("Workspace Shortcut", shortcut)
+        frappe.db.set_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "is_active", 0)
+        state = next(row for row in frappe.get_meta(c.DOCUMENT, cached=False).states
+                     if row.title == c.EFFECTIVE_STATUS)
+        frappe.db.set_value("DocType State", state.name, "color", "Blue")
+
+        settings = frappe.get_doc(c.SETTINGS)
+        settings.set(c.LINK_DOCTYPES, [])
+        rule = next((row for row in settings.get(FIELD_VERSION_RULES) if row.fieldname == "description"), None)
+        if rule is None:
+            rule = settings.append(FIELD_VERSION_RULES, {"fieldname": "description"})
+        rule.mode = CURRENT_REVISION
+        settings.save()
+
+        for run in (1, 2):
+            with self.subTest(run=run):
+                configure()
+                workspace.reload()
+                settings.reload()
+                self.assertEqual(frappe.db.get_value("Workspace", "Documents", "title"), "Our library")
+                self.assertEqual(workspace.parent_page, "Accounting")
+                self.assertFalse(frappe.db.exists("Workspace Shortcut", shortcut))
+                self.assertEqual(frappe.parse_json(workspace.content), content)
+                self.assertEqual(frappe.db.get_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "is_active"), 0)
+                self.assertEqual(
+                    [row.color for row in frappe.get_meta(c.DOCUMENT, cached=False).states
+                     if row.title == c.EFFECTIVE_STATUS], ["Blue"],
+                )
+                self.assertFalse(settings.get(c.LINK_DOCTYPES))
+                self.assertEqual(
+                    [row.mode for row in settings.get(FIELD_VERSION_RULES) if row.fieldname == "description"],
+                    [CURRENT_REVISION],
+                )
+
     @staticmethod
     def cards(hub, route):
         return [

@@ -148,7 +148,7 @@ def ingest(
     carry_ocr=False,
     ocr_source_revision=None,
 ):
-    from dinext_dms.document_fields import prepare_ingest
+    from dinext_dms.document_fields import inserted_snapshot, prepare_ingest
 
     actor = frappe.session.user
     if field_values is not None:
@@ -207,9 +207,12 @@ def ingest(
     )
     number, fields = prepare_ingest(
         parent, title, number, field_values, original_sha256=original_hash,
-        carry_ocr=carry_ocr, ocr_source_revision=ocr_source_revision,
+        carry_ocr=carry_ocr, ocr_source_revision=ocr_source_revision, importing=bool(import_fingerprint),
     )
+    first_revision = parent.is_new()
     version = append_version(parent, filename, content)
+    if first_revision:
+        fields = inserted_snapshot(parent, fields)
     metadata = snapshot(parent, title=title, number=number, original_sha256=original_hash, fields=fields)
     previous = frappe.get_all(
         c.REVISION,

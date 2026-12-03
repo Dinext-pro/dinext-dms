@@ -2,7 +2,7 @@
 
 # Dinext DMS
 
-Dinext DMS connects Frappe Document Management to Dinext approvals. It registers archive documents and sends immutable revisions through the existing approval queue. The effective revision stays available while a successor is under review.
+Dinext DMS uses the Frappe Document Management console and Dinext Workflow. When a workflow applies to a revision, its author can send it for approval. When no workflow applies, a user with Submit permission can submit the revision directly. Readers see the previous effective revision until its successor takes effect.
 
 ## Installation
 
@@ -81,6 +81,8 @@ fi
 bench --site "$target" execute dinext_dms.integrity.verify_recovery
 ```
 
+Before taking the backup, run `bench --site <site> execute dinext_dms.integrity.recovery_manifest --args '[["<document ID>"]]'` for the selected documents and store the output with the private backup. After restoring, repeat the command for the same IDs and compare both JSON files. They include votes, comments, the acting and represented users, links and file checksums.
+
 Compare the sealed revision count to the source and confirm that `issues` is empty. Verify access, original SHA-256 values and the approval history before resuming writes and starting workers.
 
 ## Upgrade the revision lifecycle
@@ -94,8 +96,18 @@ bench --site <site> execute dinext_dms.route_cutover.run --kwargs '{"apply": tru
 
 The command installs successor definitions for future approvals and preserves the definitions used by active tasks. Verify the revision identities and approved snapshots after updating the DMS metadata. On a fresh site, enable the supplied approval Workflow and set its activation conditions to require approval for a category, company or other revision fields. The Role Permission Manager controls direct Submit on `Dinext Document Revision`.
 
+## Customer configuration and release verification
+
+Revision approval and acknowledgment use the Workflow assigned to the revision. Configure the acknowledgment route with its acknowledgment state field. Change participant roles, steps, outcomes and comments in Workflow. The start action also requires permission to edit the document. Notifications link to the assigned revision and check the recipient's access again.
+
+The first revision captures Document defaults, including zero and unchecked fields. For an imported or existing revision, saved values take precedence over current defaults. A hidden or read-only child column stays protected while the other permitted columns can be edited. Use Frappe field references and comparisons for conditional mandatory and read-only rules. A custom `fn:name` business rule also needs an enabled Document Event Server Script with the same name and the Before Save event for that DocType. It can validate the proposed `doc` against `doc.get_doc_before_save()`. Desk and the server both apply the category and field permissions. ZIP checks those permissions when creating and downloading an archive. Regenerate temporary archives prepared by earlier versions.
+
+Managed OCR uses the Document Management Settings mode, language, text threshold and archive-generation options. After changing the embedding model, the administrator can rebuild the index from **Document Management Settings → Maintenance**. The Yandex smoke test uses the configured OpenAI-compatible endpoints and synthetic text. Run it explicitly with `bench --site localhost execute dinext_dms.tests.yandex_smoke.run`.
+
+The clean-install CI verifies the pinned dependencies, the original file and preview hashes, the assigned users, their decisions and comments after restore. It also resumes a pending approval. Browser tests run against both document providers. The concurrent checks use distinct database connections and an RQ worker for scheduled release. The public dependency list is in `apps.lock`.
+
 ## Tests
 
-Run `bench --site <site> run-tests --app dinext_dms` with tests enabled for the acceptance environment. The Cypress scenarios use synthetic accounts created by `dinext_dms.tests.fixtures.seed` and read their password from the environment.
+Run `bench --site <site> run-tests --app dinext_dms` with tests enabled on the acceptance site. From the DMS repository, run `bash .github/ci/verify-browser.sh <bench-directory> <results-directory>` to exercise the required Desk scenarios. It prepares synthetic documents, creates temporary Desk sessions and closes them on exit. The reporter records failed operations without their arguments. Other standalone Cypress specs can use the synthetic accounts from `dinext_dms.tests.fixtures.seed` and credentials supplied through the environment.
 
 For `submitted_revision_workflow.cy.js`, run `dinext_dms.tests.fixtures.seed_revision_workflow_scenarios` with `bench --site <site> execute`. Pass its JSON result as `CYPRESS_dmsRevisionWorkflow` and the fixture password as `CYPRESS_dmsPassword`. The scenarios use freshly seeded revisions because votes and acknowledgment transitions change their state.

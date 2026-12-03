@@ -331,22 +331,31 @@ def personal_revision_transitions(reference_names):
 
 
 def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=False):
-    from dinext_dms.approvals import outcome_workflow
+    from dinext_dms.approvals import acknowledgment_actions, acknowledgment_workflow, outcome_workflow
 
     target = next(iter(transition.get("targets") or ()), {})
     workflow = target.get("workflow") or transition.get("workflow")
     if workflow:
         route = frappe.get_cached_doc("Workflow", workflow)
+        if acknowledgment_workflow(route):
+            if not target.get("name") or not target.get("task_name"):
+                return False
+            source = read_catalog_record(c.REVISION, target["name"])
+            return any(
+                row.custom_transition_uuid == transition.get("transition_uuid")
+                for row in acknowledgment_actions(source, frappe.session.user, task_name=target["task_name"],
+                                                   include_start=include_editor_actions)
+            )
+        if route.workflow_state_field != "workflow_state":
+            return False
         if outcome_workflow(route):
             return any(
                 row.custom_transition_uuid == transition.get("transition_uuid") and row.allowed in user_roles
                 for row in route.transitions
             )
     next_state = transition["next_state"]
-    if next_state in {c.ACK_PENDING, c.WITHDRAWN}:
+    if next_state == c.WITHDRAWN:
         return include_editor_actions and c.EDITOR in user_roles
-    if next_state == c.ACK_COMPLETED:
-        return c.ACKNOWLEDGER in user_roles
     return (
         c.APPROVER in user_roles
         and transition["action"] != c.REQUEST_REVIEW
@@ -415,12 +424,16 @@ def add_page_actions(items, parents):
     if not items:
         return
     user = frappe.session.user
-    pending_states = {"review_requested": 1}
-    if c.ACKNOWLEDGER in roles(user):
-        pending_states[c.ACK_STATE] = c.ACK_PENDING
-    candidates = frappe.get_all(
-        c.REVISION, filters={"document": ("in", list(parents))}, or_filters=pending_states,
-        fields=["name", "document", "revision_number"], order_by="revision_number desc, name",
+    task = frappe.qb.DocType("Workflow Task")
+    revision = frappe.qb.DocType(c.REVISION)
+    open_tasks = frappe.qb.from_(task).select(task.reference_name).where(
+        (task.reference_doctype == c.REVISION) & (task.approver == user)
+        & (task.status == "Working") & (task.round_status == "Open")
+    )
+    candidates = (
+        frappe.qb.from_(revision).select(revision.name, revision.document, revision.revision_number)
+        .where(revision.document.isin(list(parents)) & revision.name.isin(open_tasks))
+        .orderby(revision.revision_number, order=frappe.qb.desc).orderby(revision.name).run(as_dict=True)
     )
     assigned = _personal_approval_revisions({row.name for row in candidates})
     by_document = {}

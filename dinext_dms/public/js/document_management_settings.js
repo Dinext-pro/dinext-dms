@@ -6,6 +6,12 @@ frappe.ui.form.on("Document Management Settings", {
         }));
     },
     async refresh(frm) {
+        if (frappe.user.has_role("System Manager") && frm.doc.enable_semantic_search) {
+            frm.add_custom_button(__("Rebuild Dinext Document Index"), async () => {
+                await frappe.call({ method: "dinext_dms.semantic.enqueue_rebuild_index", type: "POST" });
+                frappe.show_alert({ message: __("RAG rebuild queued"), indicator: "blue" });
+            }, __("Maintenance"));
+        }
         frm.set_df_property(
             "ingestion_default_owner",
             "description",

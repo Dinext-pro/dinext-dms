@@ -33,7 +33,7 @@ describe("Document sidebar workflow actions", () => {
 			cy.get(footer).find(".dms-sidebar-utilities").should(($tools) => {
 				const buttons = [...$tools.find("button, a")];
 				expect(buttons.map((item) => item.getAttribute("aria-label"))).to.deep.equal([
-					"Chat with Documents", "Export ZIP", "Copy Link", "Download Original File",
+					"Chat with Documents", "Copy Link", "Export ZIP", "Download Original File",
 				]);
 				expect(buttons.every((item) => !item.textContent.trim())).to.equal(true);
 				const bounds = buttons.at(-1).getBoundingClientRect();
@@ -48,11 +48,11 @@ describe("Document sidebar workflow actions", () => {
 		visitDesk(consolePath + "?" + new URLSearchParams({ document: Cypress.env("dmsSidebarEditable") }));
 		cy.get("#dms-console-revision option:checked").should("contain.text", "Effective Revision");
 		cy.get(footer).should(($footer) => {
-			const actions = $footer.find("button, a");
+			const actions = $footer.find("button, a").not(".dms-sidebar-workflow button, .dms-sidebar-workflow a");
 			const utilities = [...$footer.find(".dms-sidebar-utilities button, .dms-sidebar-utilities a")];
 			expect(utilities.map((item) => item.getAttribute("aria-label"))).to.include.members([
-				"New Revision", "Quick Edit", "Edit Tags", "Chat with Documents", "Export ZIP",
-				"Add Reference", "Copy Link", "Download Original File",
+				"New Revision", "Edit", "Edit Tags", "Add Reference",
+				"Chat with Documents", "Copy Link", "Export ZIP", "Download Original File",
 			]);
 			expect(utilities).to.have.length(actions.length);
 			const right = $footer[0].getBoundingClientRect().right;

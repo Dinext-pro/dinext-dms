@@ -5,6 +5,7 @@ from datetime import date, time
 import frappe
 from frappe import _
 from frappe.model import no_value_fields, table_fields
+from frappe.model.base_document import BaseDocument
 from frappe.model.naming import set_new_name
 from frappe.utils import cint, strip_html
 
@@ -155,44 +156,99 @@ def _fields(parent, rules, right, *, managed=True):
         and (managed or df.fieldname != c.EFFECTIVE_DATE)
         and (not managed and df.fieldname in STANDALONE_DETAILS_FIELDS or _visible(df, rules.get(df.fieldname)))
         and (right == "read" or (
-            not df.read_only and not df.get("disabled") and (df.fieldname not in READ_ONLY or not managed)
+            not df.read_only and df.fieldtype != "Read Only" and not df.get("disabled")
+            and (df.fieldname not in READ_ONLY or not managed)
             and (df.fieldname not in ACCESS_FIELDS or _manage_access(parent, frappe.session.user))
         ))
     }
 
 
-def _table_value(df, value, *, right=None):
-    if not isinstance(value, (list, tuple)) or len(value) > 500:
-        frappe.throw(_("Invalid value for field {0}.").format(_(df.label)))
+def _columns(df, right=None):
     meta = frappe.get_meta(df.options)
-    permitted = _permissions(meta, right, c.DOCUMENT) if right else {field.fieldname for field in meta.fields}
-    children = {
+    permitted = _permissions(meta, right, c.DOCUMENT) if right else None
+    return {
         child.fieldname: child for child in meta.fields
-        if child.fieldname in permitted and supported_field(child) and child.fieldtype not in table_fields
-        and (right != "read" or not child.hidden)
+        if supported_field(child) and child.fieldtype not in table_fields
+        and (permitted is None or child.fieldname in permitted and not child.hidden)
+        and (right not in ("create", "write") or not (
+            child.read_only or child.get("disabled") or child.fieldtype == "Read Only"
+            or child.fetch_from and not child.fetch_if_empty
+        ))
     }
+
+
+def _row_id(row, index):
+    # Old revision snapshots contained only cells. This token is scoped to the locked
+    # revision and field, and is carried into the edited snapshot, including on reorder.
+    return row.get("_row_id") or row.get("name") or f"legacy-{index + 1}"
+
+
+def _table_rows(df, value):
+    if not isinstance(value, (list, tuple)) or len(value) > 500 or any(not hasattr(row, "get") for row in value):
+        frappe.throw(_("Invalid value for field {0}.").format(_(df.label)))
+    return value
+
+
+def _row_cells(row, columns):
+    stored = row if isinstance(row, dict) else vars(row)
+    return {key: _value(child, row.get(key)) for key, child in columns.items() if key in stored}
+
+
+def _table_value(df, value, *, right=None):
+    columns = _columns(df, right)
     result = []
-    for row in value:
-        if not hasattr(row, "get"):
-            frappe.throw(_("Invalid value for field {0}.").format(_(df.label)))
-        selected = {key: row.get(key) for key in children if row.get(key) is not None}
-        if right in ("write", "create"):
-            for key in selected:
-                if children[key].read_only or children[key].hidden:
-                    frappe.throw(_("Field {0} cannot be edited.").format(_(children[key].label)), frappe.PermissionError)
-        result.append(selected)
+    for index, row in enumerate(_table_rows(df, value)):
+        cells = _row_cells(row, columns)
+        if df.fieldtype == "Table":
+            cells["_row_id"] = _row_id(row, index)
+        result.append(cells)
     return result
 
 
 def _table_editable(df, right):
-    if df.fieldtype not in table_fields:
-        return True
-    meta = frappe.get_meta(df.options)
-    writable = _permissions(meta, right, c.DOCUMENT)
-    return all(
-        supported_field(child) and child.fieldname in writable and not child.read_only and not child.hidden
-        for child in meta.fields if child.fieldtype not in no_value_fields or child.fieldtype in table_fields
-    )
+    return df.fieldtype not in table_fields or bool(_columns(df, right).keys() & _columns(df, "read").keys())
+
+
+def _merge_table(parent, df, rows, previous, right, *, importing):
+    columns = _columns(df)
+    readable = _columns(df, "read")
+    writable = _columns(df, right).keys() & readable.keys()
+    link = next((field.fieldname for field in columns.values() if field.fieldtype == "Link"), None)
+    multiselect = df.fieldtype == "Table MultiSelect"
+    existing = {(row.get(link) if multiselect else _row_id(row, i)): row for i, row in enumerate(previous or [])}
+    seen = set()
+    result = []
+    for row in _table_rows(df, rows):
+        if not isinstance(row, dict):
+            frappe.throw(_("Invalid value for field {0}.").format(_(df.label)))
+        key = row.get(link) if multiselect else row.get("_row_id")
+        if key is not None and (not isinstance(key, str) or key in seen
+                                or not multiselect and key not in existing and not importing):
+            frappe.throw(_("Invalid row in field {0}. Reopen the document.").format(_(df.label)))
+        if key is not None:
+            seen.add(key)
+        source = existing.get(key)
+        if source is None:
+            source = frappe.new_doc(df.options, parent_doc=parent, parentfield=df.fieldname)
+        cells = _row_cells(source, columns)
+        for name, value in row.items():
+            if name == "_row_id":
+                continue
+            if name not in writable:
+                if importing and name in columns:
+                    continue  # Only destination values may supply protected cells.
+                if name in readable and _unchanged(value, cells.get(name)):
+                    continue
+                frappe.throw(_("Field {0} cannot be edited.").format(frappe.utils.escape_html(name)),
+                             frappe.PermissionError)
+            cells[name] = _value(columns[name], value)
+        if df.fieldtype == "Table":
+            cells["_row_id"] = key if key in existing else frappe.generate_hash(length=20)
+        if key in existing and isinstance(source, BaseDocument):
+            # Native saves must retain both the primary key and unsupported storage fields.
+            cells = {**source.as_dict(), **cells}
+        result.append(cells)
+    return result
 
 
 def _value(df, value, right=None):
@@ -205,11 +261,15 @@ def _value(df, value, right=None):
     return value
 
 
-def _shape(fields, rules, editable, values, *, stamp=None):
+def _shape(fields, rules, editable, values, *, stamp=None, right="write"):
     return {
         "values": {key: _value(df, values.get(key), right="read") for key, df in fields.items()},
         "fields": list(fields),
         "editable": list(editable),
+        "table_columns": {
+            key: {"read": list(_columns(df, "read")), "edit": list(_columns(df, right).keys() & _columns(df, "read").keys())}
+            for key, df in fields.items() if df.fieldtype in table_fields
+        },
         "rules": {
             key: {"show": row.visibility == "Show", "required": bool(cint(row.required))}
             for key, row in rules.items() if key in fields
@@ -324,20 +384,27 @@ def _unchanged(value, previous):
     return value == previous or (value in (None, "") and previous in (None, ""))
 
 
-def _normalized(parent, changes, editable, right):
+def _normalized(parent, changes, editable, right, *, previous, importing=False):
     changes = frappe.parse_json(changes) if changes is not None else {}
     if not isinstance(changes, dict):
         frappe.throw(_("Invalid Document fields."))
     result = {}
     for key, value in changes.items():
+        df = parent.meta.get_field(key)
         if key not in editable:
+            if importing and df and supported_field(df) and (df.read_only or df.fieldtype == "Read Only"):
+                continue
             frappe.throw(_("Field {0} cannot be edited.").format(frappe.bold(frappe.utils.escape_html(key))),
                          frappe.PermissionError)
         if key == c.EFFECTIVE_DATE:
             from dinext_dms.release import effective_date
 
             value = effective_date(value)
-        result[key] = _value(parent.meta.get_field(key), value, right=right)
+        if df.fieldtype in table_fields:
+            result[key] = _merge_table(parent, df, [] if value is None else value, previous.get(key), right,
+                                       importing=importing)
+        else:
+            result[key] = _value(df, value)
     if c.APPROVAL_FIELDS.intersection(result):
         from dinext_dms.approver_selection import check_links
 
@@ -345,11 +412,13 @@ def _normalized(parent, changes, editable, right):
     return result
 
 
-def validate_values(parent, values, rules=None, *, changes=None):
+def validate_values(parent, values, rules=None, *, changes=None, previous=None):
     """Validate a proposed snapshot using standard Document field validators."""
     rules = _rules(parent.category) if rules is None else rules
     proposed = frappe.get_doc(parent.as_dict())
     proposed.update(values)
+    for row in [proposed, *proposed.get_all_children()]:
+        row._fix_numeric_types()
     for fieldname, rule in rules.items():
         if not cint(rule.required):
             continue
@@ -358,7 +427,20 @@ def validate_values(parent, values, rules=None, *, changes=None):
             frappe.throw(_("Field {0} is required for category {1}.").format(
                 _(proposed.meta.get_label(fieldname)), frappe.bold(parent.category)), frappe.MandatoryError)
     changed = values if changes is None else changes
-    _validate_conditions(proposed, changed)
+    before = frappe.get_doc(parent.as_dict())
+    before.update(previous or {})
+    proposed._doc_before_save = before
+    _validate_conditions(proposed, proposed, before, changed, rules)
+    for table in proposed.meta.get_table_fields():
+        if table.fieldname not in values:
+            continue
+        old_rows = {_row_id(row, i): row for i, row in enumerate(before.get(table.fieldname) or ())}
+        for index, row in enumerate(proposed.get(table.fieldname) or ()):
+            prior = old_rows.get(_row_id(row, index))
+            row._doc_before_save = prior
+            row_changes = {df.fieldname for df in row.meta.fields if table.fieldname in changed
+                           and not _unchanged(row.get(df.fieldname), prior.get(df.fieldname) if prior else None)}
+            _validate_conditions(row, proposed, prior, row_changes, {})
     proposed._validate_mandatory()
     proposed._action = "save"
     # Choices in the previous snapshot can refer to a group that has since been deleted.
@@ -379,16 +461,27 @@ def validate_values(parent, values, rules=None, *, changes=None):
     return proposed
 
 
-def _validate_conditions(proposed, changes):
-    # Frappe runs eval: and fn: expressions in the form. Plain field references
-    # are also available on the server.
-    for df in proposed.meta.fields:
+def _validate_conditions(doc, parent, previous, changes, rules):
+    from dinext_dms.document_field_conditions import dependency, run_validator
+
+    executed = set()
+    for df in doc.meta.fields:
+        rule = rules.get(df.fieldname)
+        if rule and rule.get("visibility") == "Hide":
+            continue
+        value = doc.get(df.fieldname)
+        changed = df.fieldname in changes and not _unchanged(value, previous.get(df.fieldname) if previous else None)
         condition = df.read_only_depends_on
-        if df.fieldname in changes and condition and proposed.meta.get_field(condition) and proposed.get(condition):
-            frappe.throw(_("Field {0} cannot be edited.").format(_(df.label)), frappe.PermissionError)
+        if changed and condition:
+            if condition.startswith("fn:"):
+                run_validator(condition, doc, df, executed)
+            elif dependency(condition, doc, parent, df):
+                frappe.throw(_("Field {0} cannot be edited.").format(_(df.label)), frappe.PermissionError)
         condition = df.mandatory_depends_on
-        if condition and proposed.meta.get_field(condition) and proposed.get(condition):
-            if proposed.get(df.fieldname) in (None, "", []):
+        if condition and (value in (None, [], "") or isinstance(value, str) and not strip_html(value).strip()):
+            if condition.startswith("fn:"):
+                run_validator(condition, doc, df, executed)
+            elif dependency(condition, doc, parent, df):
                 frappe.throw(_("Field {0} is required.").format(_(df.label)), frappe.MandatoryError)
 
 
@@ -397,6 +490,22 @@ def snapshot_values(proposed, fieldnames):
         key: _value(proposed.meta.get_field(key), proposed.get(key))
         for key in fieldnames if proposed.meta.has_field(key)
     }
+
+
+def _populated_revision_fields(doc):
+    excluded = SHARED_FIELDS | READ_ONLY | REVISION_IDENTITY_FIELDS | c.APPROVAL_FIELDS | {c.EFFECTIVE_DATE}
+    excluded |= _workflow_state_fields()
+    return {
+        df.fieldname for df in doc.meta.fields
+        if supported_field(df) and df.fieldname not in excluded and doc.get(df.fieldname) not in (None, "", [])
+    }
+
+
+def inserted_snapshot(parent, prepared):
+    # Native Before Validate/Before Save handlers can populate fields during insert.
+    # The release date and selected approvers belong exclusively to the revision.
+    local = set(prepared) - c.APPROVAL_FIELDS - {c.EFFECTIVE_DATE}
+    return {**prepared, **snapshot_values(parent, local | _populated_revision_fields(parent))}
 
 
 def _carried_fields(parent, *, reuse_effective=False, reuse_revision=None, original_sha256=None):
@@ -459,11 +568,17 @@ def creation_payload(category=None, company=None, document=None, reuse_original=
     values = {**parent.as_dict(), **previous, c.EFFECTIVE_DATE: None}
     if document and "ocr_content" not in previous:
         values["ocr_content"] = None
-    payload = _shape(fields, rules, editable, values)
+    payload = _shape(fields, rules, editable, values, right=right)
+    from dinext_dms.document_field_conditions import dependency
+
+    proposed = frappe.get_doc(parent.as_dict())
+    proposed.update(previous)
     payload["provider"] = c.PROVIDER
     payload["required"] = [
         key for key, df in editable.items()
-        if df.reqd or cint(rules.get(key, {}).get("required"))
+        if df.reqd or cint(rules.get(key, {}).get("required")) or df.mandatory_depends_on and (
+            df.mandatory_depends_on.startswith("fn:") or dependency(df.mandatory_depends_on, proposed, proposed, df)
+        )
     ]
     return payload
 
@@ -475,7 +590,8 @@ def _creation_fields(parent, rules, *, right="create"):
     }
 
 
-def prepare_ingest(parent, title, number, field_values, *, original_sha256, carry_ocr=False, ocr_source_revision=None):
+def prepare_ingest(parent, title, number, field_values, *, original_sha256, carry_ocr=False, ocr_source_revision=None,
+                   importing=False):
     rules = _rules(parent.category)
     carried = _carried_fields(
         parent, reuse_effective=carry_ocr, reuse_revision=ocr_source_revision, original_sha256=original_sha256,
@@ -492,7 +608,8 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
         key: df for key, df in _fields(parent, rules, right).items()
         if key not in ACCESS_FIELDS and _table_editable(df, right)
     }
-    entered = _normalized(parent, field_values, fields, right)
+    previous = parent.as_dict() if parent.is_new() else {**{key: parent.get(key) for key in SHARED_FIELDS}, **carried}
+    entered = _normalized(parent, field_values, fields, right, previous=previous, importing=importing)
     extras = {
         key: value for key, value in {**carried, **entered}.items()
         if parent.meta.has_field(key) and key not in SHARED_FIELDS | READ_ONLY | {"title", "document_code"}
@@ -502,19 +619,28 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
         from dinext_dms.lifecycle import document_dates
 
         document_dates(dates.get("expiry_date", parent.expiry_date), dates.get("review_date", parent.review_date))
-    if parent.is_new() and not number:
-        parent.update({**extras, **dates})
-        set_new_name(parent)
-        number = parent.document_code = parent.name
-    proposed = validate_values(parent, {**extras, **dates, "title": title, "document_code": number}, rules, changes=entered)
     if parent.is_new():
-        parent.update(snapshot_values(proposed, extras.keys() | dates.keys()))
+        if not parent.name:
+            set_new_name(parent)
+        if not number:
+            number = parent.document_code = parent.name
+    proposed = validate_values(parent, {**extras, **dates, "title": title, "document_code": number}, rules,
+                               changes=entered, previous=previous)
+    snapshot_keys = set(extras)
+    if parent.is_new():
+        snapshot_keys.update(_populated_revision_fields(proposed))
+        initial = snapshot_values(proposed, snapshot_keys | dates.keys())
+        parent.update(initial)
+        parent.dont_update_if_missing.extend(key for key in entered if proposed.get(key) is None)
+        for df in parent.meta.get_table_fields():
+            for row, cells in zip(parent.get(df.fieldname) or (), initial.get(df.fieldname) or ()):
+                row.dont_update_if_missing.extend(key for key, value in cells.items() if value is None)
         parent.set(c.EFFECTIVE_DATE, None)
         for name in c.APPROVAL_FIELDS:
             parent.set(name, [])
     elif dates:
         frappe.db.set_value(c.DOCUMENT, parent.name, snapshot_values(proposed, dates))
-    return number, snapshot_values(proposed, extras)
+    return number, snapshot_values(proposed, snapshot_keys)
 
 
 def edit_managed(document, revision_name, changes, expected, *, operation_id, legacy=False):
@@ -541,10 +667,15 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         rules = _rules(parent.category)
         allowed = _fields(parent, rules, "write")
         editable = {*editable, *({"title", "document_code"} & allowed.keys() & set(payload["fields"]))}
-    changes = {
-        key: value for key, value in _normalized(parent, changes, editable, "write").items()
-        if not _unchanged(value, payload["values"].get(key))
-    }
+    old_values = revision_fields(revision)
+    previous = {**old_values, **{key: parent.get(key) for key in SHARED_FIELDS}}
+    submitted = frappe.parse_json(changes) if changes is not None else {}
+    changes = {}
+    for key, value in _normalized(parent, submitted, editable, "write", previous=previous).items():
+        df = parent.meta.get_field(key)
+        old = _value(df, previous.get(key)) if df.fieldtype in table_fields else payload["values"].get(key)
+        if not _unchanged(_value(df, value), old):
+            changes[key] = value
     dates = {key: changes[key] for key in ("expiry_date", "review_date") if key in changes}
     if dates:
         document_dates(dates.get("expiry_date", parent.expiry_date), dates.get("review_date", parent.review_date))
@@ -553,11 +684,11 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         _plain_text(changes["document_code"], "Document Number")
         if "document_code" in changes else revision.document_number or ""
     )
-    old_values = revision_fields(revision)
     revised = {key: value for key, value in changes.items() if key not in SHARED_FIELDS | REVISION_IDENTITY_FIELDS}
     shared = {key: value for key, value in changes.items() if key in SHARED_FIELDS}
     proposed = validate_values(
         parent, {**old_values, **revised, **shared, "title": title, "document_code": number}, changes=changes,
+        previous={**previous, "title": revision.title, "document_code": revision.document_number},
     )
     identity_changed = title != revision.title or number != (revision.document_number or "")
     if parent.get(c.WORKING) == revision.name and can_change_revision(parent, revision):
@@ -571,7 +702,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         filename, body = read_original(revision)
         revision = ingest(
             filename=filename, content=body, operation_id=operation_id, title=title, document_number=number,
-            document=parent.name, field_values=revised, carry_ocr=True,
+            document=parent.name, field_values={key: submitted[key] for key in revised}, carry_ocr=True,
         )
         parent.reload()
     elif revised:
@@ -589,6 +720,9 @@ def edit_standalone(document, changes, expected):
     document.check_permission("write")
     if expected != payload["stamp"]:
         frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
-    document.update(_normalized(document, changes, payload["editable"], "write"))
+    before = frappe.get_doc(document.as_dict())
+    updates = _normalized(document, changes, payload["editable"], "write", previous=document)
+    proposed = validate_values(document, updates, {}, changes=updates, previous=before.as_dict())
+    document.update({key: proposed.get(key) for key in updates})
     document.save()
     return {"document": document.name}

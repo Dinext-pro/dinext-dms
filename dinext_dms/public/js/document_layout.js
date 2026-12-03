@@ -208,6 +208,22 @@
 		const doc = { ...valuesForLayout(fields, payload.values, name), doctype, name, docstatus: 0 };
 		if (payload.provider) doc.custom_document_management_provider = payload.provider;
 		frappe.model.sync(doc);
+		frappe.meta.make_docfield_copy_for(doctype, name, fields);
+		for (const field of fields) {
+			const columns = payload.table_columns?.[field.fieldname];
+			if (!columns || !frappe.model.table_fields.includes(field.fieldtype)) continue;
+			const definitions = frappe.meta.get_docfields(field.options).map(df => {
+				const column = { ...df };
+				if (!columns.read.includes(df.fieldname)) {
+					Object.assign(column, { hidden: 1, depends_on: null });
+				}
+				if (!editing || !columns.edit.includes(df.fieldname)) {
+					Object.assign(column, { read_only: 1, read_only_depends_on: null });
+				}
+				return column;
+			});
+			frappe.meta.make_docfield_copy_for(field.options, name, definitions);
+		}
 
 		const form = new frappe.ui.form.Form(doctype, parent);
 		form.doc = doc;
@@ -280,14 +296,16 @@
 			if (field.quill?.getLength() === 1) return null;
 			const value = field.get_value();
 			if (!frappe.model.table_fields.includes(field.df.fieldtype)) return value;
-			const keys = Object.keys(frappe.meta.docfield_map[field.df.options] || {});
-			return (value || []).map(row => Object.fromEntries(keys.filter(key => row[key] != null)
-				.map(key => [key, row[key]])));
+			const keys = payload.table_columns?.[field.df.fieldname]?.edit || [];
+			return (value || []).map(row => ({
+				...(row._row_id ? { _row_id: row._row_id } : {}),
+				...Object.fromEntries(keys.filter(key => row[key] !== undefined).map(key => [key, row[key]])),
+			}));
 		}
 
 		layout.refresh();
 		const initialValues = { ...payload.values };
-		if (editing && withPreview) {
+		if (editing) {
 			// Frappe formats values such as rich text when rendering an input.
 			for (const field of editableFields()) initialValues[field.df.fieldname] = fieldValue(field);
 		}
@@ -341,9 +359,14 @@
 				for (const control of layout.fields_list) control.datepicker?.destroy?.();
 				for (const field of fields) {
 					if (!frappe.model.table_fields.includes(field.fieldtype)) continue;
-					for (const row of doc[field.fieldname] || []) delete locals[row.doctype]?.[row.name];
+					for (const row of doc[field.fieldname] || []) {
+						delete locals[row.doctype]?.[row.name];
+						delete frappe.meta.docfield_copy[row.doctype]?.[row.name];
+					}
+					delete frappe.meta.docfield_copy[field.options]?.[name];
 				}
 				delete locals[doctype]?.[name];
+				delete frappe.meta.docfield_copy[doctype]?.[name];
 				layout.wrapper.remove();
 			},
 		};

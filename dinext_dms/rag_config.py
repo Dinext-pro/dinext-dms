@@ -99,6 +99,21 @@ def validate_settings(settings, method=None):
             frappe.throw(str(error))
 
 
+def rebuild_after_settings_change(settings, method=None):
+    fields = ("enable_semantic_search", "embedding_model", "embedding_provider", "embedding_endpoint",
+              "rag_chunk_size", "rag_chunk_overlap")
+    if not any(settings.has_value_changed(name) for name in fields):
+        return
+    try:
+        config = _read_settings(settings)
+    except ValueError:
+        return
+    if config:
+        from dinext_dms.semantic import queue_rebuild
+
+        queue_rebuild()
+
+
 def _settings_config():
     try:
         return _read_settings(frappe.get_cached_doc(SETTINGS))

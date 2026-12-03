@@ -1673,6 +1673,13 @@
 		};
 	}
 
+	// Desk evaluates this page script before inserting the page stylesheet.
+	// Scope the legacy provider's placeholder to its own console on Frappe v15.
+	const consolePage = window.locals?.Page?.["document-management-console"];
+	if (consolePage?.style) {
+		consolePage.style = consolePage.style.replace(/^\.skeleton-card(?=\s*\{)/m, ".paperless-app .skeleton-card");
+	}
+
 	frappe.provide("frappe.document_management");
 	frappe.document_management.console_adapter = { prepare, setup, page_size: 25 };
 })();

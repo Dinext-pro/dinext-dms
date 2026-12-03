@@ -10,6 +10,12 @@ module.exports = defineConfig({
 		specPattern: "cypress/e2e/*.cy.js",
 		supportFile: false,
 		setupNodeEvents(on, config) {
+			const port = process.env.DINEXT_DMS_BROWSER_PORT;
+			if (port && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+				throw new Error("DINEXT_DMS_BROWSER_PORT must be a valid local port");
+			}
+			const installedState = process.env.DINEXT_DMS_BROWSER_FIXTURE;
+			if (installedState) Object.assign(config.env, JSON.parse(readFileSync(installedState, "utf8")));
 			const runFixture = (bench, script, args) => {
 				const fixture = join(__dirname, "dinext_dms", "tests", script);
 				execFileSync(join(bench, "env/bin/python"), [fixture, ...args], {

@@ -129,22 +129,23 @@ def _require_sources(sources):
         frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
 
 
+def _chunk_rows(record, extracted, config):
+    text = revision_text(record, extracted)
+    chunks = (chunk_pages(text.split("\f"), config.chunk_size, config.chunk_overlap)
+              or chunk_pages([record.title], config.chunk_size, config.chunk_overlap))
+    return [(chunk.chunk_index, chunk.page_number if "\f" in text else 0, chunk.content) for chunk in chunks]
+
+
 def _encode(record, config, source, exact=None):
     exact = exact or version_content(record.document, record.source_version_id)
-    if (
-        exact["checksum"] != record.original_sha256
-        or _text_snapshot(record, exact["text"]) != source["text_snapshot"]
-    ):
+    if (exact["checksum"] != source["sha"]
+            or _text_snapshot(record, exact["text"]) != source["text_snapshot"]):
         return []
-    text = revision_text(record, exact["text"])
-    chunks = chunk_pages(text.split("\f"), config.chunk_size, config.chunk_overlap)
-    if not chunks:
-        chunks = chunk_pages([record.title], config.chunk_size, config.chunk_overlap)
-    if not chunks:
+    rows = _chunk_rows(record, exact["text"], config)
+    if not rows:
         return []
-    vectors = embed([chunk.content for chunk in chunks], config, before_send=lambda: _require_sources([source]))
-    return [(chunk.chunk_index, chunk.page_number if "\f" in text else 0, chunk.content, vector.tobytes())
-            for chunk, vector in zip(chunks, vectors, strict=True)]
+    vectors = embed([content for _, _, content in rows], config, before_send=lambda: _require_sources([source]))
+    return [row + (vector.tobytes(),) for row, vector in zip(rows, vectors, strict=True)]
 
 
 def index_revision(revision_name):
@@ -161,6 +162,10 @@ def index_revision(revision_name):
         return False
     original = version_content(record.document, record.source_version_id)
     rows = _encode(record, config, source, original)
+    # Access can be revoked while the last remote embedding request is in flight.
+    _refresh_reads()
+    if not rows or not readable(source):
+        return False
     # Confirm the OCR snapshot also matches: the same revision may finish OCR mid-job.
     # Current locking read also serializes concurrent publication and OCR index jobs.
     parent = frappe.get_doc(c.DOCUMENT, record.document, for_update=True)
@@ -175,7 +180,7 @@ def index_revision(revision_name):
     signature = _signature(config) + ":" + source["text_snapshot"]
     key = (frappe.local.site, record.document, record.name, record.original_sha256, signature)
     with closing(_index()) as db, db:
-        db.execute("DELETE FROM chunks WHERE site=? AND document=?", key[:2])
+        db.execute("DELETE FROM chunks WHERE site=? AND document=? AND revision=? AND sha=? AND signature=?", key)
         db.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?)", [key + row for row in rows])
     return True
 
@@ -186,8 +191,20 @@ def enqueue_revision(revision_name):
                        queue="long", timeout=1800, enqueue_after_commit=True)
 
 
+def queue_rebuild():
+    frappe.enqueue("dinext_dms.semantic.rebuild_index", queue="long", timeout=1800, enqueue_after_commit=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def enqueue_rebuild_index() -> None:
+    """Queue the managed document index rebuild from Desk."""
+    frappe.only_for("System Manager")
+    get_config()
+    queue_rebuild()
+
+
 def rebuild_index():
-    """Explicit bench command. Queue one job per current effective document."""
+    """Queue one indexing job per effective managed document."""
     get_config()
     revisions = frappe.get_all(c.DOCUMENT, filters={c.OWNER_FIELD: c.PROVIDER, "is_deleted": 0,
                                 c.EFFECTIVE: ["is", "set"]}, pluck=c.EFFECTIVE)
@@ -210,19 +227,35 @@ def _eligible(filters):
         scan_start = result.get("next_scan", 0)
 
 
-def _rows(sources, config):
+def _stored_rows(db, source, config):
     signature = _signature(config)
+    key = (frappe.local.site, source["document"], source["revision"], source["sha"])
+    select = ("SELECT position,page,content,vector FROM chunks "
+              "WHERE site=? AND document=? AND revision=? AND sha=? AND signature=? ORDER BY position")
+    found = False
+    for row in db.execute(select, (*key, signature + ":" + source["text_snapshot"])):
+        found = True
+        yield row
+    if found or source["ocr_corrected"]:
+        return
+
+    # Legacy indexes lack an OCR digest. Reuse their vectors only if every chunk
+    # still matches this exact revision, including its position and page number.
+    legacy = db.execute(select, (*key, signature)).fetchall()
+    if legacy:
+        record = frappe.get_doc(c.REVISION, source["revision"])
+        exact = version_content(record.document, record.source_version_id)
+        if (exact["checksum"] == source["sha"]
+                and _text_snapshot(record, exact["text"]) == source["text_snapshot"]
+                and [row[:3] for row in legacy] == _chunk_rows(record, exact["text"], config)):
+            yield from legacy
+
+
+def _rows(sources, config):
     with closing(_index()) as db:
         for source in sources:
             if source["effective"]:
-                current_signature = signature + ":" + source["text_snapshot"]
-                legacy_signature = None if source["ocr_corrected"] else signature
-                entries = db.execute(
-                    "SELECT position,page,content,vector FROM chunks "
-                    "WHERE site=? AND document=? AND revision=? AND sha=? AND signature IN (?,?)",
-                    (frappe.local.site, source["document"], source["revision"], source["sha"],
-                     current_signature, legacy_signature),
-                )
+                entries = _stored_rows(db, source, config)
             else:
                 # A pinned working or historical version lives in this request only.
                 entries = _encode(frappe.get_doc(c.REVISION, source["revision"]), config, source)

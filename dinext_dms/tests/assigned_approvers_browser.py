@@ -14,7 +14,7 @@ from dinext_dms.access import document_allowed
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
 from dinext_dms.storage import remove_blob
-from dinext_dms.tests.fixtures import COMPANY, seed_attachment_project
+from dinext_dms.tests.fixtures import COMPANY, employee_gender, seed_attachment_project
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
 from dinext_dms.workflow_setup import create_approval_workflow, next_selection_order
 
@@ -90,12 +90,16 @@ def make_fixture():
     inaccessible_user = make_user(run, "inaccessible", ["Prepared Report User"], company_access=False)
     assert frappe.db.get_value("User", inaccessible_user, ["enabled", "user_type"]) == (1, "System User")
     today = nowdate()
-    delegation = frappe.get_doc(
-        doctype="User Delegate", delegator=readers["group"], delegate=readers["unselected"],
-        from_date=today, to_date=today,
-    ).insert().name
+    delegation = None
+    impersonator = "Administrator"
+    if "dinext_deputies" in frappe.get_installed_apps():
+        impersonator = readers["unselected"]
+        delegation = frappe.get_doc(
+            doctype="User Delegate", delegator=readers["group"], delegate=impersonator,
+            from_date=today, to_date=today,
+        ).insert().name
     project_title = f"{PREFIX} {run}"
-    project = seed_attachment_project(project_title, editor=editor)
+    project = seed_attachment_project(project_title, editor=editor, unique_name=True)
     for user in readers.values():
         frappe.share.add("Project", project, user, read=1, notify=0)
 
@@ -105,11 +109,12 @@ def make_fixture():
         ).insert().name
         for key in ("selected", "removed")
     }
+    gender = employee_gender()
     employees = [
         frappe.get_doc(
             doctype="Employee", company=COMPANY, status="Active", user_id=readers[name],
             department=departments[key], first_name=f"DMS Assignment {name} {run}",
-            gender="Male", date_of_birth="1990-01-01", date_of_joining="2025-01-01",
+            gender=gender, date_of_birth="1990-01-01", date_of_joining="2025-01-01",
             create_user_permission=0,
         ).insert().name
         for name, key in (("direct", "selected"), ("department", "selected"), ("unselected", "removed"))
@@ -130,10 +135,12 @@ def make_fixture():
     cases = {}
     try:
         frappe.set_user(editor)
-        for case in ("approve", "reject", "disabled", "empty", "inaccessible", "feedback", "closed"):
+        for case in ("approve", "reject", "disabled", "empty", "inaccessible", "feedback", "closed",
+                     "lostVoteResponse", "lostStatusResponse"):
             policy = case if case == "disabled" else "enabled"
-            # Save a selection before disabling the feature for this category.
-            fields = {c.APPROVAL_USERS: [{"user": readers["direct"]}]} if case == "disabled" else None
+            fields = None
+            if case in ("disabled", "lostVoteResponse", "lostStatusResponse"):
+                fields = {c.APPROVAL_USERS: [{"user": readers["direct"]}]}
             cases[case] = make_case(run, case, categories[policy], project, fields)
     finally:
         frappe.set_user("Administrator")
@@ -161,6 +168,7 @@ def make_fixture():
         "department": departments["selected"],
         "removedDepartment": departments["removed"],
         "delegation": delegation,
+        "impersonator": impersonator,
         "delegatorLabel": frappe.db.get_value("User", readers["group"], "full_name"),
         "employees": employees,
         "cases": cases,
@@ -229,7 +237,7 @@ def verify_delegated_vote(records_file):
     assert len(tasks) == 1, "Expected one assignment for the group approver"
     task = tasks[0]
     assert (task.status, task.performed_by, task.performed_as) == (
-        "Completed", readers["unselected"], readers["group"],
+        "Completed", fixture["impersonator"], readers["group"],
     ), "The vote did not retain both identities"
 
 
@@ -265,7 +273,8 @@ def cleanup(records_file, sessions_file):
     frappe.db.delete("Activity Log", {"user": ("in", users), "operation": "Impersonate"})
     delete_records("Workflow", [fixture["fallbackWorkflow"]])
     delete_records(c.CATEGORY, fixture["categories"].values())
-    delete_records("User Delegate", [fixture["delegation"]])
+    if fixture["delegation"]:
+        delete_records("User Delegate", [fixture["delegation"]])
     delete_records("User Group", [fixture["group"], fixture["removedGroup"]])
     delete_records("Employee", fixture["employees"])
     delete_records("Department", [fixture["department"], fixture["removedDepartment"]])
@@ -281,12 +290,14 @@ def main():
     sessions_file = records_file.with_name("fixture.json")
     if action == "cleanup" and not records_file.exists():
         return
-    frappe.init(site="localhost", sites_path=".")
+    from dinext_dms.tests.fixtures import acceptance_site, acceptance_url
+
+    frappe.init(site=acceptance_site(), sites_path=".")
     frappe.connect()
     try:
         frappe.set_user("Administrator")
         assert frappe.conf.allow_tests, "Use a local test site"
-        assert frappe.utils.get_site_url("localhost") == "http://localhost:8000"
+        assert frappe.utils.get_site_url(frappe.local.site).rstrip("/") == acceptance_url()
         frappe.flags.suppress_workflow_mail = True
         frappe.flags.mute_emails = True
         if action == "seed":
@@ -294,7 +305,7 @@ def main():
             fixture = make_fixture()
             persist_manifest(records_file, fixture)
             frappe.db.commit()
-            users = [fixture["editor"], *fixture["readers"].values()]
+            users = list(dict.fromkeys([fixture["editor"], *fixture["readers"].values(), fixture["impersonator"]]))
             create_sessions(fixture, sessions_file, key=FIXTURE_KEY, users=users)
         elif action == "verify-delegated-vote":
             verify_delegated_vote(records_file)

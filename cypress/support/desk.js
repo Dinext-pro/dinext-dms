@@ -1,5 +1,20 @@
 const author = Cypress.env("dmsActor") || "dms-editor@example.test";
 
+// Capture command names for failed tests. Arguments can contain private form and session data.
+const traceOperations = new Set(["request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should"]);
+const commandTrace = [];
+Cypress.on("test:before:run", () => { commandTrace.length = 0; });
+Cypress.on("command:start", (command) => {
+	const operation = command.attributes?.name;
+	if (!traceOperations.has(operation)) return;
+	commandTrace.push(operation);
+	if (commandTrace.length > 20) commandTrace.shift();
+});
+Cypress.on("fail", (error) => {
+	if (commandTrace.length) error.message += "\nDMS commands: " + commandTrace.join(" > ");
+	throw error;
+});
+
 Cypress.on("uncaught:exception", (error) => {
 	// Chromium can defer a resize notification while Desk switches layouts.
 	if (error.message.includes("ResizeObserver loop completed with undelivered notifications")) return false;
@@ -37,6 +52,33 @@ export function visitDesk(path) {
 				expect(executed, `loaded ${name} control`).to.include(`/assets/frappe_comment_xt/js/controls/${name}.js`);
 			}
 		}
+	});
+}
+
+export function impersonateDeskUser({ actor = "Administrator", email, label, reason }) {
+	loginDeskSession(actor);
+	visitDesk("/app/document-management-console");
+	cy.intercept("POST", "**/api/method/frappe.core.doctype.user.user.impersonate").as("switchDeskUser");
+	cy.window().should(win => expect(win.frappe?.boot?.versions).to.be.an("object")).then(win => {
+		if (Object.hasOwn(win.frappe.boot.versions, "dinext_deputies")) {
+			cy.get(".delegation-menu button[data-toggle='dropdown']").click();
+			cy.contains(".delegation-menu .dropdown-item", label).click();
+		} else {
+			expect(actor, "native Frappe impersonation actor").to.equal("Administrator");
+			visitDesk("/app/user/" + encodeURIComponent(email));
+			cy.window().should(page => expect(page.cur_frm?.doc?.name).to.equal(email)).then(page => {
+				const action = encodeURIComponent(page.__("Impersonate"));
+				cy.get('.page-actions button[data-label="' + action + '"]').filter(":visible").click();
+			});
+		}
+	});
+	cy.get(".modal:visible [data-fieldname='reason'] textarea").type(reason).blur();
+	cy.window().should(win => expect(win.cur_dialog?.get_value("reason")).to.equal(reason));
+	cy.get(".modal:visible .modal-footer .btn-primary").filter(":visible").click();
+	cy.wait("@switchDeskUser").its("response.statusCode").should("eq", 200);
+	cy.window().should(win => {
+		expect(win.frappe?.session?.user).to.equal(email);
+		expect(win.frappe?.boot?.user?.impersonated_by).to.equal(actor);
 	});
 }
 

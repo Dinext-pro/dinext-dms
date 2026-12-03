@@ -16,15 +16,33 @@ from werkzeug.wrappers import Request
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
-from dinext_dms.tests.fixtures import AUTHOR, COMPANY, seed, seed_attachment_project
+from dinext_dms.tests.fixtures import AUTHOR, COMPANY, acceptance_site, acceptance_url, seed, seed_attachment_project
 from dinext_dms.workflow_setup import _action, _ensure_workflow_records, next_selection_order
+
+
+def make_project_participant(run, position, dms_roles):
+    email = f"dms-release-{position.lower()}-{run}@example.test"
+    user = frappe.get_doc({
+        "doctype": "User",
+        "email": email,
+        "first_name": f"DMS Release {position} {run}",
+        "language": "en",
+        "user_type": "System User",
+        "send_welcome_email": 0,
+        "simultaneous_sessions": 2,
+        "roles": [{"role": role} for role in [*dms_roles, "Projects User"]],
+    }).insert()
+    frappe.db.set_value("Notification Settings", email, "enable_email_notifications", 0)
+    frappe.get_doc(doctype="User Permission", user=email, allow="Company", for_value=COMPANY).insert()
+    return user
 
 
 def make_fixture():
     if not frappe.db.exists("Company", COMPANY) or not frappe.db.exists("User", AUTHOR):
         seed(with_workflow=False)
     run = frappe.generate_hash(length=8)
-    project = seed_attachment_project(f"DMS-LOCAL-DEMO Scheduled Release {run}")
+    editor = make_project_participant(run, "Editor", [c.READER, c.EDITOR, c.REGISTRAR]).name
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Scheduled Release {run}", editor=editor, unique_name=True)
     category = frappe.get_doc({
         "doctype": c.CATEGORY,
         "category_name": f"DMS Acceptance Release {run}",
@@ -35,28 +53,30 @@ def make_fixture():
     roles = {}
     for position in ("Legal", "Director"):
         role = f"DMS Acceptance {position} {run}"
-        email = f"dms-release-{position.lower()}-{run}@example.test"
         frappe.get_doc(doctype="Role", role_name=role, desk_access=1).insert()
-        user = frappe.get_doc({
-            "doctype": "User",
-            "email": email,
-            "first_name": f"DMS Release {position} {run}",
-            "language": "en",
-            "user_type": "System User",
-            "send_welcome_email": 0,
-            "simultaneous_sessions": 2,
-            "roles": [{"role": c.READER}, {"role": role}],
-        }).insert()
-        frappe.db.set_value("Notification Settings", email, "enable_email_notifications", 0)
-        frappe.get_doc(doctype="User Permission", user=email, allow="Company", for_value=COMPANY).insert()
-        frappe.share.add("Project", project, email, read=1, notify=0)
+        user = make_project_participant(run, position, [c.READER, role])
+        email = user.name
         assert set(frappe.get_roles(email)) & set(c.ROLES) == {c.READER}, f"Unexpected roles for the {position} fixture"
         reviewers[position.lower()] = {"email": email, "label": user.full_name}
         roles[position] = role
 
+    project_record = frappe.get_doc("Project", project)
+    participants = [editor, *(reviewer["email"] for reviewer in reviewers.values())]
+    existing = {row.user for row in project_record.users}
+    for participant in participants:
+        if participant not in existing:
+            project_record.append("users", {"user": participant, "welcome_email_sent": 1})
+    project_record.save()
+    for participant in participants:
+        frappe.get_doc(doctype="User Permission", user=participant, allow="Project", for_value=project).insert()
+        frappe.share.add("Project", project, participant, read=1, write=int(participant == editor), notify=0)
+        assert frappe.has_permission("Project", "read", doc=project_record, user=participant), (
+            "Release participant cannot read its Project"
+        )
+
     flows = {}
     try:
-        frappe.set_user(AUTHOR)
+        frappe.set_user(editor)
         for key in ("release", "discard"):
             title = f"DMS-LOCAL-DEMO Effective Date {key} {run}"
             original = ingest(
@@ -126,7 +146,7 @@ def make_fixture():
     }).insert().name
 
     try:
-        frappe.set_user(AUTHOR)
+        frappe.set_user(editor)
         for key, case in flows.items():
             draft = ingest(
                 title=case["title"],
@@ -141,7 +161,7 @@ def make_fixture():
     return {
         "name": route_name,
         "project": project,
-        "editor": AUTHOR,
+        "editor": editor,
         "reviewers": reviewers,
         "states": states,
         "actions": actions,
@@ -170,7 +190,7 @@ def persist_manifest(path, manifest):
 
 
 def create_sessions(fixture, path, *, key="dmsScheduledRelease", users=None):
-    frappe.local.request = Request(EnvironBuilder(path="/app", base_url="http://localhost:8000").get_environ())
+    frappe.local.request = Request(EnvironBuilder(path="/app", base_url=acceptance_url()).get_environ())
     frappe.local.form_dict = frappe._dict()
     frappe.local.request_ip = "127.0.0.1"
     if users is None:
@@ -226,12 +246,13 @@ def publish(case, date):
 def main():
     command, state_file = sys.argv[1:3]
     state_file = Path(state_file)
-    frappe.init(site="localhost", sites_path=".")
+
+    frappe.init(site=acceptance_site(), sites_path=".")
     frappe.connect()
     try:
         frappe.set_user("Administrator")
         assert frappe.conf.allow_tests, "Use a local test site"
-        assert frappe.utils.get_site_url("localhost") == "http://localhost:8000"
+        assert frappe.utils.get_site_url(frappe.local.site).rstrip("/") == acceptance_url()
         frappe.flags.suppress_workflow_mail = True
         frappe.flags.mute_emails = True
         if command == "seed":

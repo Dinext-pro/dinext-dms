@@ -1,5 +1,5 @@
 import {
-	expandDesktopSearch, loginDeskSession, selectDeskLink, selectUploadFiles, uploadModal, visitDesk,
+	expandDesktopSearch, impersonateDeskUser, loginDeskSession, selectDeskLink, selectUploadFiles, uploadModal, visitDesk,
 } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
@@ -65,16 +65,11 @@ function switchToGroupApprover(data, case_) {
 	card(case_).click();
 	cy.get(picker).should("have.value", case_.effective);
 	cy.get(voteButtons).should("not.exist");
-	cy.intercept("POST", "**/api/method/frappe.core.doctype.user.user.impersonate").as("switchUser");
-	cy.get(".delegation-menu button[data-toggle='dropdown']").click();
-	cy.contains(".delegation-menu .dropdown-item", data.delegatorLabel).click();
-	cy.get(".modal:visible [data-fieldname='reason'] textarea").type("Synthetic DMS approval delegation");
-	cy.contains(".modal:visible button", /^Continue$/).click();
-	cy.wait("@switchUser").its("response.statusCode").should("eq", 200);
-	cy.window().should(win => {
-		expect(win.frappe?.session?.user).to.equal(data.readers.group);
-		expect(win.frappe?.boot?.user?.impersonated_by).to.equal(data.readers.unselected);
+	impersonateDeskUser({
+		actor: data.impersonator, email: data.readers.group, label: data.delegatorLabel,
+		reason: "Synthetic DMS approval delegation",
 	});
+	visitDesk(consolePath);
 }
 
 function approverPill(field, value) {
@@ -127,6 +122,27 @@ function assertVote(transitioned) {
 		expect(response.statusCode, response.body._server_messages || response.body.exception).to.equal(200);
 		expect(response.body.message.transitioned).to.equal(transitioned);
 	});
+}
+
+
+function checkSingleCompletedVote(case_, approver, requestId, taskName) {
+	cy.request({
+		url: "/api/resource/Workflow Task",
+		qs: {
+			fields: JSON.stringify(["name", "status", "correlation_id", "performed_by"]),
+			filters: JSON.stringify({ reference_doctype: "Dinext Document Revision", reference_name: case_.revision,
+				workflow_state: "Pending Approval", approver }),
+		},
+	}).its("body.data").should("deep.equal", [
+		{ name: taskName, status: "Completed", correlation_id: requestId, performed_by: approver },
+	]);
+}
+
+function startDirectVote(case_, data) {
+	loginDeskSession(data.editor);
+	openDocument(case_);
+	sendForReview(assignedWorkflow);
+	openAssignment(case_, data.readers.direct);
 }
 
 const suite = fixture() ? describe : describe.skip;
@@ -452,6 +468,85 @@ suite("Assigned approvers for managed Document revisions", () => {
 		openDocument(case_);
 		cy.get(selectedRevision).should("contain.text", "Rejected");
 		cy.get(workflowComments).should("not.exist");
+	});
+
+	it("recovers a lost response after the server records the vote once", () => {
+		const data = fixture();
+		const case_ = data.cases.lostVoteResponse;
+		startDirectVote(case_, data);
+		const requests = [];
+		cy.intercept({ method: "POST", url: voteEndpoint, middleware: true }, req => {
+			requests.push(requestValue(req.body, "request_id"));
+		});
+		cy.intercept("GET", voteStatusEndpoint).as("committedVoteStatus");
+		cy.intercept({ method: "POST", url: voteEndpoint, times: 1 }, req => {
+			req.continue(res => {
+				expect(res.statusCode, res.body._server_messages).to.equal(200);
+				expect(res.body.message).to.include({ status: "Completed", transitioned: true });
+				res.send({ statusCode: 504, body: {} });
+			});
+		}).as("lostCommittedResponse");
+
+		vote(approve).click();
+		cy.wait("@lostCommittedResponse").then(({ request }) => {
+			const id = requestValue(request.body, "request_id");
+			const task = requestValue(request.body, "task_name");
+			expect(id).to.be.a("string").and.not.be.empty;
+			cy.wait("@committedVoteStatus").then(({ request: check, response }) => {
+				expect(check.query.task_name).to.equal(task);
+				expect(response.body.message).to.include({ status: "Completed", transitioned: true });
+			});
+			cy.get(voteButtons).should("not.exist");
+			cy.get(workflowError).should("contain.text", "task is no longer available");
+			checkSingleCompletedVote(case_, data.readers.direct, id, task);
+			cy.then(() => expect(requests).to.deep.equal([id]));
+		});
+	});
+
+	it("checks the same task again after a lost status response before retrying the vote", () => {
+		const data = fixture();
+		const case_ = data.cases.lostStatusResponse;
+		startDirectVote(case_, data);
+		const requests = [];
+		cy.intercept({ method: "POST", url: voteEndpoint, middleware: true }, req => {
+			requests.push(requestValue(req.body, "request_id"));
+		});
+		cy.intercept("GET", voteStatusEndpoint).as("recoveredStatus");
+		cy.intercept({ method: "GET", url: voteStatusEndpoint, times: 1 }, req => {
+			req.continue(res => {
+				expect(res.statusCode).to.equal(200);
+				expect(res.body.message).to.include({ status: "Working", round_status: "Open" });
+				res.send({ statusCode: 504, body: {} });
+			});
+		}).as("lostStatusResponse");
+		// The first vote never reaches the server, so the real assignment stays open.
+		cy.intercept({ method: "POST", url: voteEndpoint, times: 1 }, {
+			statusCode: 504, body: {},
+		}).as("unconfirmedVote");
+
+		vote(approve).click();
+		cy.wait("@unconfirmedVote").then(({ request }) => {
+			const id = requestValue(request.body, "request_id");
+			const task = requestValue(request.body, "task_name");
+			expect(id).to.be.a("string").and.not.be.empty;
+			cy.wait("@lostStatusResponse").its("request.query.task_name").should("eq", task);
+			cy.get(workflowError).should("contain.text", "Check the task again before retrying");
+			vote(approve).click();
+			cy.wait("@recoveredStatus").then(({ request: check, response }) => {
+				expect(check.query.task_name).to.equal(task);
+				expect(response.body.message).to.include({ status: "Working", round_status: "Open" });
+			});
+			cy.get(workflowError).should("contain.text", "You can retry");
+			cy.then(() => expect(requests).to.deep.equal([id]));
+			vote(approve).click();
+			cy.wait("@vote").then(({ request: retry, response }) => {
+				expect(requestValue(retry.body, "request_id")).to.equal(id);
+				expect(response.body.message).to.include({ status: "Completed", transitioned: true });
+			});
+			cy.get(voteButtons).should("not.exist");
+			checkSingleCompletedVote(case_, data.readers.direct, id, task);
+			cy.then(() => expect(requests).to.deep.equal([id, id]));
+		});
 	});
 
 	it("checks a task that closed while the approval buttons were on screen", () => {

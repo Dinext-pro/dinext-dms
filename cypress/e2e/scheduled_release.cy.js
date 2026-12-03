@@ -1,4 +1,4 @@
-import { expandDesktopSearch, login, loginDeskSession, visitDesk } from "../support/desk";
+import { expandDesktopSearch, impersonateDeskUser, loginDeskSession, visitDesk } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
 const sidebar = ".managed-sidebar";
@@ -85,15 +85,7 @@ function confirmLegal(case_, data) {
 }
 
 function impersonate({ email, label }) {
-	login("Administrator");
-	visitDesk("/app/dinext");
-	cy.intercept("POST", "**/api/method/frappe.core.doctype.user.user.impersonate").as("switchUser");
-	cy.get(".delegation-menu button[data-toggle='dropdown']").click();
-	cy.contains(".delegation-menu .dropdown-item", label).click();
-	cy.get(".modal:visible [data-fieldname='reason'] textarea").type("Synthetic DMS release acceptance");
-	cy.contains(".modal:visible button", /^(Continue|\u041f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c)$/).click();
-	cy.wait("@switchUser").its("response.statusCode").should("eq", 200);
-	cy.window().should((win) => expect(win.frappe?.session?.user).to.equal(email));
+	impersonateDeskUser({ email, label, reason: "Synthetic DMS release acceptance" });
 	cy.get(notification).first().click();
 	cy.contains(".dropdown-notifications .panel-notifications:visible .notification-item", "Synthetic DMS release acceptance")
 		.should("be.visible");

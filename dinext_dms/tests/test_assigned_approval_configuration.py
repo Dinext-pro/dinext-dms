@@ -7,7 +7,7 @@ from dinext_dms.approver_selection import assigned_users
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import allow_revision_write, snapshot_fields
 from dinext_dms.tests.assigned_approvers_browser import make_user
-from dinext_dms.tests.fixtures import COMPANY, READER, REVIEWER_1, REVIEWER_2, seed, seed_attachment_project
+from dinext_dms.tests.fixtures import COMPANY, READER, REVIEWER_1, REVIEWER_2, employee_gender, seed, seed_attachment_project
 from dinext_dms.workflow_setup import ASSIGNED_APPROVAL
 
 
@@ -204,7 +204,7 @@ class TestAssignedApprovalConfiguration(FrappeTestCase):
     def _employee(self, label, department, user=None, *, status="Active"):
         frappe.get_doc(
             doctype="Employee", first_name=f"{self.title} {label}", company=COMPANY, department=department,
-            gender="Male", date_of_birth="1990-01-01", date_of_joining="2025-01-01", status=status,
+            gender=employee_gender(), date_of_birth="1990-01-01", date_of_joining="2025-01-01", status=status,
             user_id=user, create_user_permission=0,
         ).insert()
 

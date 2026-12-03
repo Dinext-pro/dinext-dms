@@ -77,17 +77,20 @@ describe("Compact DMS sidebar header", () => {
 		checkPdfToolbar();
 		cy.get(select).should("have.attr", "aria-label", "Revision").and("have.value", fixture.effective);
 		cy.get(header).find(close).should("have.attr", "aria-label", "Close");
-		cy.get(header).find(full).should("be.visible").and("have.text", "Revision 1 · Registered · Effective Revision");
-		cy.get(select).find("option").then(($options) => {
-			expect([...$options].map((option) => option.textContent.trim())).to.have.members([
-				"Revision 1 · Registered · Effective Revision", "Revision 2 · Draft · Working Revision",
-			]);
+		cy.get(header).find(full).should("be.visible").invoke("text").should("match",
+			/^Revision 1 · (Submitted|Registered) · Effective Revision$/);
+		cy.get(select).find("option").should(($options) => {
+			expect($options).to.have.length(2);
+			expect($options.filter((_, option) => option.value === fixture.effective).text().trim())
+				.to.match(/^Revision 1 · (Submitted|Registered) · Effective Revision$/);
+			expect($options.filter((_, option) => option.value === fixture.working).text().trim())
+				.to.equal("Revision 2 · Draft · Working Revision");
 		});
-		cy.get(sidebar).find("[data-action=register]").should("not.exist");
+		cy.get(sidebar).find("[data-action=submit]").should("not.exist");
 		cy.get(select).select(fixture.working);
 		cy.wait("@workingPreview").its("response.statusCode").should("eq", 200);
 		cy.get(select).should("have.value", fixture.working);
-		cy.get(sidebar).find("[data-action=register]").should("be.visible");
+		cy.get(sidebar).find("[data-action=submit]").should("be.visible");
 		cy.get(sidebar).find("a[aria-label='Download Original File']").should(($link) => {
 			expect(new URL($link[0].href).searchParams.get("revision")).to.equal(fixture.working);
 		});
@@ -101,7 +104,7 @@ describe("Compact DMS sidebar header", () => {
 		}
 		cy.get(select).select(fixture.effective);
 		cy.wait("@effectivePreview").its("response.statusCode").should("eq", 200);
-		cy.get(sidebar).find("[data-action=register]").should("not.exist");
+		cy.get(sidebar).find("[data-action=submit]").should("not.exist");
 		cy.get(select).focus();
 		cy.focused().should("have.id", select.slice(1));
 		pressKey("Tab", "Tab", 9);
@@ -118,10 +121,12 @@ describe("Compact DMS sidebar header", () => {
 		cy.get(select).should("have.attr", "aria-label", "Редакция");
 		cy.get(header).find(compact).should("be.visible").and("have.text", "Ред. 1");
 		cy.get(header).find(full).should("not.be.visible");
-		cy.get(select).find("option").then(($options) => {
-			expect([...$options].map((option) => option.textContent.trim())).to.have.members([
-				"Редакция 1 · Зарегистрирована · Действующая редакция", "Редакция 2 · Черновик · Рабочая редакция",
-			]);
+		cy.get(select).find("option").should(($options) => {
+			expect($options).to.have.length(2);
+			expect($options.filter((_, option) => option.value === fixture.effective).text().trim())
+				.to.match(/^Редакция 1 · (Проведена|Зарегистрирована) · Действующая редакция$/);
+			expect($options.filter((_, option) => option.value === fixture.working).text().trim())
+				.to.equal("Редакция 2 · Черновик · Рабочая редакция");
 		});
 		cy.get(select).select(fixture.working);
 		cy.get(header).find(compact).should("have.text", "Ред. 2");

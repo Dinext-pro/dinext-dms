@@ -337,7 +337,7 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
         parent = _revision_parent(source.document)
         if source.workflow_state == c.DRAFT and not source.review_requested:
             return _revision_policy(source, user, parent=parent)
-        from dinext_dms.approvals import building_round_for
+        from dinext_dms.approvals import acknowledgment_actions, building_round_for
 
         return _revision_policy(source, user, parent=parent) and (
             building_round_for(source.name)
@@ -346,8 +346,7 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
             or (
                 # Frappe checks submit permission also for a 1 → 1 update.
                 source.docstatus == 1
-                and (source.get("publication_status") == c.EFFECTIVE_STATUS or source.workflow_state in {c.SUBMITTED, c.APPROVED})
-                and c.ACKNOWLEDGER in roles(user)
+                and bool(acknowledgment_actions(source, user, parent=parent))
             )
         )
     return _revision_policy(doc, user)

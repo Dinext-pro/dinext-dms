@@ -26,10 +26,42 @@ describe("Document metadata and category overrides", () => {
 		cy.get(reference).should("not.be.visible");
 		cy.get(mode).select("Editable");
 		cy.get(reference).type("DMS-LOCAL-DEMO reference");
+		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("metadataSave");
 		cy.get(save).click();
+		cy.wait("@metadataSave").then(({ response }) => {
+			expect(response.statusCode, response.body?._server_messages).to.eq(200);
+		});
 		cy.get(picker).should("not.have.value", show.revision);
 		cy.get(".dms-card-layout" + tab).click();
 		cy.contains(".dms-card-layout", "DMS-LOCAL-DEMO reference").should("be.visible");
+	});
+
+	it("edits a grid cell while keeping the computed column and row identities", () => {
+		const { grid } = Cypress.env("dmsMetadataLayout");
+		const rows = fields + ' [data-fieldname="custom_dms_test_lines"] .grid-body .grid-row';
+		const read = revision => cy.request({
+			url: "/api/method/dinext_dms.console.get_revision_fields", qs: { document: grid.document, revision },
+		}).its("body.message.values.custom_dms_test_lines");
+		openNative(editor, grid.document, grid.revision);
+		read(grid.revision).then(initial => {
+			cy.get(fields + tab).click();
+			cy.get(edit).click();
+			cy.get(rows).should("have.length", 2).first().within(() => {
+				cy.get('[data-fieldname="quantity"]').first().click();
+				cy.get('input[data-fieldname="quantity"]:visible').clear().type("7").blur();
+				cy.get('input[data-fieldname="amount"]:visible:enabled:not([readonly])').should("not.exist");
+			});
+			cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("gridSave");
+			cy.get(save).click();
+			cy.wait("@gridSave").then(({ response }) => {
+				expect(response.statusCode, response.body?._server_messages).to.eq(200);
+			});
+			cy.get(picker).should("not.have.value", grid.revision).invoke("val").then(revision => read(revision))
+				.then(saved => {
+					expect(saved.map(row => row._row_id)).to.deep.equal(initial.map(row => row._row_id));
+					expect(saved.map(row => [row.quantity, row.amount])).to.deep.equal([[7, 8], [3, 8]]);
+				});
+		});
 	});
 
 	it("uses the same metadata tab and hides the field in the second category", () => {

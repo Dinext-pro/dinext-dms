@@ -87,6 +87,9 @@ class TestArchiveInspection(unittest.TestCase):
         with (
             patch.object(frappe, "get_doc", side_effect=lambda dt, name: parent if dt == c.DOCUMENT else rev),
             patch.object(p, "require_document"), patch.object(p, "require_revision"),
+            patch("dinext_dms.document_fields.managed_payload", return_value={"values": {
+                "expiry_date": parent.expiry_date.isoformat(), "review_date": parent.review_date.isoformat(),
+            }}),
             patch.object(p, "read_original", return_value=("notice.txt", b"data")),
             ZipFile(stream, "w") as zf,
         ):
@@ -130,9 +133,37 @@ class TestArchiveInspection(unittest.TestCase):
 
             with p._new_package("export") as (legacy_key, path, meta):
                 path.write_bytes(response.data)
-                meta["revisions"] = [[parent.name, rev.name, rev.original_sha256]]
+                # The former format already recorded a digest, but did not include the shared dates.
+                meta["revisions"] = [[parent.name, rev.name, rev.original_sha256, p.fingerprint({})]]
             with self.assertRaises(frappe.PermissionError):
                 download_package(legacy_key)
+
+    def test_each_shared_date_uses_card_permissions_before_export_and_download(self):
+        from dinext_dms import document_fields
+
+        dates = {"expiry_date": "2028-02-29", "review_date": "2027-05-30"}
+        parent = frappe._dict(name="DOC-A", **dates)
+        revision = frappe._dict(name="v1", document=parent.name, title="Published", revision_number=1,
+                                original_sha256=hashlib.sha256(b"data").hexdigest(), sealed_at="2026-01-01")
+        selection = [{"document": parent.name, "revision": revision.name}]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(p, "_package_root", return_value=Path(directory)),
+            patch.object(p, "_actor", return_value="reader"),
+            patch.object(p, "_export_source", return_value=(parent, revision)),
+            patch.object(p, "read_original", return_value=("source.txt", b"data")),
+            patch.object(document_fields, "managed_payload") as payload,
+        ):
+            for date in dates:
+                with self.subTest(date=date):
+                    payload.return_value = {"values": {date: dates[date]}}
+                    key = p.export_package.__wrapped__(selection)["package_id"]
+                    with ZipFile(BytesIO(p.download_package.__wrapped__(key).data)) as zf:
+                        document, = archive.read_archive_manifest(zf)["documents"]
+                        self.assertEqual(document["metadata"], {"title": "Published", date: dates[date]})
+                    payload.return_value = {"values": {}}
+                    with self.assertRaises(frappe.PermissionError):
+                        p.download_package.__wrapped__(key)
 
     def test_duplicate_and_unlisted_entries_fail(self):
         for extra in [("manifest.json", b"{}"), ("extra.txt", b"extra")]:
@@ -215,6 +246,39 @@ class TestArchiveTransfer(FrappeTestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(p, "_package_root", return_value=Path(folder)))
         self.enterContext(patch("frappe.enqueue"))
+
+    def test_category_and_permlevel_dates_match_desk_and_invalidate_prepared_zip(self):
+        from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+        from dinext_dms.document_fields import FIELD_RULES, managed_payload
+
+        first = make_revision()
+        register(first)
+        set_document_dates(first.document, "2028-02-29", "2027-05-30")
+        selection = [{"document": first.document, "revision": first.name}]
+        self.addCleanup(frappe.clear_cache, doctype=c.DOCUMENT)
+        self.addCleanup(frappe.clear_document_cache, c.CATEGORY, ARCHIVE_CATEGORY)
+        frappe.db.savepoint("dms_zip_field_permissions")
+        self.addCleanup(frappe.db.rollback, save_point="dms_zip_field_permissions")
+        frappe.set_user(READER)
+        package_id = p.export_package(selection)["package_id"]
+        frappe.set_user("Administrator")
+        category = frappe.get_doc(c.CATEGORY, ARCHIVE_CATEGORY)
+        category.append(FIELD_RULES, {"fieldname": "review_date", "visibility": "Hide"})
+        category.save()
+        make_property_setter(c.DOCUMENT, "expiry_date", "permlevel", 8, "Int")
+        frappe.clear_cache(doctype=c.DOCUMENT)
+        frappe.set_user(READER)
+        with self.assertRaises(frappe.PermissionError):
+            p.download_package(package_id)
+        parent = frappe.get_doc(c.DOCUMENT, first.document)
+        values = managed_payload(parent, frappe.get_doc(c.REVISION, first.name))["values"]
+        self.assertNotIn("review_date", values)
+        self.assertNotIn("expiry_date", values)
+        package_id = p.export_package(selection)["package_id"]
+        with ZipFile(BytesIO(p.download_package(package_id).data)) as zf:
+            doc, = archive.read_archive_manifest(zf)["documents"]
+            self.assertNotIn("review_date", doc["metadata"])
+            self.assertNotIn("expiry_date", doc["metadata"])
 
     def test_export_denies_mixed_revision_permissions_and_download_after_revocation(self):
         first = make_revision(content=b"Portable first revision")

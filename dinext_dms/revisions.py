@@ -186,6 +186,7 @@ def validate_revision(revision):
     if not (_WRITE.get() or finalizing):
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     from dinext_dms import approver_selection, release
+    from dinext_dms.approvals import prepared_acknowledgment
 
     outcome_process = release.guard_release_fields(revision, old, finalizing, _WRITE.get())
     if not old:
@@ -232,7 +233,7 @@ def validate_revision(revision):
         _WRITE.get() and old.docstatus == 0 and revision.docstatus == 1
         and (revision.workflow_state == c.SUBMITTED or revision.get("publication_status") == c.EFFECTIVE_STATUS)
         and not old.get(c.ACK_STATE)
-        and revision.get(c.ACK_STATE) == c.ACK_READY and revision.flags.workflow_scenario_prepared
+        and prepared_acknowledgment(revision)
     ):
         # The Workflow engine can prepare acknowledgment on the first Submit.
         protected = tuple(field for field in protected if field != c.ACK_STATE)

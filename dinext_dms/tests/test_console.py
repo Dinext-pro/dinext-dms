@@ -591,6 +591,12 @@ class TestConsoleFilterDefaults(TestCase):
 
 
 class TestSidebarWorkflowActions(TestCase):
+    def test_unrelated_workflow_field_cannot_mark_a_revision_as_assigned(self):
+        route = frappe._dict(document_type=c.REVISION, workflow_state_field="custom_audit_state", states=[])
+        transition = {"workflow": "Independent audit", "action": "Inspect", "next_state": "Filed"}
+        with patch.object(frappe, "get_cached_doc", return_value=route):
+            self.assertFalse(catalog.can_take_sidebar_action(transition, {c.APPROVER}))
+
     def test_configured_withdrawal_is_an_editor_sidebar_action(self):
         transition = {"action": "Recall for correction", "next_state": c.WITHDRAWN}
         self.assertTrue(catalog.can_take_sidebar_action(transition, {c.EDITOR}, include_editor_actions=True))

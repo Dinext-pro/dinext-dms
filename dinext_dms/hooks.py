@@ -8,6 +8,7 @@ required_apps = ["erpnext", "document_management", "dinext_common"]
 after_install = [
     "dinext_dms.setup.configure",
     "dinext_dms.setup.install_default_categories",
+    "dinext_dms.navigation.configure_navigation",
 ]
 after_migrate = "dinext_dms.setup.configure"
 
@@ -54,6 +55,7 @@ workflow_approval_fingerprint_excluded_fields = [
         ],
     }
 ]
+workflow_approval_vote_completed = ["dinext_dms.approvals.validate_acknowledgment_choice"]
 workflow_approval_email_context = ["dinext_dms.approvals.email_context"]
 workflow_approval_email_permission = ["dinext_dms.approvals.acknowledgment_email_permission"]
 workflow_approval_scoped_digest_item = ["dinext_dms.approvals.acknowledgment_digest_item"]
@@ -66,6 +68,7 @@ doc_events["DocShare"] = {
     "validate": ["dinext_dms.access.validate_native_share", "dinext_dms.sharing.guard_native_share"],
 }
 doc_events["Document Management Settings"] = {
+    "on_update": ["dinext_dms.rag_config.rebuild_after_settings_change"],
     "validate": [
         "dinext_dms.link_rules.validate_settings",
         "dinext_dms.rag_config.validate_settings",

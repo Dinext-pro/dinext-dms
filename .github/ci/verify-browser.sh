@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+bench_dir=$(cd -- "$1" && pwd -P)
+results=$(realpath -m -- "$2")
+repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench_dir/apps/frappe/node_modules}
+export NODE_PATH="$modules"
+export DEV_SERVER=1
+unset CYPRESS_RECORD_KEY
+port=${DINEXT_DMS_BROWSER_PORT:-8000}
+if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+    printf 'DINEXT_DMS_BROWSER_PORT must be a TCP port between 1 and 65535.\n' >&2
+    exit 2
+fi
+state=$(mktemp -d)
+raw=$(mktemp -d -t dinext-dms-browser-XXXXXXXX)
+mkdir -p "$results"
+: > "$results/browser-stages.tsv"
+fixture="$repo/dinext_dms/tests/acceptance_browser.py"
+
+run_fixture() { (cd "$bench_dir/sites" && "$bench_dir/env/bin/python" "$fixture" "$1" "$state/session.json"); }
+
+stage() {
+    local name=$1 start=$SECONDS code=0
+    shift
+    printf 'Running %s\n' "$name"
+    "$@" > "$raw/$name.log" 2>&1 || code=$?
+    printf '%s\t%d\t%d\n' "$name" "$code" "$((SECONDS - start))" >> "$results/browser-stages.tsv"
+    return "$code"
+}
+
+cleanup() {
+    local status=$?
+    stage cleanup run_fixture close || status=1
+    rmdir -- "$state" || status=1
+    python3 "$repo/.github/ci/ci_reports.py" check-browser "$raw" "$results/browser-tests.xml" || status=1
+    if ((status)); then printf 'Private browser diagnostics: %s\n' "$raw" >&2; fi
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cd "$repo"
+report=(--reporter junit --reporter-options "mochaFile=$raw/browser-[hash].xml,toConsole=false,includePending=true")
+ui_config="baseUrl=http://localhost:$port,viewportWidth=1440,viewportHeight=900,defaultCommandTimeout=45000,pageLoadTimeout=90000,responseTimeout=90000,screenshotOnRunFailure=false,video=false"
+status=0
+if stage fixtures run_fixture seed; then
+    DINEXT_DMS_BROWSER_FIXTURE="$state/session.json" stage catalog "$modules/.bin/cypress" run --headless --browser electron --project "$repo" \
+        --spec 'cypress/e2e/installed_providers.cy.js,cypress/e2e/sidebar_workflow_help.cy.js,cypress/e2e/workspace_skeleton.cy.js,cypress/e2e/configured_acknowledgment.cy.js,cypress/e2e/semantic_rebuild.cy.js,cypress/e2e/document_metadata_layout.cy.js' \
+        --config "$ui_config" "${report[@]}" || status=1
+else
+    status=1
+fi
+stage assigned-approvers bash scripts/run-assigned-approvers-browser.sh "$bench_dir" "${report[@]}" || status=1
+stage release bash scripts/run-release-browser.sh "$bench_dir" "${report[@]}" || status=1
+exit "$status"

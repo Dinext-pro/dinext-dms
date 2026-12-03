@@ -745,3 +745,8 @@ The workflow could not be started. Try again.,Не удалось запусти
 Workflow action is still being processed. Check its status before retrying.,Действие ещё обрабатывается. Проверьте его состояние перед повтором.
 The workflow result could not be confirmed. Check this revision before trying again.,Результат действия не подтверждён. Проверьте редакцию перед повтором.
 The workflow action has changed. Check the current revision.,Действие согласования изменилось. Проверьте текущую редакцию.
+Prepare a new archive to download it with your current field permissions.,"Сформируйте архив заново, чтобы скачать его с учётом текущих прав на поля."
+Rebuild Dinext Document Index,Перестроить индекс документов Dinext
+Invalid row in field {0}. Reopen the document.,Недопустимая строка в поле {0}. Откройте документ ещё раз.
+"Unsupported field condition for {0}. Use a field reference, a comparison or a named server validator.","Условие поля {0} не поддерживается. Укажите ссылку на поле, сравнение или имя серверной проверки."
+Field {0} requires an enabled Before Save Server Script named {1}.,Для поля {0} включите серверный скрипт {1} с событием Before Save.
