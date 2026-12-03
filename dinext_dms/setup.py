@@ -94,6 +94,8 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    configure_file_marker()
+    configure_folder_indexes()
     configure_link_doctypes()
     configure_field_versioning()
     _set_document_layout_defaults()
@@ -103,6 +105,22 @@ def configure():
     configure_sharing()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def configure_file_marker():
+    from dinext_dms.file_markers import IS_DMS
+
+    create_custom_fields({"File": [
+        _field(IS_DMS, "Is DMS", "Check", insert_after="is_folder", hidden=0, read_only=0,
+               read_only_depends_on="eval:!doc.is_folder", default="0", no_copy=1, search_index=1,
+               in_standard_filter=1),
+    ]}, update=True)
+
+
+def configure_folder_indexes():
+    for doctype in ("File", c.DOCUMENT):
+        if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "folder"):
+            frappe.db.add_index(doctype, ["folder"])
 
 
 def install_default_categories():

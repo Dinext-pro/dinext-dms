@@ -1,0 +1,176 @@
+import { expandDesktopSearch, loginDeskSession, visitDesk } from "../support/desk";
+import {
+	base, listing, toggle, trail, editor, data, row, home, openRoot, enter, folderRow,
+	focusFolderControl, openFolder, checkFolderPage,
+} from "../support/folders";
+
+function captureFolderCollage(label, name) {
+	focusFolderControl(label);
+	folderRow(label).should($row => {
+		const element = $row[0];
+		const page = element.ownerDocument;
+		const title = element.querySelector("[data-dms-open-folder]");
+		const images = Array.from(element.querySelectorAll(".dms-folder-collage img"));
+		expect(images).to.have.length(4);
+		for (const image of images) expect(image.naturalWidth, "loaded folder preview").to.be.greaterThan(0);
+		const collage = images[0].parentElement;
+		const style = page.defaultView.getComputedStyle(collage);
+		expect(style.gridTemplateColumns.split(" ")).to.have.length(2);
+		expect(style.gridTemplateRows.split(" ")).to.have.length(2);
+		expect(collage.getBoundingClientRect().width).to.be.greaterThan(16);
+		for (const part of [title, ...images]) {
+			const area = part.getBoundingClientRect();
+			const hit = page.elementFromPoint(area.left + area.width / 2, area.top + area.height / 2);
+			expect(element.contains(hit), "folder title and four previews unobstructed in the viewport").to.equal(true);
+		}
+	}).then($row => {
+		const element = $row[0];
+		const win = element.ownerDocument.defaultView;
+		const box = element.getBoundingClientRect();
+		const list = element.closest(".paperless-content").getBoundingClientRect();
+		const bar = element.ownerDocument.querySelector(".paperless-toolbar").getBoundingClientRect();
+		const x = Math.ceil(Math.max(0, list.left, box.left));
+		const y = Math.ceil(Math.max(0, list.top, box.top, bar.bottom));
+		const width = Math.floor(Math.min(win.innerWidth, list.right, box.right)) - x;
+		const height = Math.floor(Math.min(win.innerHeight, list.bottom, box.bottom)) - y;
+		cy.screenshot(name, {
+			capture: "viewport", clip: { x, y, width, height }, overwrite: true, disableTimersAndAnimations: false,
+		});
+	});
+}
+
+describe("Folder browsing in the native DMS console", () => {
+	it("shows the folder toggle after the three layouts and keeps flat mode as the default", () => {
+		loginDeskSession(editor);
+		visitDesk(base);
+		cy.get(".view-toggles").nextAll(toggle).first().should("have.attr", "aria-pressed", "false");
+		cy.get(trail).should("not.exist");
+		cy.get("[data-dms-new-folder]").should("not.exist");
+		openRoot();
+		cy.contains(".paperless-toolbar .btn-upload", "New Document").next("[data-dms-new-folder]").should("be.visible");
+		cy.get(toggle).click();
+		cy.get(trail).should("not.exist");
+	});
+
+	it("opens real folders in all layouts, uses the displayed document and keeps search inside the selected subtree", () => {
+		const f = data();
+		enter();
+		for (const view of ["Grid View", "List Cards", "Table View"]) {
+			expandDesktopSearch();
+			cy.get('.view-toggles button[title="' + view + '"]').click();
+			focusFolderControl(f.parent_label).type("{enter}", { scrollBehavior: false });
+			cy.get(trail).should("contain.text", f.parent_label);
+			focusFolderControl(f.child_label);
+			folderRow(f.child_label).click({ scrollBehavior: false });
+			cy.get(trail).should("contain.text", f.child_label);
+			cy.get(trail).find("[data-folder-up]").click();
+			cy.get(trail).should("not.contain.text", f.child_label);
+			row(f.document_title).click();
+			cy.get("#dms-console-revision").should("have.value", f.revision);
+			cy.get(".managed-sidebar .btn-close-sidebar").click();
+			home();
+		}
+		row(f.parent_label).click();
+		const search = ".paperless-toolbar .search-box input";
+		cy.get(search).type(f.outside_title);
+		cy.get(".empty-state").should("be.visible");
+		cy.get(".paperless-content").should("not.contain.text", f.outside_title);
+		cy.get(search).clear().type(f.document_title);
+		row(f.document_title).find(".dms-folder-path").should("contain.text", f.parent_label);
+		cy.get(search).clear().type(f.child_label);
+		expandDesktopSearch();
+		cy.get('.paperless-toolbar select[aria-label="Sort"]').select("title_desc");
+		cy.get(".categories-dropdown-btn").click();
+		cy.contains(".category-filter-item", f.category).click();
+		cy.get(".categories-dropdown-btn").click();
+		openFolder(f.child_label);
+		cy.get(trail).should("contain.text", f.child_label);
+		cy.get(search).should("have.value", "");
+		row(f.child_title).should("be.visible");
+		cy.get('.paperless-toolbar select[aria-label="Sort"]').should("have.value", "title_desc");
+		cy.get(".categories-dropdown-btn").should("contain.text", "1");
+	});
+
+	it("renders a 2×2 collage in all three layouts and keeps the folder icon after failed previews in either theme", () => {
+		const f = data();
+		cy.viewport(1280, 900);
+		enter();
+		for (const theme of ["dark", "light"]) {
+			cy.window().then(win => win.frappe.ui.set_theme(theme));
+			cy.get("html").should("have.attr", "data-theme", theme);
+			for (const view of ["Grid View", "List Cards", "Table View"]) {
+				expandDesktopSearch();
+				cy.get('.view-toggles button[title="' + view + '"]').click().should("have.class", "active");
+				captureFolderCollage(f.parent_label, "folder-collage-" + view + "-" + theme);
+			}
+		}
+		cy.intercept("GET", "**/api/method/dinext_dms.api.read_revision?*representation=thumbnail*", { statusCode: 404 }).as("missingThumbnail");
+		checkFolderPage(f.parent, f.parent_label, () => openFolder(f.parent_label));
+		home();
+		cy.wait("@missingThumbnail");
+		for (const view of ["Table View", "List Cards", "Grid View"]) {
+			expandDesktopSearch();
+			cy.get('.view-toggles button[title="' + view + '"]').click();
+			row(f.parent_label).should($row => {
+				expect($row.find(".dms-folder-symbol:visible")).to.have.length(1);
+				expect($row.find(".dms-folder-collage img")).to.have.length(0);
+			});
+		}
+	});
+
+	it("sorts real folder pages, retries a failed page and discards an old append after leaving the folder", () => {
+		const f = data();
+		cy.viewport(1100, 700);
+		enter();
+		row(f.parent_label).click();
+		row(f.pages_label).click();
+		const sort = '.paperless-toolbar select[aria-label="Sort"]';
+		const titles = "[data-dms-open-folder]";
+		for (const [order, first] of [
+			["title_desc", "Page 27"], ["title_asc", "Page 00"], ["modified_asc", "Page 00"],
+			["modified_desc", "Page 27"], ["creation_desc", "Page 27"], ["document_code_asc", "Page 00"],
+		]) {
+			expandDesktopSearch();
+			cy.get(sort).select(order);
+			cy.get(titles).first().should("have.text", first);
+		}
+		const more = "[data-dms-load-more]";
+		let attempts = 0;
+		let release;
+		const gate = new Cypress.Promise(resolve => { release = resolve; });
+		cy.intercept({ method: "GET", pathname: listing }, req => {
+			const filters = JSON.parse(req.query.filters);
+			if (filters.folder !== f.pages || Number(req.query.start) !== 25) return;
+			++attempts;
+			if (attempts === 1) {
+				req.alias = "failedFolderPage";
+				req.reply({ statusCode: 500, body: {} });
+			} else if (attempts === 2) {
+				req.alias = "retriedFolderPage";
+				req.continue();
+			} else {
+				req.alias = "lateFolderPage";
+				req.continue(() => gate);
+			}
+		});
+		cy.get(more).click();
+		cy.wait("@failedFolderPage");
+		cy.get(".paperless-pagination [role=status]").should("be.visible");
+		cy.get(titles).should("have.length", 25);
+		cy.get(more).click();
+		cy.wait("@retriedFolderPage");
+		cy.get(titles).should("have.length", 28).last().should("have.text", "Page 27");
+
+		cy.get(trail + " [data-folder-up]").click();
+		row(f.pages_label).click();
+		cy.get(titles).should("have.length", 25);
+		cy.get(more).click();
+		cy.get(more).should("have.attr", "aria-busy", "true");
+		cy.get(trail + " [data-folder-up]").click();
+		row(f.child_label).should("be.visible");
+		cy.then(release);
+		cy.wait("@lateFolderPage");
+		cy.get(trail).should("contain.text", f.parent_label).and("not.contain.text", f.pages_label);
+		cy.contains(titles, /^Page 27$/).should("not.exist");
+	});
+});

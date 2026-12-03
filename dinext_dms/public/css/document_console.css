@@ -730,3 +730,183 @@
 		max-width: 100%;
 	}
 }
+
+.paperless-toolbar > .dms-folder-toggle[aria-pressed="true"] {
+    background: var(--pc-primary-faded);
+    border-color: var(--pc-primary);
+    color: var(--pc-primary-dark);
+}
+
+@media (min-width: 993px) {
+    .paperless-toolbar > .dms-folder-toggle,
+    .paperless-toolbar > .dms-new-folder {
+        order: 2;
+        margin-block-start: 6px;
+    }
+}
+
+.dms-folder-trail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-block-end: var(--margin-sm);
+    color: var(--text-muted);
+}
+
+.dms-folder-trail button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.dms-folder-trail button[aria-current="page"] {
+    color: var(--text-color);
+    font-weight: 600;
+}
+
+.paperless-app .dms-folder-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.paperless-grid .dms-folder-item {
+    justify-content: center;
+}
+
+.paperless-app .dms-folder-title {
+    color: var(--pc-text);
+    padding: 2px;
+    border: 0;
+    background: transparent;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    text-align: inherit;
+}
+
+.paperless-app .dms-folder-title:focus-visible,
+.paperless-app .dms-folder-more:focus-visible,
+.dms-folder-menu .dropdown-item:focus-visible {
+    outline: 2px solid var(--pc-primary, var(--primary));
+    outline-offset: 1px;
+}
+
+.paperless-app .dms-folder-more {
+    display: inline-grid;
+    place-items: center;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+}
+
+.paperless-card .dms-folder-more {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 8px;
+}
+
+.paperless-app .dms-folder-path {
+    display: block;
+    flex-basis: 100%;
+    max-width: 100%;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+}
+
+/* The provider's row extension supplies the folder title, icon and controls. */
+.paperless-card:has(.dms-folder-item) > .doc-title,
+.paperless-large-card:has(.dms-folder-item) :is(.doc-title, .doc-meta-row),
+.paperless-list tr:has(.dms-folder-item) td:has(> .dms-folder-item) > strong,
+.paperless-app :is(.doc-icon-wrapper, .list-icon):has(.dms-folder-art) > .doc-type-icon {
+    display: none;
+}
+
+.paperless-app :is(.doc-icon-wrapper, .list-icon):has(.dms-folder-art) {
+    color: var(--text-on-yellow);
+    background: var(--bg-yellow);
+}
+
+.paperless-grid .doc-icon-wrapper:has(.dms-folder-collage) {
+    width: 116px;
+    height: 108px;
+    max-width: 100%;
+    background: transparent;
+}
+
+.dms-folder-art {
+    display: inline-grid;
+    position: relative;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+}
+
+.dms-folder-art:has(.dms-folder-collage) .dms-folder-symbol {
+    position: absolute;
+    inset-inline-end: -3px;
+    inset-block-end: -3px;
+    z-index: 1;
+    padding: 3px;
+    border-radius: var(--border-radius-sm);
+    background: var(--bg-yellow);
+    font-size: var(--text-base);
+}
+
+.paperless-large-card .doc-icon-wrapper:has(.dms-folder-collage),
+.paperless-list .list-icon:has(.dms-folder-collage) {
+    background: transparent;
+}
+
+:is(.paperless-large-card, .paperless-list) .dms-folder-art:has(.dms-folder-collage) .dms-folder-symbol {
+    inset-inline-end: -2px;
+    inset-block-end: -2px;
+    padding: 1px;
+    font-size: 10px;
+}
+
+.dms-folder-collage {
+    display: grid;
+    grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    width: 100%;
+    height: 100%;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    overflow: hidden;
+    background-color: var(--subtle-fg);
+}
+
+.dms-folder-collage img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.dms-folder-menu.dropdown-menu {
+    position: fixed;
+    z-index: 1060;
+    min-width: 10rem;
+    max-width: min(18rem, calc(100vw - 8px));
+    margin: 0;
+}
+
+.dms-folder-menu .dropdown-header {
+    display: grid;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+    .paperless-app .dms-folder-more,
+    .dms-folder-menu .dropdown-item {
+        min-height: 44px;
+    }
+
+    .paperless-app .dms-folder-more {
+        min-width: 44px;
+    }
+}

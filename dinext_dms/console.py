@@ -103,13 +103,27 @@ def _filters(value):
         "categories": _names(filters.get("categories")),
         "tags": _names(filters.get("tags")),
     }
+    folder_mode = filters.get("folder_mode", False)
+    folder = filters.get("folder", "")
+    if not isinstance(folder_mode, bool) or not isinstance(folder, str) or len(folder) > 140:
+        frappe.throw(_("Invalid document filters."))
+    if folder_mode:
+        selected.update(folder_mode=True, folder=folder)
     sidebar_width = filters.get("sidebar_width")
     if type(sidebar_width) in (int, float) and 0.3 <= sidebar_width <= 0.7:
         selected["sidebar_width"] = sidebar_width
     return selected
 
 
-def _available(filters, tag_options, *, can_use=True):
+def _available(filters, tag_options, *, can_use=True, tree=None):
+    if filters.get("folder_mode"):
+        if not can_use:
+            return False
+        if filters["folder"]:
+            from dinext_dms.folders import FolderTree
+
+            if filters["folder"] not in (tree or FolderTree()).visible:
+                return False
     user = frappe.session.user
     user_roles = roles(user)
     return (
@@ -240,8 +254,16 @@ def _search_page(filters, *, start=0, semantic=False, cursor=None):
     selected = _filters(filters)
     can_use = _can_use_console()
     tag_options = _tag_options() if can_use else []
-    if not _available(selected, tag_options, can_use=can_use):
-        return {"items": [], "next": None, "unavailable": True}
+    browser = None
+    if can_use and selected.get("folder_mode"):
+        from dinext_dms.folder_catalog import FolderBrowser
+
+        browser = FolderBrowser(selected)
+    if not _available(selected, tag_options, can_use=can_use, tree=browser.tree if browser else None):
+        response = {"items": [], "next": None, "unavailable": True}
+        if browser and browser.folder and browser.folder not in browser.tree.visible:
+            response["folder_unavailable"] = True
+        return response
     if semantic and (selected["scope"] == "working" or selected["processing_errors"] or selected["my_approvals"]):
         frappe.throw(_("Semantic search is available for effective documents."))
 
@@ -258,8 +280,8 @@ def _search_page(filters, *, start=0, semantic=False, cursor=None):
         if any(char.isdigit() for char in query):
             semantic = False
     if semantic and not revision and not catalog.DOCUMENT_ID.fullmatch(query):
-        return _semantic_page(selected, tag_options)
-    return _catalog_page(selected, tag_options, start, revision, cursor=cursor)
+        return _semantic_page(selected, tag_options, start=start, browser=browser)
+    return _catalog_page(selected, tag_options, start, revision, cursor=cursor, browser=browser)
 
 
 def _page_key(filters, start):
@@ -279,32 +301,46 @@ def _scan_position(token, filters, start):
     return 0
 
 
-def _catalog_page(selected, tag_options, start, revision, *, cursor=None):
+def _catalog_parameters(selected, revision=None):
+    return {
+        key: selected[key] for key in (
+            "scope", "processing_errors", "my_approvals", "sort_by", "query", "categories", "tags", "related_records",
+        )
+    } | {"include_action_revision": True, "exact_revision": revision}
+
+
+def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browser=None):
     start = max(0, min(cint(start), 100000))
     # The opaque continuation contains an internal row offset, which may include
     # records outside the user's access. Older callers can still use visible offsets.
     scan_start = _scan_position(cursor, selected, start) if cursor is not None and frappe.conf.encryption_key else None
-    result = catalog.list_documents(
-        scope=selected["scope"],
-        processing_errors=selected["processing_errors"],
-        my_approvals=selected["my_approvals"],
-        include_action_revision=True,
-        sort_by=selected["sort_by"],
-        query=selected["query"],
-        exact_revision=revision,
-        categories=selected["categories"],
-        tags=selected["tags"],
-        related_records=selected["related_records"],
-        start=start,
-        scan_start=scan_start,
-    )
-    tags = _with_tags((item["document"] for item in result["items"]), tag_options)
-    for item in result["items"]:
+    params = _catalog_parameters(selected, revision)
+    folders = browser.folder_rows() if browser else []
+    stop = start + catalog.PAGE_SIZE
+    prefix = browser.display_folders(folders[start:stop], params) if browser else []
+    remaining = catalog.PAGE_SIZE - len(prefix)
+    result = {"items": [], "next": None}
+    if stop >= len(folders):
+        result = catalog.list_documents(
+            **params, start=max(0, start - len(folders)), scan_start=scan_start, page_size=max(1, remaining),
+            physical_folders=browser.physical_scope() if browser else None, with_folder=bool(browser),
+        )
+    more = stop < len(folders) or result["next"] is not None or (not remaining and bool(result["items"]))
+    rows = result["items"] if remaining else []
+    if browser:
+        browser.decorate_documents(rows)
+    tags = _with_tags((item["document"] for item in rows), tag_options)
+    for item in rows:
         item["tags"] = tags[item["document"]]
-    _add_file_metadata(result["items"])
-    if (next_scan := result.pop("next_scan", None)) is not None:
-        result["next_cursor"] = encrypt(f"{next_scan}:{_page_key(selected, result['next'])}")
-    return result
+    _add_file_metadata(rows)
+    items = prefix + rows
+    next_start = start + len(items) if more else None
+    response = {"items": items, "next": next_start}
+    if remaining and next_start is not None and result.get("next_scan") is not None:
+        response["next_cursor"] = encrypt(f"{result['next_scan']}:{_page_key(selected, next_start)}")
+    if browser:
+        response.update(browser.metadata())
+    return response
 
 
 def _workflow_actions(transitions, user_roles):
@@ -329,26 +365,37 @@ def _workflow_actions(transitions, user_roles):
     ]
 
 
-def _semantic_page(selected, tag_options):
+def _semantic_page(selected, tag_options, *, start=0, browser=None):
     from dinext_dms.semantic import search
 
     hits = search(selected["query"], filters=selected, limit=25)
-    if hits.get("status") == "unconfigured":
-        return {"items": [], "next": None, "notice": _("Configure Yandex Cloud AI Studio for document search and chat.")}
+    notice = _("Configure Yandex Cloud AI Studio for document search and chat.") if hits.get("status") == "unconfigured" else None
+    physical_scope = None
+    if browser:
+        # Semantic retrieval can outlive a permission or folder change.
+        from dinext_dms.folder_catalog import FolderBrowser
+
+        browser = FolderBrowser(selected)
+        if browser.folder and browser.folder not in browser.tree.visible:
+            return {"items": [], "next": None, "unavailable": True, "folder_unavailable": True}
+        physical_scope = browser.physical_scope()
 
     user = frappe.session.user
     items = []
     parents = {}
-    for hit in hits["results"]:
+    for hit in hits.get("results", []):
         parent = frappe.get_doc(c.DOCUMENT, hit["document"])
         if parent.get(c.EFFECTIVE) != hit["revision"] or not document_allowed(parent, user):
             continue
         record = frappe.get_doc(c.REVISION, hit["revision"])
         if not revision_allowed(record, user, parent=parent):
             continue
+        if physical_scope is not None and (record.folder or "") not in physical_scope:
+            continue
         parents[parent.name] = parent
         items.append({
             **catalog.revision_view(record),
+            **({"physical_folder": record.folder} if browser else {}),
             "company": parent.get(c.COMPANY),
             "category": parent.category,
         })
@@ -358,7 +405,20 @@ def _semantic_page(selected, tag_options):
     for item in items:
         item["tags"] = tags[item["document"]]
     _add_file_metadata(items)
-    return {"items": items, "next": None}
+    result = {"items": items, "next": None}
+    if browser:
+        browser.sort_semantic_matches(items)
+        browser.decorate_documents(items)
+        folders = browser.folder_rows()
+        start = max(0, cint(start))
+        stop = start + catalog.PAGE_SIZE
+        prefix = browser.display_folders(folders[start:stop], _catalog_parameters(selected))
+        result.update(browser.metadata())
+        result["items"] = prefix + items[max(0, start - len(folders)):max(0, stop - len(folders))]
+        result["next"] = stop if len(folders) + len(items) > stop else None
+    if notice:
+        result["notice"] = notice
+    return result
 
 
 @frappe.whitelist(methods=["GET"])
@@ -537,12 +597,33 @@ def _stored_filters(value):
     return None
 
 
+def rename_saved_folder(old, new, creation):
+    """Keep the native File identity in Dinext views when File Manager renames or moves a folder."""
+    views = frappe.get_all(
+        VIEW, filters={"name": ("like", VIEW_PREFIX + "%"), "filters_json": ("like", "%folder_creation%")},
+        fields=["name", "filters_json"], order_by="name",
+    )
+    def matches(value):
+        stored = _stored_filters(value)
+        return stored if (stored and stored.get("folder") == old and stored.get("folder_creation") == str(creation)) else None
+
+    for view in views:
+        if matches(view.filters_json):
+            # A concurrent save may have selected another folder while this rename was waiting.
+            value = frappe.db.get_value(VIEW, view.name, "filters_json", for_update=True)
+            if stored := matches(value):
+                stored["folder"] = new
+                frappe.db.set_value(VIEW, view.name, "filters_json", json.dumps(stored, ensure_ascii=False),
+                                    update_modified=False)
+
+
 @frappe.whitelist(methods=["GET"])
 def list_saved_views():
     if not _can_use_console():
         return []
     tag_options = _tag_options()
     saved = []
+    tree = None
     for row in frappe.get_all(
         VIEW,
         filters={"user": frappe.session.user, "name": ("like", VIEW_PREFIX + "%")},
@@ -551,11 +632,21 @@ def list_saved_views():
     ):
         if stored := _stored_filters(row.filters_json):
             filters = _filters(stored)
+            folder = filters.get("folder")
+            if folder and tree is None:
+                from dinext_dms.folders import FolderTree
+
+                tree = FolderTree()
+            row_folder = tree.visible.get(folder) if folder else None
+            folder_unavailable = bool(folder and (not row_folder or (
+                stored.get("folder_creation") and stored["folder_creation"] != str(row_folder.creation)
+            )))
             saved.append(
                 {
                     "name": row.name,
                     "view_name": row.view_name,
-                    "filters": filters if _available(filters, tag_options) else None,
+                    "filters": filters if not folder_unavailable and _available(filters, tag_options, tree=tree) else None,
+                    **({"folder_unavailable": True} if folder_unavailable else {}),
                 }
             )
     return saved
@@ -568,7 +659,12 @@ def save_saved_view(view_name: str, filters):
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid view name."))
     values = _filters(filters)
-    if not _available(values, _tag_options()):
+    tree = None
+    if values.get("folder"):
+        from dinext_dms.folders import FolderTree
+
+        tree = FolderTree()
+    if not _available(values, _tag_options(), tree=tree):
         frappe.throw(_("One or more saved filters are unavailable."))
 
     name = VIEW_PREFIX + fingerprint([user, title.casefold()])
@@ -582,7 +678,8 @@ def save_saved_view(view_name: str, filters):
     doc = frappe.get_doc(VIEW, name, for_update=True) if previous else frappe.new_doc(VIEW)
     doc.user = user
     doc.view_name = title
-    doc.filters_json = json.dumps({**VIEW_SCHEMA, **values}, ensure_ascii=False)
+    identity = {"folder_creation": str(tree.visible[values["folder"]].creation)} if tree else {}
+    doc.filters_json = json.dumps({**VIEW_SCHEMA, **values, **identity}, ensure_ascii=False)
     if previous:
         doc.save(ignore_permissions=True)
     else:

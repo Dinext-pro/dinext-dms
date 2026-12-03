@@ -11,8 +11,14 @@ from xml.etree import ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
+FOLDER_SUITES = {
+    "Folder browsing in the native DMS console": "folder_catalog",
+    "Folder and document actions in the native DMS console": "folder_actions",
+    "Folder views and delegated access in the native DMS console": "folder_views",
+}
 BROWSER = {
     "Installed Document providers": "installed_providers",
+    **FOLDER_SUITES,
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
@@ -27,7 +33,7 @@ PARAMETERIZED_TITLES = {
     "assigned_approvers": {f"keeps edits across tabs after a conflict on {width}px {theme} Desk"
                            for width, theme in ((1440, "light"), (390, "dark"))},
 }
-STAGES = ("fixtures", "catalog", "assigned-approvers", "release", "cleanup")
+STAGES = ("fixtures", "catalog", "folders", "assigned-approvers", "release", "cleanup")
 OPERATIONS = ("request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should")
 EVIDENCE = ("source-original", "restored-original", "source-history", "restored-history", "recovery", "resumed",
             "concurrent", "activation-race")
@@ -111,14 +117,27 @@ def write_junit(paths, output, kind):
     return suite
 
 
+def folder_case_titles(spec):
+    path = ROOT / "cypress/e2e" / (spec + ".cy.js")
+    return re.findall(r'^\s+it\("([^"\n]+)",', source(path), re.MULTILINE)
+
+
 def check_browser(raw, output):
     suite = write_junit(sorted(raw.glob("browser-*.xml")), output, "browser")
     missing = BROWSER.keys() - {case.get("classname") for case in suite}
     if missing:
         print("Missing browser suites: " + ", ".join(sorted(missing)))
+    incomplete = []
+    for group, spec in FOLDER_SUITES.items():
+        expected = folder_case_titles(spec)
+        actual = [case.get("name") for case in suite if case.get("classname") == group]
+        if not expected or sorted(expected) != sorted(actual):
+            incomplete.append(group)
+    if incomplete:
+        print("Incomplete or repeated folder cases: " + ", ".join(incomplete))
     print(f"{len(suite)} browser tests, {suite.get('failures')} failed, "
           f"{suite.get('errors')} errors, {suite.get('skipped')} skipped")
-    return bool(missing or any(len(case) for case in suite))
+    return bool(missing or incomplete or any(len(case) for case in suite))
 
 
 def publish(raw, destination):

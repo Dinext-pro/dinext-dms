@@ -4,7 +4,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Coalesce
+from frappe.query_builder.functions import Coalesce, Lower
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
@@ -449,7 +449,7 @@ def add_page_actions(items, parents):
 
 
 def _ordered_candidates(filters, sort_by, revision_field, start, references, pending, *,
-                        simple_selection, include_working, selected_tags):
+                        simple_selection, include_working, selected_tags, physical_folders=None, previews_only=False):
     document = frappe.qb.DocType(c.DOCUMENT)
     candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters)
     candidates = candidates.where(Coalesce(document.is_deleted, 0) == 0).limit(100).offset(start)
@@ -466,7 +466,7 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
         field, direction = DOCUMENT_ORDERS[sort_by]
         order = frappe.qb.asc if direction == "asc" else frappe.qb.desc
         candidates = candidates.orderby(document[field], document.name, order=order)
-        if not simple_selection:
+        if not simple_selection and physical_folders is None and not previews_only:
             return [(name, None) for (name,) in candidates.run()]
 
     revision = frappe.qb.DocType(c.REVISION)
@@ -487,6 +487,23 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
             if unpinned:
                 chosen |= default_revision & document.name.isin(unpinned)
     candidates = candidates.select(revision.name).join(revision).on(revision.document == document.name).where(chosen)
+    if physical_folders is not None:
+        names = [name for name in physical_folders if name]
+        condition = revision.folder.isin(names) if names else None
+        if "" in physical_folders:
+            at_root = revision.folder.isnull() | (revision.folder == "")
+            condition = at_root if condition is None else condition | at_root
+        if condition is None:
+            return []
+        candidates = candidates.where(condition)
+    if previews_only:
+        version = frappe.qb.DocType(c.VERSION)
+        candidates = candidates.join(version).on(
+            (version.name == revision.source_version_id) & (version.document == revision.document)
+            & (version.original_id == revision.original_file)
+        ).where((Coalesce(version.preview_checksum, "") != "") | Lower(version.file_name).like("%.pdf"))
+    if sort_by in DOCUMENT_ORDERS and not simple_selection:
+        candidates = candidates.orderby(revision.name)
     if sort_by in REVISION_ORDERS:
         field, direction = REVISION_ORDERS[sort_by]
         candidates = (
@@ -520,6 +537,9 @@ def list_documents(
     exact_revision=None,
     page_size=None,
     scan_start=None,
+    physical_folders=None,
+    with_folder=False,
+    previews_only=False,
 ):
     page_size = page_size or PAGE_SIZE
     if scope not in SCOPES or sort_by not in SORT_OPTIONS:
@@ -611,6 +631,7 @@ def list_documents(
     while rows := _ordered_candidates(
         filters, sort_by, revision_field, cursor, references, pending, simple_selection=simple_selection,
         include_working=include_working, selected_tags=selected_tags,
+        physical_folders=physical_folders, previews_only=previews_only,
     ):
         matching_revisions = None
         if needle and simple_selection:
@@ -676,6 +697,7 @@ def list_documents(
                 results.append(
                     {
                         **revision_view(record),
+                        **({"physical_folder": record.folder} if with_folder else {}),
                         **(
                             {"action_revision": assigned[0].name, "action_revisions": assigned}
                             if include_action_revision and assigned else {}

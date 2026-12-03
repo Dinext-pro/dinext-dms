@@ -750,3 +750,33 @@ Rebuild Dinext Document Index,Перестроить индекс докумен
 Invalid row in field {0}. Reopen the document.,Недопустимая строка в поле {0}. Откройте документ ещё раз.
 "Unsupported field condition for {0}. Use a field reference, a comparison or a named server validator.","Условие поля {0} не поддерживается. Укажите ссылку на поле, сравнение или имя серверной проверки."
 Field {0} requires an enabled Before Save Server Script named {1}.,Для поля {0} включите серверный скрипт {1} с событием Before Save.
+Is DMS,В DMS
+Folders,Папки
+Folder path,Путь к папке
+Up one folder,На уровень выше
+Folder actions,Действия с папкой
+Actions for folder {0},Действия с папкой {0}
+Folder Name,Имя папки
+New Folder,Новая папка
+Edit Folder,Изменить папку
+Move Folder,Переместить папку
+Delete Folder,Удалить папку
+Destination Folder,Папка назначения
+Leave empty to open Home.,"Оставьте поле пустым, чтобы открыть корень каталога."
+Leave empty to move to Home.,"Оставьте поле пустым, чтобы переместить папку в корень каталога."
+Delete folder {0}?,Удалить папку {0}?
+Could not update the folder. Check your access and try again.,Не удалось изменить папку. Проверьте права и повторите попытку.
+This folder is unavailable. Choose a folder to continue.,Папка недоступна. Выберите другую папку.
+Choose Folder,Выбрать папку
+Folder is unavailable.,Папка недоступна.
+Home and Attachments are protected folders.,Папки Home и Attachments защищены от изменений.
+Only an empty folder can be deleted.,Удалить можно только пустую папку.
+Enter a valid folder name.,Введите допустимое имя папки.
+Invalid folder settings.,Недопустимые параметры папки.
+Invalid folder operation.,Недопустимое действие с папкой.
+Select a destination folder.,Выберите папку назначения.
+Enter a shorter folder name.,Укажите более короткое имя папки.
+dry_run must be a JSON boolean.,Укажите для dry_run значение true или false.
+Supply a list of File names.,Укажите список идентификаторов File.
+The type of an existing File cannot be changed.,Нельзя изменить тип существующей записи File.
+Folder is unavailable for this document.,Папка недоступна для этого документа.

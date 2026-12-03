@@ -247,6 +247,38 @@ class TestArchiveTransfer(FrappeTestCase):
         self.enterContext(patch.object(p, "_package_root", return_value=Path(folder)))
         self.enterContext(patch("frappe.enqueue"))
 
+    def test_folder_is_checked_again_on_zip_download_and_import_confirmation(self):
+        from dinext_dms.folders import manage_folder
+
+        folder = manage_folder("create", title="DMS-LOCAL-DEMO ZIP " + frappe.generate_hash(length=8))["name"]
+        source = make_revision(field_values={"folder": folder})
+        register(source)
+        selection = [{"document": source.document, "revision": source.name}]
+        frappe.set_user(AUTHOR)
+        package_id = p.export_package(selection)["package_id"]
+        content = p.download_package(package_id).data
+        with ZipFile(BytesIO(content)) as zf:
+            version, = p._inspect(zf)[0]["versions"]
+            self.assertEqual(version["field_values"]["folder"], folder)
+        request = Request.from_values(method="POST", data={"file": (BytesIO(content), "folder.zip")})
+        with patch.object(frappe, "request", request):
+            reviewed = p.preview_import()["package_id"]
+        mappings = [{"document": source.document, "version": "1", "company": COMPANY, "category": ARCHIVE_CATEGORY}]
+        result = p.confirm_import(reviewed, mappings, frappe.generate_hash())
+        self.assertEqual(frappe.db.get_value(c.REVISION, result["documents"][0]["revision"], "folder"), folder)
+
+        frappe.set_user("Administrator")
+        manage_folder("update", folder, is_private=1)
+        frappe.set_user(AUTHOR)
+        with self.assertRaises(frappe.PermissionError):
+            p.download_package(package_id)
+        with self.assertRaises(frappe.PermissionError):
+            p.confirm_import(reviewed, mappings, frappe.generate_hash())
+        fresh = p.export_package(selection)["package_id"]
+        with ZipFile(BytesIO(p.download_package(fresh).data)) as zf:
+            manifest = archive.read_archive_manifest(zf)
+            self.assertNotIn(folder, json.dumps(manifest))
+
     def test_category_and_permlevel_dates_match_desk_and_invalidate_prepared_zip(self):
         from frappe.custom.doctype.property_setter.property_setter import make_property_setter
         from dinext_dms.document_fields import FIELD_RULES, managed_payload

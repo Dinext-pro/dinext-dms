@@ -22,7 +22,7 @@ from dinext_dms.access import (
     target_company,
     target_permission,
 )
-from dinext_dms.attachment_sources import find_registration, local_attachment
+from dinext_dms.attachment_sources import attached_document, find_registration, local_attachment
 from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
 
 
@@ -68,22 +68,9 @@ def _native_links(target, user):
 def _file_documents(file):
     if file.is_folder:
         return
-    if file.attached_to_doctype == c.DOCUMENT and file.attached_to_name:
-        yield file.attached_to_name, None
-    elif file.attached_to_doctype == "Document Version":
-        row = frappe.db.get_value(
-            "Document Version", {"name": file.attached_to_name, "parenttype": c.DOCUMENT, "parentfield": "versions"},
-            ["name", "parent", "attachment", "preview_attachment"], as_dict=True,
-        )
-        if row and file.file_url and file.file_url in {row.attachment, row.preview_attachment}:
-            yield row.parent, row.name
-    elif file.attached_to_doctype in {c.REVISION, c.VERSION}:
-        filters = (
-            {"name": file.attached_to_name} if file.attached_to_doctype == c.REVISION
-            else {"source_version_id": file.attached_to_name}
-        )
-        if row := frappe.db.get_value(c.REVISION, filters, ["document", "name"]):
-            yield row
+    attachment = attached_document(file)
+    if attachment and (file.attached_to_doctype != c.VERSION or attachment[1]):
+        yield attachment
 
     if local_attachment(file) and (mapping := find_registration(file)):
         yield mapping.document, mapping.name

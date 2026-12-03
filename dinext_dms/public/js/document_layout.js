@@ -24,6 +24,10 @@
 			const field = { ...df, parent: doctype };
 			if (rule?.show || df.fieldname === "custom_dinext_approvers_tab") field.hidden = 0;
 			if (rule?.required) field.reqd = 1;
+			if (editing && payload.provider === "dinext_dms" && df.fieldname === "folder") {
+				field.only_select = 1;
+				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery });
+			}
 			if (!editing || !writable.has(df.fieldname)) field.read_only = 1;
 			if (withPreview && df.fieldname === "status") {
 				field.formatter = value => {

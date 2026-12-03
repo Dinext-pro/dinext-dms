@@ -19,6 +19,7 @@
   "company",
   "category",
   "document",
+  "folder",
   "primary_doctype",
   "primary_name",
   "primary_creation",
@@ -144,6 +145,18 @@
    "reqd": 1,
    "hidden": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "folder",
+   "label": "Folder",
+   "fieldtype": "Link",
+   "options": "File",
+   "permlevel": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "allow_on_submit": 1,
+   "search_index": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "primary_doctype",

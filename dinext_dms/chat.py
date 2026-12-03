@@ -43,36 +43,41 @@ def _owned(session, *, lock=False):
     return row
 
 
-def _live_pin(pinned):
-    current = semantic.binding(pinned["document"], pinned["revision"], effective=False)
+def _live_pin(pinned, physical=None):
+    current = semantic.binding(pinned["document"], pinned["revision"], effective=False, physical_folders=physical)
     return current if current and current["sha"] == pinned["sha"] else None
 
 
-def _session_view(doc):
+def _session_view(doc, physical=None):
     scope = _read(doc.scope_data)
     pinned = scope.get("pinned")
     filters = scope["filters"].copy()
+    if physical is None:
+        physical = semantic.folder_scope(filters)
+    if physical == set():
+        return None
     if pinned:
-        if not _live_pin(pinned):
+        if not _live_pin(pinned, physical):
             return None
         filters["revision"] = pinned["revision"]
     if not related_records_allowed(parse_related_records(filters), frappe.session.user):
         return None
     title = _("New conversation")
-    if scope.get("title") and all(semantic.readable(src) for src in scope["title_sources"]):
+    if scope.get("title") and all(semantic.readable(src, physical) for src in scope["title_sources"]):
         title = scope["title"]
     elif scope.get("title_question"):
         first = frappe.db.get_value(MESSAGE, {"name": scope["title_question"], "session": doc.name}, "payload")
         if first:
             body = _read(first)
-            if all(semantic.readable(src) for src in body["sources"]):
+            if all(semantic.readable(src, physical) for src in body["sources"]):
                 title = body["text"][:80]
+    filters.pop("folder_creation", None)
     return {"name": doc.name, "title": title, "filters_json": json.dumps(filters),
             "last_message_at": doc.modified}
 
 
-def _visible_session(doc):
-    view = _session_view(doc)
+def _visible_session(doc, physical=None):
+    view = _session_view(doc, physical)
     if view is None:
         frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
     return view
@@ -81,16 +86,17 @@ def _visible_session(doc):
 @frappe.whitelist(methods=["POST"])
 def open_session(document: str | None = None, revision: str | None = None, filters=None):
     _user()
+    filters = semantic.parse_filters(filters)
+    physical = semantic.folder_scope(filters, remember=True)
+    if physical == set() or not related_records_allowed(filters["related_records"], frappe.session.user):
+        frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
     pinned = None
     if document or revision:
         if not document or not revision:
             frappe.throw(_("Select a document and its revision."))
-        pinned = semantic.binding(document, revision, effective=False)
+        pinned = semantic.binding(document, revision, effective=False, physical_folders=physical)
         if not pinned:
             frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
-    filters = semantic.parse_filters(filters)
-    if not related_records_allowed(filters["related_records"], frappe.session.user):
-        frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
     doc = frappe.get_doc({"doctype": SESSION, "title": _("New conversation"),
                           "scope_data": _private({"filters": filters, "pinned": pinned})})
     doc.insert(ignore_permissions=True)
@@ -104,14 +110,14 @@ def list_sessions():
     return [view for row in rows if (view := _session_view(row))]
 
 
-def _view(row):
+def _view(row, physical=None):
     result = {"name": row.name, "role": row.role, "status": row.status, "content": "", "references": []}
     if row.status == "Failed":
         result["error_message"] = _("Generation failed. Check the configured model.")
     if row.status != "Completed":
         return result
     body = _read(row.payload)
-    if not all(semantic.readable(source) for source in body["sources"]):
+    if not all(semantic.readable(source, physical) for source in body["sources"]):
         return None
     return {**result, "content": body["text"], "references": body.get("references", [])}
 
@@ -125,8 +131,9 @@ def _rows(session, *, limit, descending=False):
 @frappe.whitelist()
 def get_session(session: str):
     doc = _owned(session)
-    return {"session": _visible_session(doc),
-            "messages": [view for row in reversed(_rows(session, limit=500, descending=True)) if (view := _view(row))]}
+    physical = semantic.folder_scope(_read(doc.scope_data)["filters"])
+    return {"session": _visible_session(doc, physical),
+            "messages": [view for row in reversed(_rows(session, limit=500, descending=True)) if (view := _view(row, physical))]}
 
 
 @frappe.whitelist()
@@ -134,9 +141,11 @@ def get_message(message: str):
     row = frappe.db.get_value(MESSAGE, message, ["name", "session", "role", "status", "payload"], as_dict=True)
     if not row:
         frappe.throw(_("Message is unavailable."), frappe.PermissionError)
-    _visible_session(_owned(row.session))
+    doc = _owned(row.session)
+    physical = semantic.folder_scope(_read(doc.scope_data)["filters"])
+    _visible_session(doc, physical)
     # The native poller can clear a previously visible message after revocation.
-    return _view(row) or {"name": row.name, "role": row.role, "status": "Cancelled", "content": "", "references": []}
+    return _view(row, physical) or {"name": row.name, "role": row.role, "status": "Cancelled", "content": "", "references": []}
 
 
 def _active(session):
@@ -166,10 +175,11 @@ def ask_question(session: str, query: str):
             frappe.throw(_("A response is already being generated."))
         frappe.db.set_value(MESSAGE, active.name, "status", "Failed")
     scope = _read(doc.scope_data)
-    _visible_session(doc)
-    previous_sources = _history(session, None)[1]
+    physical = semantic.folder_scope(scope["filters"])
+    _visible_session(doc, physical)
+    previous_sources = _history(session, None, physical)[1]
     if scope.get("pinned"):
-        pinned = _live_pin(scope["pinned"])
+        pinned = _live_pin(scope["pinned"], physical)
         if not pinned:
             frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
         previous_sources.append(pinned)
@@ -193,13 +203,13 @@ def _sources(rows):
     return list(unique.values())
 
 
-def _history(session, question_message):
+def _history(session, question_message, physical=None):
     history, sources = [], []
     for row in reversed(_rows(session, limit=8, descending=True)):
         if row.name == question_message or row.status != "Completed" or not row.payload:
             continue
         body = _read(row.payload)
-        if all(semantic.readable(source) for source in body["sources"]):
+        if all(semantic.readable(source, physical) for source in body["sources"]):
             history.append(frappe._dict(role=row.role, content=body["text"]))
             sources.extend(body["sources"])
     return history, sources
@@ -225,26 +235,28 @@ def generate_answer(message, question_message, user):
         _fresh(user)
         config = get_config()
         body = _read(question.payload)
-        if not all(semantic.readable(source) for source in body["sources"]):
+        scope = _read(doc.scope_data)
+        physical = semantic.folder_scope(scope["filters"])
+        if physical == set() or not all(semantic.readable(source, physical) for source in body["sources"]):
             _finish(message, "Cancelled")
             return
         query = body["text"]
-        scope = _read(doc.scope_data)
         limit = min(config.top_k, max(1, (config.context_size - 1500) // config.chunk_size))
-        pinned = _live_pin(scope["pinned"]) if scope["pinned"] else None
+        pinned = _live_pin(scope["pinned"], physical) if scope["pinned"] else None
         if scope["pinned"] and not pinned:
             _finish(message, "Cancelled")
             return
         chunks = semantic.retrieve(query, scope["filters"], pinned=pinned, limit=limit,
                                    question_sources=body["sources"])
         _fresh(user)
-        history, previous_sources = _history(doc.name, question_message)
+        history, previous_sources = _history(doc.name, question_message, semantic.folder_scope(scope["filters"]))
         sources = _sources([*body["sources"], *previous_sources, *chunks])
         # A question/title can quote a document, just like the answer.
         frappe.db.set_value(MESSAGE, question_message, "payload", _private({"text": query, "sources": sources}))
         _fresh(user)
         references = [semantic.reference(chunk) for chunk in chunks]
-        if (not _session_view(_owned(doc.name)) or not all(semantic.readable(source) for source in sources)
+        physical = semantic.folder_scope(scope["filters"])
+        if (not _session_view(_owned(doc.name), physical) or not all(semantic.readable(source, physical) for source in sources)
                 or frappe.db.get_value(MESSAGE, message, "status") != "Processing"):
             _finish(message, "Cancelled")
             return
@@ -261,7 +273,8 @@ def generate_answer(message, question_message, user):
             answer = _("The available documents contain no evidence for this question.")
             citations = []
         _fresh(user)
-        if _session_view(_owned(doc.name)) and all(semantic.readable(source) for source in sources):
+        physical = semantic.folder_scope(scope["filters"])
+        if _session_view(_owned(doc.name), physical) and all(semantic.readable(source, physical) for source in sources):
             _finish(message, "Completed", {"text": answer, "sources": sources, "references": citations})
         else:
             _finish(message, "Cancelled")
@@ -296,12 +309,13 @@ def rename_session(session: str, title: str):
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid conversation title."))
     scope = _read(doc.scope_data)
-    pinned = _live_pin(scope["pinned"]) if scope["pinned"] else None
+    physical = semantic.folder_scope(scope["filters"])
+    pinned = _live_pin(scope["pinned"], physical) if scope["pinned"] else None
     sources = [pinned] if pinned else []
     for row in _rows(session, limit=500, descending=True):
         if row.status == "Completed" and row.payload:
             body = _read(row.payload)
-            if all(semantic.readable(src) for src in body["sources"]):
+            if all(semantic.readable(src, physical) for src in body["sources"]):
                 sources.extend(body["sources"])
     scope.update(title=title, title_sources=_sources(sources))
     frappe.db.set_value(SESSION, session, "scope_data", _private(scope))

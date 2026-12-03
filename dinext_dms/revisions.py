@@ -62,7 +62,12 @@ def snapshot_fields(revision):
 
 def revision_fields(revision):
     """Return the displayed values without changing the evidence of approval."""
-    return {**snapshot_fields(revision), **_current_field_values(revision)}
+    fields = {**snapshot_fields(revision), **_current_field_values(revision)}
+    if "folder" in fields:
+        # The immutable snapshot records the path at approval. The native Link
+        # follows File rename/move, including when this revision is historical.
+        fields["folder"] = revision.get("folder") or fields["folder"]
+    return fields
 
 
 def _current_field_values(revision):
@@ -84,9 +89,14 @@ def save_current_fields(parent, revision, fields):
     if not can_edit_current_fields(parent, revision):
         frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
 
+    if "folder" in fields:
+        revision.folder = fields["folder"] or None
     revision.current_field_values = canonical_json({**_current_field_values(revision), **fields})
     with allow_revision_write(mode="current_fields"):
         revision.save(ignore_permissions=True)
+    if "folder" in fields:
+        parent.folder = revision.folder
+        frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
     revision.add_comment("Info", _("Updated fields in the current revision."))
 
     if "ocr_content" in fields:
@@ -99,12 +109,15 @@ def save_current_fields(parent, revision, fields):
 def guard_current_fields(revision):
     """Protect the field even through the native update-after-submit entry point."""
     before = revision.get_doc_before_save()
+    if before and revision.get("folder") != before.get("folder") and _WRITE.get() not in {"current_fields", "draft"}:
+        frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     previous = before.get("current_field_values") if before else None
     if (revision.get("current_field_values") or "") != (previous or "") and _WRITE.get() != "current_fields":
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
 
 
 def write_snapshot(parent, revision, fields):
+    revision.folder = fields.get("folder") or None
     metadata = snapshot(
         parent, title=revision.title, number=revision.document_number or "",
         original_sha256=revision.original_sha256, fields=fields,
@@ -190,6 +203,7 @@ def validate_revision(revision):
 
     outcome_process = release.guard_release_fields(revision, old, finalizing, _WRITE.get())
     if not old:
+        revision.folder = snapshot_fields(revision).get("folder") or None
         if revision.workflow_state != c.DRAFT or revision.sealed_at or revision.docstatus:
             frappe.throw(_("A new revision must start as a draft."))
         approver_selection.sync_draft(revision)
@@ -368,6 +382,7 @@ def standard_submit(revision):
 
     # A native form omits these restricted fields. Use the locked revision.
     revision.metadata_snapshot = source.metadata_snapshot
+    revision.folder = source.folder
     revision.set(c.APPROVAL_ASSIGNEES, [row.as_dict() for row in source.get(c.APPROVAL_ASSIGNEES) or ()])
     prepare_confirmation(revision)
     if revision.publication_status == c.AWAITING_EFFECTIVE_DATE:
@@ -385,3 +400,39 @@ def require_workflow_editor(parent, revision):
     require_document(parent, "edit")
     if actor != "Administrator" and actor != revision.owner:
         frappe.throw(_("Only the author can submit this revision."), frappe.PermissionError)
+
+
+def backfill_revision_folders(apply=False, document=None):
+    """Preview or initialize the folder Link on editions saved before it existed."""
+    from frappe.utils import cint
+
+    frappe.only_for("System Manager")
+    apply = bool(cint(apply))
+    report = {"scanned": 0, "pending": 0, "missing_folders": 0, "updated": 0}
+    scope = {"document": document} if document else {}
+    after = ""
+    while rows := frappe.get_all(
+        c.REVISION, filters={**scope, "name": [">", after], "folder": ["is", "not set"]},
+        fields=["name", "metadata_snapshot", "current_field_values"], order_by="name", limit=200,
+    ):
+        after = rows[-1].name
+        report["scanned"] += len(rows)
+        for row in rows:
+            historical = {**snapshot_fields(row), **_current_field_values(row)}.get("folder")
+            if not historical:
+                continue
+            if apply:
+                current = frappe.get_doc(c.REVISION, row.name, for_update=True)
+                if current.folder:
+                    continue
+                historical = {**snapshot_fields(current), **_current_field_values(current)}.get("folder")
+                if not historical:
+                    continue
+            report["pending"] += 1
+            if not frappe.db.exists("File", {"name": historical, "is_folder": 1}):
+                # Preserve the missing location so the catalogue cannot expose it at root.
+                report["missing_folders"] += 1
+            if apply:
+                frappe.db.set_value(c.REVISION, row.name, "folder", historical, update_modified=False)
+                report["updated"] += 1
+    return report

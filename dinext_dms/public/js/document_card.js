@@ -133,23 +133,64 @@
 		};
 	}
 
-	function upload(settings, afterSave, context) {
+	const folderQuery = "dinext_dms.folders.get_folder_options";
+
+	function folderField(defaultValue = "") {
+		return {
+			fieldname: "folder", fieldtype: "Link", options: "File", label: __("Folder"),
+			default: defaultValue, only_select: 1, get_query: () => ({ query: folderQuery }),
+		};
+	}
+
+	function upload(settings, afterSave, context, folder = "") {
 		let selectedFiles = [];
+		let creationFields;
 		const requests = new Map();
 		const fields = [
 			{ fieldtype: "Data", fieldname: "title", label: __("Title"), reqd: 1 },
 			{ fieldtype: "Select", fieldname: "category", label: __("Category"),
-				options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1 },
+				options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1, onchange: updateFolderField },
 			{ fieldtype: "Select", fieldname: "company", label: __("Company"),
 				options: context?.company ? [context.company] : ["", ...settings.companies],
-				default: context?.company, read_only: Boolean(context?.company), reqd: 1 },
+				default: context?.company, read_only: Boolean(context?.company), reqd: 1, onchange: updateFolderField },
 			...(context ? [] : frappe.dinext_dms.targetPicker.fields({
 				typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
 				recordName: "primary_name", recordLabel: __("Primary Context"),
 			})),
+			folderField(folder),
 			{ fieldtype: "Button", fieldname: "choose_original", label: __("Upload"), click: selectOriginal },
 			{ fieldtype: "HTML", fieldname: "original" },
 		];
+		function getFields(category, company) {
+			if (creationFields?.category !== category || creationFields?.company !== company) {
+				const promise = consoleRequest("get_creation_fields", { category, company });
+				creationFields = { category, company, promise };
+				promise.catch(() => { if (creationFields?.promise === promise) creationFields = null; });
+			}
+			return creationFields.promise;
+		}
+
+		async function updateFolderField() {
+			const form = this.layout;
+			if (!form?.fields_dict.folder) return;
+			const category = form.get_value("category");
+			const company = form.get_value("company");
+			form.set_df_property("folder", "reqd", 0);
+			if (!category || !company) return;
+			try {
+				const pending = getFields(category, company);
+				const meta = await pending;
+				if (creationFields?.promise !== pending || category !== form.get_value("category")
+					|| company !== form.get_value("company")) return;
+				const editable = meta.editable.includes("folder");
+				form.set_df_property("folder", "hidden", Number(!editable));
+				form.set_df_property("folder", "reqd", Number(editable && meta.required.includes("folder")));
+				if (!editable && form.get_value("folder")) await form.set_value("folder", "");
+			} catch {
+				// Saving requests the current field permissions again after a failed lookup.
+			}
+		}
+
 		async function selectOriginal() {
 			const buttons = dialog.get_primary_btn().add(dialog.fields_dict.choose_original.$input);
 			buttons.prop("disabled", true);
@@ -208,18 +249,28 @@
 				frappe.msgprint(__("Select an original file."));
 				return false;
 			}
-			const payload = await consoleRequest("get_creation_fields", { category: values.category, company: values.company });
+			const meta = await getFields(values.category, values.company);
+			const payload = { ...meta, values: { ...meta.values } };
+			const initialFields = {};
+			if (values.folder && !payload.editable.includes("folder")) {
+				status.textContent = __("Folder is unavailable for this document.");
+				return false;
+			}
+			if ((values.folder || folder) && payload.editable.includes("folder")) {
+				initialFields.folder = values.folder || null;
+				payload.values.folder = initialFields.folder;
+			}
 			const completeDetails = async file => {
 				payload.values.title = selectedFiles.length === 1 ? values.title : file.name.replace(/\.[^.]+$/, "");
 				await frappe.dinext_dms.documentLayout.edit(payload, null, async fields => {
-					if (await saveFiles(values, fields) === false) throw new Error("Upload failed");
+					if (await saveFiles(values, { ...initialFields, ...fields }) === false) throw new Error("Upload failed");
 					dialog.hide();
 				}, true);
 				return false;
 			};
 			const missing = payload.required.some(key => payload.values[key] == null || payload.values[key] === ""
 				|| Array.isArray(payload.values[key]) && !payload.values[key].length);
-			return missing ? completeDetails(selectedFiles[0]) : saveFiles(values, {}, completeDetails);
+			return missing ? completeDetails(selectedFiles[0]) : saveFiles(values, initialFields, completeDetails);
 		});
 		const status = dialog.fields_dict.original.$wrapper.attr("role", "status").get(0);
 		dialog.show();
@@ -707,7 +758,7 @@
 	frappe.provide("frappe.dinext_dms");
 	frappe.dinext_dms.documentCard = {
 		request, api, consoleRequest, cardRequest, failureMessage, unconfirmed,
-		documentUrl, present, showDialog, showError, upload,
+		documentUrl, present, showDialog, showError, upload, folderField, folderQuery,
 		shareMethods, revisionLabel, documentActions, workflowActions, createFromDesk, actionTemplate,
 		relatedRecords, standaloneDetails, standaloneActions,
 	};

@@ -262,8 +262,13 @@ def _value(df, value, right=None):
 
 
 def _shape(fields, rules, editable, values, *, stamp=None, right="write"):
+    from dinext_dms.folders import readable_folder
+
+    visible = {key: _value(df, values.get(key), right="read") for key, df in fields.items()}
+    if visible.get("folder") and not readable_folder(visible["folder"]):
+        visible["folder"] = None
     return {
-        "values": {key: _value(df, values.get(key), right="read") for key, df in fields.items()},
+        "values": visible,
         "fields": list(fields),
         "editable": list(editable),
         "table_columns": {
@@ -298,11 +303,15 @@ def _revision_values(parent, revision, base):
 
 
 def stamp(parent, revision=None, *, current_fields=None):
-    if not revision:
-        return fingerprint([str(parent.modified), None])
-    if current_fields is None:
-        current_fields = _current_revision_fields()
-    return fingerprint([str(parent.modified), str(revision.modified), sorted(current_fields)])
+    values = [str(parent.modified), str(revision.modified) if revision else None]
+    if revision:
+        if current_fields is None:
+            current_fields = _current_revision_fields()
+        values.append(sorted(current_fields))
+    # Native File renames update Link values without touching the Document/Revision timestamp.
+    if folder := (revision or parent).get("folder"):
+        values.append(folder)
+    return fingerprint(values)
 
 
 def _can_start_working_revision(parent, revision):
@@ -396,6 +405,12 @@ def _normalized(parent, changes, editable, right, *, previous, importing=False):
                 continue
             frappe.throw(_("Field {0} cannot be edited.").format(frappe.bold(frappe.utils.escape_html(key))),
                          frappe.PermissionError)
+        if key == "folder" and parent.get(c.OWNER_FIELD) == c.PROVIDER and (
+            importing or not _unchanged(value, previous.get(key))
+        ):
+            from dinext_dms.folders import validate_assignment
+
+            value = validate_assignment(value)
         if key == c.EFFECTIVE_DATE:
             from dinext_dms.release import effective_date
 
@@ -698,6 +713,9 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         if revised or identity_changed or c.APPROVAL_FIELDS.intersection(old_values):
             with allow_revision_write(mode="draft"):
                 revision.save(ignore_permissions=True)
+            if "folder" in revised and not parent.get(c.EFFECTIVE):
+                parent.folder = revision.folder
+                frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
     elif identity_changed or revised.keys() - current_fields:
         filename, body = read_original(revision)
         revision = ingest(

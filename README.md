@@ -34,6 +34,19 @@ In the console, **My Tasks** shows pending approvals and acknowledgments. If you
 
 Use **Document Management Settings** to set a general link rule or a rule for an individual DocType. The default requires read access and allows submitted targets.
 
+## Browse folders in the console
+
+Use **Folders** beside the view controls and **New Folder** to create a folder in the current location. Enable **Is DMS** on an existing File folder to include it. Choose the location of a document through its **Folder** field. The `folder` rule in Document Field Versioning determines whether changing its location requires a new revision.
+
+When upgrading an existing site, preview the derived File marks and existing revision locations.
+
+```bash
+bench --site localhost execute dinext_dms.file_markers.reconcile
+bench --site localhost execute dinext_dms.revisions.backfill_revision_folders
+```
+
+To apply the reported changes, run the first command with `--kwargs '{"dry_run": False}'` and the second with `--kwargs '{"apply": True}'`. Both operations can be repeated.
+
 ## Folder ingestion
 
 In **Document Management Settings**, enable **Folder Ingestion** and set the input folder. Select an enabled Dinext DMS editor in **Default Ingestion Owner**. Give that user access to the destination category and set a default company they can use. Choose a default category or map subfolders to categories. The category determines the document mode.

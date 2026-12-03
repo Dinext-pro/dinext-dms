@@ -52,6 +52,7 @@ if stage fixtures run_fixture seed; then
 else
     status=1
 fi
+stage folders bash scripts/run-folder-browser.sh "$bench_dir" "${report[@]}" || status=1
 stage assigned-approvers bash scripts/run-assigned-approvers-browser.sh "$bench_dir" "${report[@]}" || status=1
 stage release bash scripts/run-release-browser.sh "$bench_dir" "${report[@]}" || status=1
 exit "$status"

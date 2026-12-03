@@ -17,7 +17,7 @@
 			loadScript("/assets/dinext_dms/js/native_features.js"),
 			frappe.require(["/assets/dinext_dms/css/document_console.css", "/assets/dinext_dms/js/target_picker.js",
 				"/assets/dinext_dms/js/document_card.js", "/assets/dinext_dms/js/document_layout.js",
-				"/assets/dinext_dms/js/file_picker.js"]),
+				"/assets/dinext_dms/js/file_picker.js", "/assets/dinext_dms/js/document_folders.js"]),
 		]);
 	}
 
@@ -388,7 +388,7 @@
 		const { request, consoleRequest, cardRequest, failureMessage, unconfirmed,
 			documentUrl, present, showDialog, showError, upload } = card;
 		const defaultFilters = {
-			scope: "effective", processing_errors: false, my_approvals: false, related_records: [],
+			scope: "effective", processing_errors: false, my_approvals: false, related_records: [], folder_mode: false, folder: "",
 		};
 		Object.assign(filters, defaultFilters);
 		const settings = ref({});
@@ -430,6 +430,9 @@
 			request, showDialog, settings: () => settings.value, documents: () => documents.value,
 			selectDocument, refresh: () => fetchDocuments(), manageShares: manage_share_links,
 		});
+		const folders = frappe.dinext_dms.documentFolders.setup(Vue, {
+			filters, browse: openFolder, refresh: () => fetchDocuments(), canLeave: canLeaveEditor, card,
+		});
 		const views = ref([]);
 		const viewName = ref("");
 		const lastViewCookie = "dinext_dms_view_" + JSON.stringify([
@@ -465,6 +468,8 @@
 		function listFilters() {
 			return {
 				query: filters.search,
+				folder_mode: filters.folder_mode && !trashMode.value,
+				folder: filters.folder_mode && !trashMode.value ? filters.folder : "",
 				categories: filters.categories,
 				tags: filters.tags,
 				scope: filters.scope,
@@ -491,8 +496,10 @@
 			nextCursor = "";
 		}
 
-		function blockFilters() {
-			if (openedSearchRevision) selectDocument(null);
+		function blockFilters(folderUnavailable = false) {
+			if (openedSearchRevision || folderUnavailable) selectDocument(null);
+			folders.clear();
+			folders.unavailable.value = folderUnavailable;
 			++listRequest;
 			resetPaging();
 			blockedFilterState = JSON.stringify(sharedFilters());
@@ -500,7 +507,8 @@
 			loading.value = false;
 			documents.value = [];
 			total_documents.value = 0;
-			listError.value = __("One or more saved filters are unavailable.");
+			listError.value = folderUnavailable ? __("This folder is unavailable. Choose a folder to continue.")
+				: __("One or more saved filters are unavailable.");
 		}
 
 		async function fetchDocuments(offset = 0) {
@@ -517,6 +525,7 @@
 				moreError.value = "";
 			} else {
 				resetPaging();
+				folders.clear();
 				requestedFilters = criteria;
 				loading.value = true;
 				listError.value = "";
@@ -531,13 +540,15 @@
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
 				if (requestId !== listRequest || criteria !== JSON.stringify(listFilters())) return;
 				if (result.unavailable) {
-					blockFilters();
+					blockFilters(Boolean(result.folder_unavailable));
 					return;
 				}
 
 				listError.value = result.notice || "";
+				if (filters.folder_mode && !trashMode.value) folders.apply(result);
 				const items = result.items.map((row) => {
-					const view = present(row);
+					if (row.is_folder) return { ...row, is_folder: true, document_name: row.title, tags: [] };
+					const view = { ...present(row), folder_path: row.folder_path };
 					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
 				});
 				if (append) {
@@ -552,7 +563,8 @@
 				}
 				nextOffset.value = result.next > offset ? result.next : null;
 				nextCursor = result.next_cursor || "";
-				total_documents.value = documents.value.length;
+				total_documents.value = filters.folder_mode && !trashMode.value
+					? documents.value.filter(row => !row.is_folder).length : documents.value.length;
 				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
 					updateSearchSelection(query, selectionAtStart);
 				}
@@ -584,13 +596,40 @@
 			const match = documents.value.length === 1 ? documents.value[0] : null;
 			if (openedSearchRevision && match?.revision !== openedSearchRevision) selectDocument(null);
 			if (pendingRevisionSearch && pendingRevisionSearch === query.toLowerCase()
-				&& match?.revision.toLowerCase() === pendingRevisionSearch && selectionAtStart === detailRequest) {
+				&& match?.revision?.toLowerCase() === pendingRevisionSearch && selectionAtStart === detailRequest) {
 				void selectDocument(match);
 				openedSearchRevision = match.revision;
 			}
 		}
 
+		function openFolder(name, fromResult = false) {
+			if (!canLeaveEditor()) return;
+			if (folders.unavailable.value) {
+				rememberView("");
+				viewName.value = "";
+			}
+			folders.unavailable.value = false;
+			filters.folder_mode = true;
+			filters.folder = name;
+			if (fromResult && filters.search) {
+				restoringFilters = true;
+				filters.search = "";
+				restoringFilters = false;
+			}
+			return changeFilters();
+		}
+
+		function toggleFolders() {
+			if (!canLeaveEditor()) return;
+			if (!filters.folder_mode) return openFolder("");
+			folders.unavailable.value = false;
+			filters.folder_mode = false;
+			filters.folder = "";
+			return changeFilters();
+		}
+
 		function changeFilters() {
+			if (folders.unavailable.value) return;
 			selectDocument(null);
 			blocked.value = false;
 			return fetchDocuments();
@@ -679,7 +718,7 @@
 		const relatedFilterTitle = computed(() => filters.related_records.map(recordLabel).join("\n") || relatedFilterLabel.value);
 
 		function loadFromConsole(resetPage) {
-			if (blocked.value && blockedFilterState === JSON.stringify(sharedFilters())) return;
+			if (folders.unavailable.value || (blocked.value && blockedFilterState === JSON.stringify(sharedFilters()))) return;
 			blocked.value = false;
 			if (resetPage && requestedFilters === JSON.stringify(listFilters())) return;
 			return fetchDocuments();
@@ -954,6 +993,8 @@
 				}
 				if (filters.scope !== "effective" || records.length) url.searchParams.set("scope", filters.scope);
 				if (filters.processing_errors) url.searchParams.set("processing_errors", "1");
+				if (filters.folder_mode) url.searchParams.set("folder_mode", "1");
+				if (filters.folder_mode && filters.folder) url.searchParams.set("folder", filters.folder);
 			}
 			const path = url.pathname + url.search;
 			if (window.location.pathname + window.location.search !== path) {
@@ -965,6 +1006,7 @@
 			if (!canLeaveEditor()) return;
 			pendingRevisionSearch = null;
 			openedSearchRevision = null;
+			if (document?.is_folder) return openFolder(document.folder_id, true);
 			if (trashMode.value && document) return tools.trashActions(document);
 			setDocumentUrl(document?.name, revisionName);
 			return loadDocument(document?.name, revisionName, document?.document_name);
@@ -1084,6 +1126,7 @@
 			rememberView("");
 			preferredSidebarWidth.value = null;
 			sort_by.value = "modified_desc";
+			folders.clear();
 			Object.assign(filters, defaultFilters, { search: "", categories: [], tags: [] });
 			changeFilters();
 		}
@@ -1092,8 +1135,10 @@
 			viewName.value = view.name;
 			const values = view.filters;
 			preferredSidebarWidth.value = values?.sidebar_width ?? null;
+			folders.clear();
 			if (!values) {
-				blockFilters();
+				if (view.folder_unavailable) Object.assign(filters, { folder_mode: true, folder: "" });
+				blockFilters(Boolean(view.folder_unavailable));
 				return;
 			}
 			restoringFilters = true;
@@ -1101,6 +1146,7 @@
 				search: values.query, categories: values.categories, tags: values.tags,
 				scope: values.scope, processing_errors: values.processing_errors, my_approvals: values.my_approvals,
 				related_records: values.related_records,
+				folder_mode: Boolean(values.folder_mode), folder: values.folder_mode ? values.folder || "" : "",
 			});
 			restoringFilters = false;
 			view_mode.value = values.view_mode;
@@ -1221,7 +1267,7 @@
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = params.get("revision");
 			const records = relatedRecordsFromUrl(params);
-			const filterLink = records.length || ["scope", "processing_errors", "query"].some((key) => params.has(key));
+			const filterLink = records.length || ["scope", "processing_errors", "query", "folder_mode", "folder"].some((key) => params.has(key));
 			if (filterLink) {
 				const scope = params.get("scope") || relatedScope(records);
 				viewName.value = "";
@@ -1229,6 +1275,7 @@
 				Object.assign(filters, defaultFilters, {
 					search: params.get("query") || "", categories: [], tags: [],
 					related_records: records,
+					folder_mode: params.get("folder_mode") === "1" || params.has("folder"), folder: params.get("folder") || "",
 					scope: ["archive", "processing_errors"].includes(scope) ? "effective" : scope,
 					processing_errors: params.get("processing_errors") === "1" || scope === "processing_errors",
 				});
@@ -1257,12 +1304,12 @@
 			}
 			firstShow = false;
 			void fetchDocuments();
-			void loadDocument(name, revisionName);
+			if (!folders.unavailable.value) void loadDocument(name, revisionName);
 			if (params.has("create")) {
 				setDocumentUrl();
 				void configured.then(() => {
 					if (params.get("create") === "native" || !settings.value.can_create) open_native_upload();
-					else upload(settings.value, afterSave);
+					else upload(settings.value, afterSave, null, filters.folder_mode ? filters.folder : "");
 				});
 			}
 		}
@@ -1414,6 +1461,11 @@
 				}),
 				toolbar_actions: {
 					template: `
+						<button v-if="settings.can_save_view && !trashMode" type="button" class="btn-refresh dms-toolbar-icon dms-folder-toggle"
+							data-dms-folder-toggle :class="{active: filters.folder_mode}" :aria-pressed="filters.folder_mode"
+							:aria-label="__('Folders')" :title="__('Folders')" @click="toggleFolders">
+							<i class="fa fa-folder-o" aria-hidden="true"></i>
+						</button>
 						<span ref="anchor" hidden></span>
 						<Teleport v-if="target" :to="target">
 							<button v-if="settings.chat_available && !trashMode" type="button"
@@ -1441,32 +1493,38 @@
 									@click="toggleTrash">{{ trashMode ? text.leaveTrash : text.trash }}</button>
 							</div>
 						</div>
-						<button v-if="settings.can_create && !trashMode" class="btn-upload" @click="newDocument">
+						<button v-if="settings.can_create && !trashMode" class="btn-upload" :disabled="folderUnavailable" @click="newDocument">
 							<i class="fa fa-cloud-upload"></i> {{ text.newDocument }}
 						</button>
+						<button v-if="filters.folder_mode && !trashMode && canCreateFolder" type="button" class="btn-refresh dms-new-folder"
+							data-dms-new-folder @click="createFolder"><i class="fa fa-folder-o" aria-hidden="true"></i> {{ __('New Folder') }}</button>
 					`,
 					setup() {
 						return {
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
-							text, settings, tools, trashMode, busy,
+							__, text, settings, tools, trashMode, busy, filters, toggleFolders,
+							canCreateFolder: folders.canCreate, createFolder: folders.create, folderUnavailable: folders.unavailable,
 							toggleTrash() {
 								if (!canLeaveEditor()) return;
 								trashMode.value = !trashMode.value;
 								return changeFilters();
 							},
 							openChat: () => canLeaveEditor() && runAction(() => tools.openChat(null, null, activeFilters())),
-							newDocument: () => canLeaveEditor() && upload(settings.value, afterSave),
+							newDocument: () => canLeaveEditor() && upload(settings.value, afterSave, null, filters.folder_mode ? filters.folder : ""),
 							importZip: () => canLeaveEditor() && tools.importZip(),
 						};
 					},
 				},
-				list_status: component(`
+				list_status: { ...component(`
+					<FolderNavigation v-if="!trashMode" />
 					<div v-if="listError" class="alert alert-warning" role="status">
 						{{ listError }}
-						<button v-if="blocked" class="btn btn-default btn-sm" @click="resetFilters">{{ text.resetFilters }}</button>
+						<button v-if="blocked && !folderUnavailable" class="btn btn-default btn-sm" @click="resetFilters">{{ text.resetFilters }}</button>
 					</div>
 					<div v-if="detailError" class="alert alert-warning" role="status">{{ detailError }}</div>
-				`, { listError, detailError, blocked, resetFilters }),
+				`, { listError, detailError, blocked, resetFilters, trashMode, folderUnavailable: folders.unavailable }),
+					components: { FolderNavigation: folders.navigation },
+				},
 
 				list_footer: {
 					template: `
@@ -1495,7 +1553,10 @@
 				},
 
 				row_indicator: {
+					components: { FolderItem: folders.item },
 					...component(`
+						<FolderItem v-if="document.is_folder" :row="document" />
+						<small v-else-if="document.folder_path" class="dms-folder-path">{{ document.folder_path }}</small>
 						<img v-if="view_mode === 'grid' && document.thumbnail_url && document.thumbnail_url !== failedThumbnail"
 							:key="document.thumbnail_url" :src="document.thumbnail_url" class="dms-grid-thumbnail"
 							alt="" loading="lazy" decoding="async" @error="failedThumbnail = $event.target.getAttribute('src')" />

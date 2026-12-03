@@ -92,7 +92,7 @@ def publish(parent, record):
     from dinext_dms.tagging import enqueue_effective_tags
 
     frappe.db.set_value(c.DOCUMENT, parent.name, {
-        c.WORKING: None, c.EFFECTIVE: record.name, "status": "Published", "title": record.title,
+        c.WORKING: None, c.EFFECTIVE: record.name, "status": "Published", "title": record.title, "folder": record.folder,
     })
     enqueue_effective_tags(parent.name, revision=record.name)
     frappe.db.after_commit.add(partial(revisions._enqueue_index_update, record.name))

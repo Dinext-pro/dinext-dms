@@ -48,7 +48,31 @@ def parse_filters(raw):
         filters["processing_errors"] = source["processing_errors"]
     if source.get("my_approvals"):
         filters["my_approvals"] = True
+    folder_mode = source.get("folder_mode", False)
+    folder = source.get("folder", "")
+    if not isinstance(folder_mode, bool) or not isinstance(folder, str) or len(folder) > 140:
+        frappe.throw(_("Invalid document filters."))
+    if folder_mode:
+        filters.update(folder_mode=True, folder=folder)
     return filters
+
+
+def folder_scope(filters, *, remember=False):
+    """Resolve the selected File at read time. None means an unrestricted location."""
+    if not filters or not filters.get("folder_mode") or not filters.get("folder"):
+        return None
+    from dinext_dms.folder_catalog import FolderBrowser
+
+    browser = FolderBrowser({**filters, "query": True})
+    row = browser.tree.visible.get(browser.folder)
+    if not row:
+        return set()
+    identity = str(row.creation)
+    if remember:
+        filters.setdefault("folder_creation", identity)
+    if filters.get("folder_creation", identity) != identity:
+        return set()
+    return browser.physical_scope()
 
 
 def _index():
@@ -72,7 +96,7 @@ def _text_snapshot(record, extracted):
     return fingerprint([record.title, revision_text(record, extracted)])
 
 
-def binding(document, revision, *, effective):
+def binding(document, revision, *, effective, physical_folders=None):
     """Resolve the current OCR projection and apply exact revision access."""
     try:
         parent = frappe.get_doc(c.DOCUMENT, document)
@@ -81,6 +105,7 @@ def binding(document, revision, *, effective):
         frappe.clear_last_message()
         return None
     if (parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or record.document != document
+            or (physical_folders is not None and (record.get("folder") or "") not in physical_folders)
             or (effective and not _is_effective(parent, record))
             or not can_read_ocr()
             or not document_allowed(parent, frappe.session.user)
@@ -105,8 +130,8 @@ def _is_effective(parent, record):
     return parent.get(c.EFFECTIVE) == record.name and bool(record.sealed_at) and is_published_revision(record)
 
 
-def readable(source):
-    current = binding(source["document"], source["revision"], effective=source["effective"])
+def readable(source, physical_folders=None):
+    current = binding(source["document"], source["revision"], effective=source["effective"], physical_folders=physical_folders)
     if not current or current["sha"] != source["sha"]:
         return False
     if "text_snapshot" in source:
@@ -123,9 +148,10 @@ def _refresh_reads():
         frappe.local.user_perms = None
 
 
-def _require_sources(sources):
+def _require_sources(sources, filters=None):
     _refresh_reads()
-    if not all(readable(src) for src in sources):
+    physical = folder_scope(filters)
+    if physical == set() or not all(readable(src, physical) for src in sources):
         frappe.throw(_("Document revision is unavailable."), frappe.PermissionError)
 
 
@@ -136,7 +162,7 @@ def _chunk_rows(record, extracted, config):
     return [(chunk.chunk_index, chunk.page_number if "\f" in text else 0, chunk.content) for chunk in chunks]
 
 
-def _encode(record, config, source, exact=None):
+def _encode(record, config, source, exact=None, *, filters=None):
     exact = exact or version_content(record.document, record.source_version_id)
     if (exact["checksum"] != source["sha"]
             or _text_snapshot(record, exact["text"]) != source["text_snapshot"]):
@@ -144,7 +170,7 @@ def _encode(record, config, source, exact=None):
     rows = _chunk_rows(record, exact["text"], config)
     if not rows:
         return []
-    vectors = embed([content for _, _, content in rows], config, before_send=lambda: _require_sources([source]))
+    vectors = embed([content for _, _, content in rows], config, before_send=lambda: _require_sources([source], filters))
     return [row + (vector.tobytes(),) for row, vector in zip(rows, vectors, strict=True)]
 
 
@@ -214,9 +240,11 @@ def rebuild_index():
 
 
 def _eligible(filters):
+    selected = {key: value for key, value in filters.items() if key not in {"folder", "folder_mode", "folder_creation"}}
+    physical = folder_scope(filters)
     start = scan_start = 0
     while True:
-        result = catalog.list_documents(**filters, start=start, scan_start=scan_start)
+        result = catalog.list_documents(**selected, physical_folders=physical, start=start, scan_start=scan_start)
         for item in result["items"]:
             current = binding(item["document"], item["name"], effective=True)
             if current:
@@ -251,14 +279,14 @@ def _stored_rows(db, source, config):
             yield from legacy
 
 
-def _rows(sources, config):
+def _rows(sources, config, filters=None):
     with closing(_index()) as db:
         for source in sources:
             if source["effective"]:
                 entries = _stored_rows(db, source, config)
             else:
                 # A pinned working or historical version lives in this request only.
-                entries = _encode(frappe.get_doc(c.REVISION, source["revision"]), config, source)
+                entries = _encode(frappe.get_doc(c.REVISION, source["revision"]), config, source, filters=filters)
             for _, page, content, vector in entries:
                 yield source, page, content, np.frombuffer(vector, dtype="float32")
 
@@ -266,29 +294,31 @@ def _rows(sources, config):
 def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_sources=()):
     config = get_config()
     if pinned:
-        if not readable(pinned):
+        if not readable(pinned, folder_scope(filters)):
             return []
         sources = [pinned]
     else:
         sources = _eligible(filters)
     query_vector = None
     scored = []
-    for source, page, content, vector in _rows(sources, config):
+    for source, page, content, vector in _rows(sources, config, filters):
         if query_vector is None:
             query_vector = embed([query], config, query=True,
-                                 before_send=lambda: _require_sources(question_sources))[0]
+                                 before_send=lambda: _require_sources(question_sources, filters))[0]
         score = float(np.dot(vector, query_vector))
         if score >= config.min_semantic_score:
             scored.append({**source, "page": page, "content": content, "score": score})
     scored.sort(key=lambda row: row["score"], reverse=True)
     selected = []
     seen = set()
-    if scored:
-        _refresh_reads()
+    if not scored:
+        return []
+    _refresh_reads()
+    physical = folder_scope(filters)
     for row in scored:
         if distinct and row["revision"] in seen:
             continue
-        if readable(row):
+        if readable(row, physical):
             selected.append(row)
             seen.add(row["revision"])
         if len(selected) == limit:
@@ -312,12 +342,15 @@ def search(query: str, filters=None, limit=20):
     filters = parse_filters(filters)
     if not configured():
         return {"results": [], "status": "unconfigured"}
+    if folder_scope(filters, remember=True) == set():
+        return {"results": [], "status": "ready"}
     chunks = retrieve(query, filters, limit=maximum, distinct=True)
     if chunks:
         _refresh_reads()
     results = {}
+    physical = folder_scope(filters)
     for chunk in chunks:
-        if not readable(chunk):
+        if not readable(chunk, physical):
             continue
         ref = reference(chunk)
         results.setdefault(chunk["revision"], {**ref, "snippet": ref["excerpt"]})

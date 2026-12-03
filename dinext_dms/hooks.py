@@ -52,6 +52,8 @@ workflow_approval_fingerprint_excluded_fields = [
             "current_field_values", "approval_outcome", "publication_status", "superseded_by", "effective_date",
             # The roster is set before review and protected by the revision controller.
             "assigned_approvers",
+            # Native folder renames update the live Link while the sealed snapshot retains the original path.
+            "folder",
         ],
     }
 ]
@@ -75,11 +77,33 @@ doc_events["Document Management Settings"] = {
         "dinext_dms.document_fields.validate_version_settings",
     ],
 }
-doc_events["Document"] = {"validate": "dinext_dms.link_rules.validate_native_context"}
-doc_events["File"] = {"validate": [
-    "dinext_dms.access.validate_document_attachment",
-    "dinext_dms.desk_attachments.validate_file_context",
-]}
+doc_events["Document"] = {
+    "validate": ["dinext_dms.link_rules.validate_native_context", "dinext_dms.folders.guard_document_folder"],
+    "before_change": "dinext_dms.folders.guard_document_folder",
+    "on_change": "dinext_dms.file_markers.document_changed",
+    "after_delete": "dinext_dms.file_markers.document_changed",
+}
+doc_events["File"] = {
+    "validate": [
+        "dinext_dms.access.validate_document_attachment",
+        "dinext_dms.desk_attachments.validate_file_context",
+        "dinext_dms.folders.guard_file_folder",
+        "dinext_dms.file_markers.validate_file",
+    ],
+    "before_change": ["dinext_dms.folders.guard_file_folder", "dinext_dms.file_markers.file_db_change"],
+    "on_change": "dinext_dms.file_markers.file_db_change",
+    "on_trash": "dinext_dms.folders.guard_folder_delete",
+    "before_rename": "dinext_dms.folders.guard_folder_rename",
+    "after_rename": "dinext_dms.folders.after_folder_rename",
+}
+
+doc_events["Dinext Document Revision"] = {
+    event: "dinext_dms.file_markers.revision_changed" for event in ("on_change", "after_delete")
+}
+for _version_type in ("Document Version", "Dinext Document Version"):
+    doc_events[_version_type] = {
+        event: "dinext_dms.file_markers.version_changed" for event in ("on_change", "after_delete")
+    }
 
 
 doctype_js = {

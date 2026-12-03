@@ -11,6 +11,7 @@ from frappe.utils import cint, now_datetime
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, require_document
 from dinext_dms.catalog import matches_tags, related_constraints, revision_view
+from dinext_dms.file_markers import refresh_registered_sources
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
 
@@ -29,7 +30,8 @@ def _locked(document, *, deleted):
 def _revisions(document):
     return frappe.db.get_values(
         c.REVISION, {"document": document},
-        ["name", "workflow_state", "review_requested", "approval_outcome", "publication_status", "sealed_at", "docstatus"],
+        ["name", "workflow_state", "review_requested", "approval_outcome", "publication_status",
+         "sealed_at", "docstatus", "source_evidence"],
         as_dict=True, for_update=True,
     )
 
@@ -212,4 +214,6 @@ def purge(document: str):
     frappe.db.delete(c.VERSION, {"document": document})
     frappe.db.delete(c.REVISION, {"document": document})
     frappe.db.delete(c.DOCUMENT, {"name": document, c.OWNER_FIELD: c.PROVIDER})
+    # This purge deletes revision rows directly, without invoking their after_delete hook.
+    refresh_registered_sources(revisions)
     frappe.db.after_commit.add(partial(_delete_blobs, versions))
