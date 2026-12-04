@@ -137,8 +137,13 @@ describe("Folder browsing in the native DMS console", () => {
 		const f = data();
 		cy.viewport(1100, 700);
 		enter();
-		row(f.parent_label).click();
-		row(f.pages_label).click();
+		const goParent = navigate => checkFolderPage(f.parent, f.parent_label, navigate, page => {
+			expect(page.items.some(item => item.is_folder && item.folder_id === f.pages),
+				"the parent contains the synthetic page folder").to.equal(true);
+		});
+		const goPages = () => checkFolderPage(f.pages, f.pages_label, () => openFolder(f.pages_label));
+		goParent(() => openFolder(f.parent_label));
+		goPages();
 		const sort = '.paperless-toolbar select[aria-label="Sort"]';
 		const titles = "[data-dms-open-folder]";
 		for (const [order, first] of [
@@ -176,12 +181,12 @@ describe("Folder browsing in the native DMS console", () => {
 		cy.wait("@retriedFolderPage");
 		cy.get(titles).should("have.length", 28).last().should("have.text", "Page 27");
 
-		cy.get(trail + " [data-folder-up]").click();
-		row(f.pages_label).click();
+		goParent(() => cy.get(trail + " [data-folder-up]").click());
+		goPages();
 		cy.get(titles).should("have.length", 25);
 		cy.get(more).click();
 		cy.get(more).should("have.attr", "aria-busy", "true");
-		cy.get(trail + " [data-folder-up]").click();
+		goParent(() => cy.get(trail + " [data-folder-up]").click());
 		row(f.child_label).should("be.visible");
 		cy.then(release);
 		cy.wait("@lateFolderPage");

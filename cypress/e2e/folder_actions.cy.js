@@ -1,7 +1,7 @@
 import { expandDesktopSearch, selectDeskLink, selectUploadFiles } from "../support/desk";
 import {
 	toggle, trail, data, modal, menu, row, action, enter, folderRow, focusFolderControl, openMenu,
-	openParentForCreate, checkField, checkMenuHeader, submit, createFolder,
+	openParentForCreate, openFolder, checkFolderPage, checkField, checkMenuHeader, submit, createFolder,
 } from "../support/folders";
 
 function rightClickFolder(label) {
@@ -97,7 +97,10 @@ describe("Folder and document actions in the native DMS console", () => {
 			expect(response.body.message?.parent === f.child, "folder moved to the chosen destination").to.equal(true);
 		});
 		cy.get(".paperless-content").should("not.contain.text", renamed);
-		row(f.child_label).click();
+		checkFolderPage(f.child, f.child_label, () => openFolder(f.child_label), page => {
+			expect(page.items.some(item => item.is_folder && item.title === renamed),
+				"the destination contains the moved folder").to.equal(true);
+		});
 		for (const width of [320, 390]) {
 			cy.viewport(width, 844);
 			openMenu(renamed);
