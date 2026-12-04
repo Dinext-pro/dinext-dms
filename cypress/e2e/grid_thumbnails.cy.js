@@ -8,20 +8,14 @@ const icon = ".doc-icon-wrapper";
 
 function openGrid(query) {
 	login();
-	visitDesk(consolePath);
-	cy.get('.view-toggles button[title="Grid View"]').click();
-	cy.get(".paperless-toolbar .search-box input").clear().type(query);
+	visitDesk(consolePath + "?" + new URLSearchParams({ query }));
+	cy.get('.view-toggles button[title="Grid View"]').should("have.class", "active");
 }
 
 describe("Document thumbnails in Grid View", () => {
-	it("fits three 220 px columns and shows page one of the displayed revision in both themes", () => {
+	it("shows page one of the displayed revision in both themes", () => {
 		cy.viewport(1280, 720);
 		openGrid(fixture.pdf.split(" ").at(-1));
-		cy.get(grid).then(($grid) => $grid.css("width", "700px")).should(($grid) => {
-			const columns = $grid[0].ownerDocument.defaultView.getComputedStyle($grid[0]).gridTemplateColumns;
-			expect(columns.split(" ")).to.have.length(3);
-			for (const column of columns.split(" ")) expect(parseFloat(column)).to.be.at.least(220);
-		}).then(($grid) => $grid.css("width", ""));
 
 		for (const theme of ["light", "dark"]) {
 			cy.window().then((win) => win.frappe.ui.set_theme(theme));
@@ -73,74 +67,130 @@ describe("Document thumbnails in Grid View", () => {
 	});
 });
 
-describe("Grid View layout with an open document", () => {
+describe("Adaptive Grid View layout", () => {
 	const content = ".paperless-content";
 	const sidebar = ".managed-sidebar";
-	const close = ".btn-close-sidebar";
 
-	function checkCardSize(size) {
-		cy.contains(".paperless-card", fixture.pdf).should(($card) => {
-			const { width, height } = $card[0].getBoundingClientRect();
-			expect(width, "card width").to.be.closeTo(size, 0.5);
-			expect(height, "card height").to.be.closeTo(size, 0.5);
+	function tracks(element) {
+		const style = element.ownerDocument.defaultView.getComputedStyle(element);
+		return style.gridTemplateColumns.trim().split(/\s+/).map(Number.parseFloat);
+	}
+
+	function checkGrid(count, expectedSize) {
+		return cy.get(grid).should(($grid) => {
+			const element = $grid[0];
+			const columns = tracks(element);
+			const style = element.ownerDocument.defaultView.getComputedStyle(element);
+			const width = element.getBoundingClientRect().width;
+			const gap = Number.parseFloat(style.columnGap);
+			const size = expectedSize ?? Math.min(320, (width - (count - 1) * gap) / count);
+			expect(columns, "columns").to.have.length(count);
+			for (const column of columns) expect(column, "column width").to.be.closeTo(size, 0.2);
+			const card = element.querySelector(".paperless-card").getBoundingClientRect();
+			expect(card.width, "card width").to.be.closeTo(size, 0.2);
+			expect(card.height, "square card").to.be.closeTo(size, 0.2);
+			expect(size * count + gap * (count - 1), "whole row stays inside the grid").to.be.at.most(width + 0.5);
 		});
 	}
 
-	it("keeps square cards at desktop sizes and gives the sidebar the remaining width", () => {
-		cy.viewport(1280, 900);
-		openGrid(fixture.pdf);
+	function setAvailableListWidth(width) {
+		cy.get(".paperless-main").then(($main) => {
+			const main = $main[0];
+			const list = main.querySelector(content);
+			const listStyle = list.ownerDocument.defaultView.getComputedStyle(list);
+			const inset = list.offsetWidth - list.clientWidth
+				+ Number.parseFloat(listStyle.paddingLeft) + Number.parseFloat(listStyle.paddingRight);
+			main.style.width = `${width + inset}px`;
+		});
+		cy.get(grid).should(($grid) => expect($grid[0].getBoundingClientRect().width).to.be.closeTo(width, 0.2));
+	}
 
-		for (const [width, size, columns] of [[1280, 220, 2], [1600, 240, 2], [2048, 300, 3], [2560, 300, 4]]) {
-			cy.viewport(width, 900);
-			checkCardSize(size);
-			cy.contains(".paperless-card", fixture.pdf).click();
-			cy.get("#dms-console-revision").should("have.value", fixture.effective);
-			checkCardSize(size);
-			cy.get(grid).should(($grid) => {
-				const tracks = $grid[0].ownerDocument.defaultView.getComputedStyle($grid[0]).gridTemplateColumns;
-				expect(tracks.trim().split(/\s+/)).to.deep.equal(Array(columns).fill(`${size}px`));
-			});
-			cy.get(".paperless-main").should(($main) => {
-				const main = $main[0].getBoundingClientRect();
-				const list = $main.find(content)[0].getBoundingClientRect();
-				const panel = $main.find(sidebar)[0].getBoundingClientRect();
-				expect(panel.left - list.right, "gap between grid and sidebar").to.be.within(0, 20);
-				expect(main.right - panel.right, "remaining space after sidebar").to.be.within(0, 5);
-			});
-			if (width === 1280) {
-				cy.get(".paperless-app").screenshot("grid-sidebar-desktop", { disableTimersAndAnimations: false });
-			}
-			cy.get(sidebar).find(close).click();
-			cy.get(sidebar).should("not.exist");
-			checkCardSize(size);
+	it("fits six desktop columns at the minimum size and adds whole 320 px columns on ultrawide lists", () => {
+		cy.viewport(3000, 800);
+		openGrid(fixture.pdf);
+		for (const [width, columns, size] of [
+			[1200, 5, 228.8], [1389, 5, 266.6], [1390, 6, 220], [1600, 6, 255],
+			[1990, 6, 320], [2323, 6, 320], [2324, 7, 320], [2657, 7, 320], [2658, 8, 320],
+		]) {
+			setAvailableListWidth(width);
+			checkGrid(columns, size);
 		}
 	});
 
-	it("fills the console on mobile and restores the same grid when closed", () => {
+	it("fits two phone columns and four tablet columns through the viewport breakpoints", () => {
+		cy.viewport(1280, 800);
+		openGrid(fixture.pdf);
+		for (const [width, count] of [[320, 2], [390, 2], [767, 2], [768, 4], [834, 4], [1024, 4], [1199, 4]]) {
+			cy.viewport(width, 844);
+			checkGrid(count);
+			cy.get(content).should(($list) => {
+				expect($list[0].scrollWidth, "list horizontal overflow").to.be.at.most($list[0].clientWidth + 1);
+			});
+			cy.get("html").should(($html) => expect($html[0].scrollWidth, "page width").to.be.at.most(width));
+		}
+		cy.viewport(1200, 800);
+		setAvailableListWidth(1180);
+		checkGrid(5, 224.8);
+	});
+
+	it("keeps the full-list card size when the desktop divider opens and closes", () => {
+		cy.viewport(1280, 900);
+		openGrid(fixture.pdf);
+
+		for (const width of [1024, 1280, 1600, 2048, 2560]) {
+			cy.viewport(width, 900);
+			cy.contains(grid + " .paperless-card", fixture.pdf).should(($card) => {
+				const element = $card[0].closest(grid);
+				const gap = Number.parseFloat(element.ownerDocument.defaultView.getComputedStyle(element).columnGap);
+				const count = tracks(element).length;
+				const space = element.getBoundingClientRect().width - (count - 1) * gap;
+				const size = $card[0].getBoundingClientRect().width;
+				expect(size, "card size after the viewport switch to " + width)
+					.to.be.closeTo(Math.min(320, space / count), 0.2);
+				expect(size * count).to.be.at.most(space + 0.5);
+			}).then(($card) => {
+				const size = $card[0].getBoundingClientRect().width;
+				cy.wrap($card).click();
+				cy.get("#dms-console-revision").should("have.value", fixture.effective);
+				cy.get(grid).should(($grid) => {
+					const element = $grid[0];
+					const gap = Number.parseFloat(element.ownerDocument.defaultView.getComputedStyle(element).columnGap);
+					const columns = tracks(element);
+					for (const column of columns) expect(column, "card size remains stable at viewport " + width)
+						.to.be.closeTo(size, 0.2);
+					expect(element.getBoundingClientRect().width, "no partial column beside the panel")
+						.to.be.closeTo(columns.length * size + (columns.length - 1) * gap, 1);
+				});
+				cy.get(sidebar + " .btn-close-sidebar").click();
+				cy.get(sidebar).should("not.exist");
+				cy.contains(grid + " .paperless-card", fixture.pdf).should(($closed) => {
+					expect($closed[0].getBoundingClientRect().width).to.be.closeTo(size, 0.2);
+				});
+			});
+		}
+	});
+
+	it("uses the full-width document panel on phones and small tablets and restores the same grid", () => {
 		cy.viewport(390, 844);
 		login();
-		visitDesk(consolePath);
+		visitDesk(consolePath + "?" + new URLSearchParams({ query: fixture.pdf }));
 		const search = ".paperless-toolbar .search-box input";
-		cy.get(search).type(fixture.pdf);
-		for (const width of [390, 320]) {
+		for (const [width, count] of [[390, 2], [320, 2], [834, 4], [992, 4]]) {
 			cy.viewport(width, 844);
-			checkCardSize(220);
-			cy.contains(".paperless-card", fixture.pdf).click();
-			cy.get(content).should("not.be.visible");
-			cy.get("#dms-console-revision").should("have.value", fixture.effective);
-			cy.get(".paperless-main").should(($main) => {
-				const main = $main[0].getBoundingClientRect();
-				const panel = $main.find(sidebar)[0].getBoundingClientRect();
-				expect(panel.width, "sidebar width").to.be.closeTo(main.width, 1);
-				expect(panel.right, "sidebar right edge").to.be.at.most(width);
-				expect($main[0].ownerDocument.documentElement.scrollWidth, "page width").to.be.at.most(width);
+			checkGrid(count).then(($grid) => {
+				const size = tracks($grid[0])[0];
+				cy.contains(grid + " .paperless-card", fixture.pdf).click();
+				cy.get(content).should("not.be.visible");
+				cy.get("#dms-console-revision").should("have.value", fixture.effective);
+				cy.get(sidebar).should(($panel) => {
+					const panel = $panel[0];
+					expect(panel.getBoundingClientRect().width).to.be.closeTo(panel.parentElement.clientWidth, 1);
+					expect(panel.getBoundingClientRect().right).to.be.at.most(width);
+				});
+				cy.get(sidebar + " .btn-close-sidebar").click();
+				cy.get(search).should("have.value", fixture.pdf);
+				checkGrid(count, size);
 			});
-			if (width === 390) {
-				cy.get(sidebar).screenshot("grid-sidebar-mobile", { disableTimersAndAnimations: false });
-			}
-			cy.get(sidebar).find(close).should("be.visible").click();
-			cy.get(search).should("have.value", fixture.pdf);
-			checkCardSize(220);
 		}
 	});
 });

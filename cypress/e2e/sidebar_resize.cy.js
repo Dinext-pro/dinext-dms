@@ -45,26 +45,53 @@ function checkGrid(cardSize) {
 	});
 }
 
+function dragDivider(distance) {
+	cy.get(handle).should("be.visible").then(($handle) => {
+		const element = $handle[0];
+		const frame = window.parent.document.querySelector("iframe.aut-iframe, iframe[data-cy=aut-iframe]");
+		expect(frame, "Cypress application frame").to.exist;
+		const viewport = frame.getBoundingClientRect();
+		const bar = element.getBoundingClientRect();
+		const scale = viewport.width / frame.offsetWidth;
+		const x = viewport.left + (bar.left + bar.width / 2) * scale;
+		const y = viewport.top + (bar.top + bar.height / 2) * scale;
+		// Browser mouse events let the separator acquire real pointer capture.
+		const mouse = (type, offset, buttons) => Cypress.automation("remote:debugger:protocol", {
+			command: "Input.dispatchMouseEvent",
+			params: { type, x: x + offset * scale, y, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: 1 },
+		});
+		return mouse("mousePressed", 0, 1)
+			.then(() => {
+				expect(element.hasAttribute("data-dms-dragging"), "divider captured the pointer").to.equal(true);
+				return mouse("mouseMoved", distance, 1);
+			})
+			.then(() => mouse("mouseReleased", distance, 0));
+	});
+}
+
 describe("DMS sidebar width", () => {
-	it("snaps Grid View to whole columns and restores the chosen width on reopen", () => {
+	it("snaps Grid View to whole columns when dragged and restores the chosen width on reopen", () => {
 		openDocument(1280);
 		cy.get(handle).should("be.visible").and("have.attr", "aria-orientation", "vertical");
-		checkGrid(220);
-		key("Home");
+		key("End");
 		cy.get(grid).then(($grid) => {
-			const maxColumns = columns($grid).length;
-			key("End");
-			cy.get(grid).should(($changed) => expect(columns($changed).length).to.be.lessThan(maxColumns));
+			const tracks = columns($grid);
+			const cardSize = tracks[0];
+			expect(cardSize).to.be.within(220, 320);
+			checkGrid(cardSize);
+			dragDivider(cardSize + 20);
+			cy.get(grid).should(($changed) => expect(columns($changed).length).to.be.greaterThan(tracks.length));
+			checkGrid(cardSize);
+
+			cy.get(sidebar).then(($panel) => {
+				const width = $panel[0].getBoundingClientRect().width;
+				cy.get(sidebar + " .btn-close-sidebar").click();
+				cy.get(handle).should("not.exist");
+				cy.contains(grid + " .doc-title", fixture.title).click();
+				cy.get(sidebar).should(($reopened) => expect($reopened[0].getBoundingClientRect().width).to.be.closeTo(width, 1));
+			});
+			checkGrid(cardSize);
 		});
-		checkGrid(220);
-		cy.get(sidebar).then(($panel) => {
-			const width = $panel[0].getBoundingClientRect().width;
-			cy.get(sidebar + " .btn-close-sidebar").click();
-			cy.get(handle).should("not.exist");
-			cy.contains(grid + " .doc-title", fixture.title).click();
-			cy.get(sidebar).should(($reopened) => expect($reopened[0].getBoundingClientRect().width).to.be.closeTo(width, 1));
-		});
-		checkGrid(220);
 	});
 
 	it("sets the exact 30–70% keyboard limits in List Cards and Table View", () => {

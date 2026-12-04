@@ -196,12 +196,15 @@ describe("Folder and document actions in the native DMS console", () => {
 		cy.get(folderControl + " input").should("have.value", f.child);
 		cy.get(".managed-sidebar [data-action=cancel-edit]").click();
 		cy.get(".managed-sidebar [data-action=cancel-edit]").should("not.exist");
+		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("savedFolder");
 		startFolderEdit(f.parent);
 		cy.get(folderControl + " input").clear().blur();
 		cy.get(".managed-sidebar [data-action=save-edit]").click();
+		cy.wait("@savedFolder", { log: false }).its("response.statusCode").should("eq", 200);
 		startFolderEdit("");
 		selectDeskLink(folderControl, f.child);
 		cy.get(".managed-sidebar [data-action=save-edit]").click();
+		cy.wait("@savedFolder", { log: false }).its("response.statusCode").should("eq", 200);
 		cy.get(".managed-sidebar [data-action=submit]").click();
 		cy.get("#dms-console-revision option:checked").should("contain.text", "Submitted");
 		cy.get(".managed-sidebar .btn-close-sidebar").click();

@@ -1,7 +1,7 @@
 import { expandDesktopSearch, loginDeskSession, visitDesk } from "../support/desk";
 import {
 	base, listing, toggle, trail, editor, data, row, home, openRoot, enter, folderRow,
-	focusFolderControl, openFolder, checkFolderPage,
+	focusFolderControl, openFolder, openMenu, checkFolderPage, menu,
 } from "../support/folders";
 
 function captureFolderCollage(label, name) {
@@ -130,6 +130,36 @@ describe("Folder browsing in the native DMS console", () => {
 				expect($row.find(".dms-folder-symbol:visible")).to.have.length(1);
 				expect($row.find(".dms-folder-collage img")).to.have.length(0);
 			});
+		}
+	});
+
+	it("keeps folder collages and menus usable in compact phone and tablet cards", () => {
+		const f = data();
+		enter();
+		for (const [width, columns] of [[320, 2], [834, 4]]) {
+			cy.viewport(width, 844);
+			cy.get(".paperless-grid").should(($grid) => {
+				const grid = $grid[0];
+				const tracks = grid.ownerDocument.defaultView.getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/);
+				expect(tracks).to.have.length(columns);
+				const list = grid.closest(".paperless-content");
+				expect(list.scrollWidth).to.be.at.most(list.clientWidth + 1);
+			});
+			for (const theme of ["dark", "light"]) {
+				cy.window().then(win => win.frappe.ui.set_theme(theme));
+				cy.get("html").should("have.attr", "data-theme", theme);
+				captureFolderCollage(f.parent_label, "folder-grid-" + width + "-" + theme);
+				folderRow(f.parent_label).should(($row) => {
+					const folder = $row[0];
+					const collage = folder.querySelector(".dms-folder-collage").getBoundingClientRect();
+					const trigger = folder.querySelector("[data-dms-folder-menu]").getBoundingClientRect();
+					expect(collage.right <= trigger.left || trigger.right <= collage.left,
+						"the folder menu leaves all four thumbnails uncovered").to.equal(true);
+				});
+				openMenu(f.parent_label);
+				cy.focused().trigger("keydown", { key: "Escape" });
+				cy.get(menu).should("not.exist");
+			}
 		}
 	});
 

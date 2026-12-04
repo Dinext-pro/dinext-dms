@@ -21,6 +21,61 @@
 		]);
 	}
 
+	function measureFullGrid(main, list) {
+		if (!list.clientWidth) return null;
+		const win = main.ownerDocument.defaultView;
+		const padding = win.getComputedStyle(list);
+		const inset = list.offsetWidth - list.clientWidth
+			+ parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
+		const gap = parseFloat(win.getComputedStyle(main).getPropertyValue("--dms-grid-gap"));
+		const available = main.getBoundingClientRect().width - inset;
+		const desktop = win.innerWidth >= 1200;
+		const minDesktopSize = 220;
+		const maxSize = 320;
+		let columns = win.innerWidth < 768 ? 2 : 4;
+		if (desktop) {
+			const standard = Math.floor((available + gap) / (minDesktopSize + gap));
+			const ultrawide = Math.floor((available + gap) / (maxSize + gap));
+			columns = Math.max(1, Math.min(6, standard), ultrawide);
+		}
+		const ideal = (available - (columns - 1) * gap) / columns;
+		const size = Math.min(maxSize, desktop ? Math.max(minDesktopSize, ideal) : ideal);
+		main.style.setProperty("--dms-grid-card-size", size + "px");
+		main.style.setProperty("--dms-grid-columns", columns);
+		main.toggleAttribute("data-dms-compact-grid", size < minDesktopSize);
+		return { size, gap, inset };
+	}
+
+	function setupGridSizing(Vue, listFooter, viewMode, selectedDoc) {
+		let dispose;
+		Vue.onMounted(() => {
+			const list = listFooter.value?.parentElement;
+			const main = list?.closest(".paperless-main");
+			if (!main) return;
+			const win = main.ownerDocument.defaultView;
+			const update = () => {
+				const grid = viewMode.value === "grid";
+				main.toggleAttribute("data-dms-grid", grid);
+				if (grid) measureFullGrid(main, list);
+			};
+			const observer = new win.ResizeObserver(update);
+			observer.observe(main);
+			win.addEventListener("resize", update);
+			const stopWatching = Vue.watch([viewMode, () => Boolean(selectedDoc.value)], update, { flush: "post" });
+			dispose = () => {
+				stopWatching();
+				observer.disconnect();
+				win.removeEventListener("resize", update);
+				main.removeAttribute("data-dms-grid");
+				main.removeAttribute("data-dms-compact-grid");
+				main.style.removeProperty("--dms-grid-card-size");
+				main.style.removeProperty("--dms-grid-columns");
+			};
+			update();
+		});
+		Vue.onBeforeUnmount(() => dispose?.());
+	}
+
 	function setupSidebarResize(Vue, anchor, viewMode, preferredWidth, label) {
 		let dispose;
 		Vue.onMounted(() => {
@@ -89,13 +144,10 @@
 				let min = Math.min(viewport * 0.3, max);
 				let span = 0;
 				let step = 0;
-				if (viewMode.value === "grid") {
-					const cardSize = parseFloat(style.getPropertyValue("--dms-grid-card-size"));
-					const gap = parseFloat(style.getPropertyValue("--dms-grid-gap"));
-					const padding = win.getComputedStyle(list);
-					const inset = list.offsetWidth - list.clientWidth
-						+ parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
-					const columnStep = cardSize + gap;
+				const grid = viewMode.value === "grid" && measureFullGrid(main, list);
+				if (grid) {
+					const { size, gap, inset } = grid;
+					const columnStep = size + gap;
 					span = available - inset + gap;
 					const fewest = Math.max(1, Math.ceil((span - max) / columnStep));
 					const most = Math.floor((span - min) / columnStep);
@@ -1541,6 +1593,7 @@
 						</div>
 					`,
 					setup() {
+						setupGridSizing(Vue, listFooter, view_mode, selected_doc);
 						Vue.watch([listFooter, nextOffset], ([footer, offset], previous, onCleanup) => {
 							if (!footer || offset == null || !window.IntersectionObserver) return;
 							const observer = new IntersectionObserver(([entry]) => {

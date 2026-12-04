@@ -52,6 +52,7 @@ function deleteView(name) {
 function useDeskSession(user) {
 	const sid = Cypress.env("dmsSessions")?.[user];
 	if (sid) {
+		cy.clearCookie("sid", { log: false });
 		cy.setCookie("sid", sid, { log: false });
 	} else {
 		cy.request({

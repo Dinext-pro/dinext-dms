@@ -245,21 +245,26 @@
     margin-block-start: 0;
 }
 
-@property --dms-grid-card-size {
-    syntax: "<length>";
-    inherits: true;
-    initial-value: 220px;
-}
-
 .paperless-app {
-    --dms-grid-card-size: clamp(220px, 15vw, 300px);
+    --dms-grid-card-size: 220px;
     --dms-grid-gap: 14px;
     --dms-grid-sidebar-columns: 2;
 }
 
 .paperless-app .paperless-grid {
-    grid-template-columns: repeat(var(--dms-visible-grid-columns, auto-fill), var(--dms-grid-card-size));
+    grid-template-columns: repeat(var(--dms-grid-columns, auto-fill), var(--dms-grid-card-size));
     grid-auto-rows: var(--dms-grid-card-size);
+    gap: var(--dms-grid-gap);
+}
+
+.paperless-main[data-dms-grid] > .paperless-content {
+    scrollbar-gutter: stable;
+}
+
+@media (max-width: 576px) {
+    .paperless-app {
+        --dms-grid-gap: 10px;
+    }
 }
 
 @media (min-width: 1600px) {
@@ -282,12 +287,12 @@
 }
 
 @media (width > 992px) {
-    .paperless-app .paperless-grid {
-        gap: var(--dms-grid-gap);
-    }
-
     .paperless-main[data-dms-sidebar-resize] {
         column-gap: 0;
+    }
+
+    .paperless-app .paperless-main[data-dms-sidebar-resize] .paperless-grid {
+        grid-template-columns: repeat(var(--dms-visible-grid-columns, auto-fill), var(--dms-grid-card-size));
     }
 
     .paperless-main[data-dms-sidebar-resize] > .paperless-content {
@@ -363,6 +368,39 @@
 
 .paperless-grid .paperless-card:has(> .dms-grid-thumbnail) > .doc-icon-wrapper {
     display: none;
+}
+
+.paperless-main[data-dms-compact-grid] .paperless-card {
+    padding: 6px 8px;
+}
+
+:where(.paperless-main[data-dms-compact-grid]) .paperless-card :is(.doc-title, .dms-folder-title, .dms-folder-path) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    max-width: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+}
+
+.paperless-main[data-dms-compact-grid] .paperless-card .doc-icon-wrapper {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 4px;
+}
+
+.paperless-main[data-dms-compact-grid] .paperless-card :is(.dms-grid-thumbnail, .doc-icon-wrapper:has(.dms-folder-collage)) {
+    width: min(116px, 65%);
+    height: min(90px, calc(var(--dms-grid-card-size) * 0.44));
+    min-height: 0;
+    margin-bottom: 4px;
+}
+
+.paperless-main[data-dms-compact-grid] .paperless-card:has(.dms-folder-item) .doc-icon-wrapper {
+    align-self: start;
+    /* Leave space beside the preview for the 44 px touch target and its gap. */
+    max-width: calc(100% - 48px);
 }
 
 /* Personal workflow action in the document list */
