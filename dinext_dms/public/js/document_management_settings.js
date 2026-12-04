@@ -32,6 +32,9 @@ frappe.ui.form.on("Document Management Settings", {
                 ? __("All Other Fields")
                 : __(frappe.meta.get_docfield("Document", value)?.label || value, null, "Document"),
         }));
+        const labels = new Map(options.map(({ value, label }) => [value, label]));
         rules.grid.update_docfield_property("fieldname", "options", ["", ...options]);
+        rules.grid.update_docfield_property("fieldname", "formatter", value =>
+            frappe.utils.escape_html(labels.get(value) || value || ""));
     },
 });

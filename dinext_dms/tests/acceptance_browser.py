@@ -42,6 +42,15 @@ def main():
         run = frappe.generate_hash(length=10)
         project = seed_attachment_project(f"DMS-LOCAL-DEMO Install {run}")
         frappe.share.add("Project", project, REVIEWER_1, read=1, notify=0)
+        localization_user = frappe.get_doc({
+            "doctype": "User",
+            "email": f"dms-localization-{run}@example.test",
+            "first_name": "DMS Localization",
+            "user_type": "System User",
+            "language": "ru",
+            "send_welcome_email": 0,
+            "roles": [{"role": role} for role in ("System Manager", c.READER)],
+        }).insert().name
         native_title = f"DMS standalone {run}"
         with pikepdf.new() as pdf:
             content = BytesIO()
@@ -62,10 +71,12 @@ def main():
         acknowledgment = seed_configured_acknowledgment()
         metadata = seed_document_metadata_scenarios()
         frappe.set_user("Administrator")
+        frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
-        create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1])
+        create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user])
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
+        data["dmsLocalizationUser"] = localization_user
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
                     dmsProviders={"native": {"document": native["docname"], "title": native_title},

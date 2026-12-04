@@ -1,9 +1,8 @@
-const { defineConfig } = require("cypress");
 const { execFileSync } = require("node:child_process");
 const { readFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 
-module.exports = defineConfig({
+module.exports = {
 	defaultCommandTimeout: 20000,
 	video: false,
 	e2e: {
@@ -58,4 +57,4 @@ module.exports = defineConfig({
 			return config;
 		},
 	},
-});
+};

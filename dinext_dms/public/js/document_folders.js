@@ -96,7 +96,7 @@
 		function chooseFolder() {
 			const field = folderField();
 			field.description = __("Leave empty to open Home.");
-			frappe.prompt(field, ({ folder }) => browse(folder || ""), __("Choose Folder"), __("Open"));
+			frappe.prompt(field, ({ folder }) => browse(folder || ""), __("Choose Folder"), __("Open", null, "DMS action"));
 		}
 
 		function manage(operation, row) {
@@ -173,7 +173,7 @@
 							<strong>{{ context.row.document_name }}</strong>
 							<small id="dms-folder-menu-privacy">{{ context.row.is_private ? __('Private') : __('Public') }}</small>
 						</div>
-						<button type="button" role="menuitem" class="dropdown-item" data-folder-action="open" @click="manage('open', context.row)">{{ __('Open') }}</button>
+						<button type="button" role="menuitem" class="dropdown-item" data-folder-action="open" @click="manage('open', context.row)">{{ __('Open', null, 'DMS action') }}</button>
 						<button v-if="context.row.can_write" type="button" role="menuitem" class="dropdown-item" data-folder-action="edit" @click="manage('update', context.row)">{{ __('Edit Folder') }}</button>
 						<button v-if="context.row.can_move" type="button" role="menuitem" class="dropdown-item" data-folder-action="move" @click="manage('move', context.row)">{{ __('Move Folder') }}</button>
 						<button v-if="context.row.can_delete" type="button" role="menuitem" class="dropdown-item text-danger" data-folder-action="delete" @click="manage('delete', context.row)">{{ __('Delete Folder') }}</button>

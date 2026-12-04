@@ -1079,7 +1079,7 @@
 					value: name,
 					label: __("Revision {0}", [revision_number]),
 				})),
-			}], ({ revision: name }) => open(name), __("Choose Assigned Revision"), __("Open"));
+			}], ({ revision: name }) => open(name), __("Choose Assigned Revision"), __("Open", null, "DMS action"));
 		}
 
 		async function afterSave(name, revisionName, preferRevision = false) {

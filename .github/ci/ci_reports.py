@@ -24,6 +24,7 @@ BROWSER = {
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
     "Managed document search index": "semantic_rebuild",
     "Document metadata and category overrides": "document_metadata_layout",
+    "DMS Russian localization": "localization",
     "Assigned approvers for managed Document revisions": "assigned_approvers",
     "Configurable approval and effective date on managed Document editions": "scheduled_release",
 }

@@ -47,7 +47,7 @@ ui_config="baseUrl=http://localhost:$port,viewportWidth=1440,viewportHeight=900,
 status=0
 if stage fixtures run_fixture seed; then
     DINEXT_DMS_BROWSER_FIXTURE="$state/session.json" stage catalog "$modules/.bin/cypress" run --headless --browser electron --project "$repo" \
-        --spec 'cypress/e2e/installed_providers.cy.js,cypress/e2e/sidebar_workflow_help.cy.js,cypress/e2e/workspace_skeleton.cy.js,cypress/e2e/configured_acknowledgment.cy.js,cypress/e2e/semantic_rebuild.cy.js,cypress/e2e/document_metadata_layout.cy.js' \
+        --spec 'cypress/e2e/installed_providers.cy.js,cypress/e2e/sidebar_workflow_help.cy.js,cypress/e2e/workspace_skeleton.cy.js,cypress/e2e/configured_acknowledgment.cy.js,cypress/e2e/semantic_rebuild.cy.js,cypress/e2e/document_metadata_layout.cy.js,cypress/e2e/localization.cy.js' \
         --config "$ui_config" "${report[@]}" || status=1
 else
     status=1

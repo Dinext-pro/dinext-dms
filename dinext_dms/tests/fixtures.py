@@ -509,7 +509,9 @@ def seed_document_metadata_scenarios():
                 primary_doctype="Project", primary_name=project, field_values={"custom_dms_test_mode": "Locked"},
             )
             register_archive(revision.name, frappe.generate_hash(length=24))
-            result[visibility.lower()] = {"document": revision.document, "revision": revision.name}
+            result[visibility.lower()] = {
+                "document": revision.document, "revision": revision.name, "category": category.name, "project": project,
+            }
             if visibility == "Show":
                 grid = ingest(
                     filename="metadata-lines.txt", content=b"DMS-LOCAL-DEMO editable lines",

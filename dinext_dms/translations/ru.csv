@@ -781,3 +781,216 @@ dry_run must be a JSON boolean.,Укажите для dry_run значение t
 Supply a list of File names.,Укажите список идентификаторов File.
 The type of an existing File cannot be changed.,Нельзя изменить тип существующей записи File.
 Folder is unavailable for this document.,Папка недоступна для этого документа.
+1. Chat Answer Provider,1. Провайдер ответов чата
+2. Document Embedding Provider,2. Провайдер эмбеддингов документов
+3. API Credentials and Network,3. Ключи API и сеть
+A response is already being generated.,Ответ уже формируется.
+Active AI Providers,Активные провайдеры ИИ
+All words,Все слова
+Allow Dinext External Links,Разрешить гостевые ссылки Dinext
+Allow Internal AI Endpoints,Разрешить внутренние адреса API ИИ
+Allow generic OpenAI-compatible endpoints that resolve to private or local IP addresses. Ollama and LM Studio local endpoints are always allowed.,Разрешить OpenAI-совместимые серверы с частными или локальными IP-адресами. Локальные адреса Ollama и LM Studio разрешены всегда.
+Also email document owners when expiry or review reminders are triggered.,Отправлять владельцам документов письма с напоминаниями об истечении срока и пересмотре.
+Always,Всегда
+Any word,Любое слово
+Archive Lifecycle,Сроки хранения
+Auto (Machine Learning),Автоматически (машинное обучение)
+Auto extracts text directly from digital PDFs and runs OCR only for scanned or mixed documents.,В автоматическом режиме текст извлекается из цифровых PDF. Распознавание применяется к сканам и смешанным документам.
+Auto stores a searchable PDF only for scanned PDFs and images.,В автоматическом режиме PDF с текстовым слоем сохраняется только для сканов и изображений.
+Base URL for the embeddings API. Required for OpenAI Compatible. LM Studio defaults to http://localhost:1234/v1.,Базовый URL API эмбеддингов. Обязателен для OpenAI-совместимого провайдера. По умолчанию LM Studio использует http://localhost:1234/v1.
+Cancel Requested,Запрошена отмена
+Cancel the active response before deleting the conversation.,Отмените формирование ответа перед удалением беседы.
+Change Log / Notes,История изменений и заметки
+Chat Endpoint,Адрес API чата
+Chat Provider,Провайдер чата
+Chunk Index,Номер фрагмента
+Chunk Overlap,Перекрытие фрагментов
+Chunk Size (Approx. Tokens),Размер фрагмента (примерно в токенах)
+Completion Tokens,Токены ответа
+Context Size,Размер контекста
+Conversation is unavailable.,Беседа недоступна.
+Current Version,Текущая версия
+Departments with Access,Подразделения с доступом
+Digital PDF Text Threshold,Порог текста для цифрового PDF
+Dinext Chat Message,Сообщение чата Dinext
+Dinext Chat Session,Беседа в чате Dinext
+Dinext DMS Approval Group,Группа согласующих Dinext DMS
+Dinext DMS Category Field Rule,Правило поля категории Dinext DMS
+Dinext DMS Link Rule,Правило привязки Dinext DMS
+Document Category,Категория документа
+Document Chat Message,Сообщение чата с документами
+Document Chat Session,Беседа в чате с документами
+Document Chunk,Фрагмент документа
+Document Code,Код документа
+Document Management Settings,Настройки управления документами
+Document OCR,Распознавание текста документов
+Document Page,Страница документа
+Document Provider,Провайдер документа
+Document Saved View,Сохранённое представление документов
+Document Share Link,Гостевая ссылка на документ
+Document Version Row,Запись версии документа
+Document chat is unavailable.,Чат с документами недоступен.
+Document revision is unavailable.,Редакция документа недоступна.
+Documents in trash are permanently deleted after this many days. Set to 0 to disable automatic deletion.,Документы окончательно удаляются из корзины через указанное число дней. Значение 0 отключает автоматическое удаление.
+Embedding Endpoint,Адрес API эмбеддингов
+Embedding Model,Модель эмбеддингов
+Embedding Provider,Провайдер эмбеддингов
+Enable Full Text Search (Tantivy),Включить полнотекстовый поиск (Tantivy)
+Enable Local Reranker,Включить локальное переранжирование
+Enable Semantic Search (AI/FAISS),Включить семантический поиск (ИИ/FAISS)
+Encrypt Document Files at Rest,Шифровать файлы документов при хранении
+Encrypt new private document files at rest using the site's encryption_key. Keep site_config.json backups safe; losing the key makes encrypted files unreadable.,Шифровать новые закрытые файлы документов ключом encryption_key сайта. Храните резервные копии site_config.json в защищённом месте. При утрате ключа зашифрованные файлы станут недоступны.
+Enter a question of up to 4000 characters.,Введите вопрос длиной до 4000 символов.
+Enter a search query of up to 4000 characters.,Введите поисковый запрос длиной до 4000 символов.
+Enter a valid conversation title.,Введите допустимое название беседы.
+Expires At,Срок действия до
+Export Retention (Hours),Срок хранения экспортов (часы)
+Extraction Method,Способ извлечения текста
+Failed files are moved here with a .error.txt note. Defaults to an error folder inside the ingestion folder.,Файлы с ошибками перемещаются сюда вместе с отчётом .error.txt. По умолчанию используется подпапка error в папке импорта.
+File Storage Path Template,Шаблон пути хранения файлов
+File Version,Версия файла
+Generated portable ZIP exports are deleted automatically after this many hours. Set to 0 to disable cleanup.,Готовые ZIP-архивы удаляются автоматически через указанное число часов. Значение 0 отключает очистку.
+Generation failed. Check the configured model.,Не удалось сформировать ответ. Проверьте настройки модели.
+Hide Download Button,Скрыть кнопку скачивания
+Hourly scheduler imports files from the configured folder and then moves them to done or error.,Планировщик раз в час импортирует файлы из указанной папки и перемещает их в done или error.
+"If checked, only the creator can view this category and its contents.",При включении только создатель видит категорию и её содержимое.
+"If checked, only the creator can view this document.",При включении только создатель видит документ.
+In Trash,В корзине
+Index Path (Relative to site private files),Путь к индексу относительно закрытого каталога сайта
+Invalid field name,Недопустимое имя поля
+Is Deleted,Удалён
+Is Markdown,Формат Markdown
+Last Message At,Время последнего сообщения
+Local (sentence-transformers),Локальная модель (sentence-transformers)
+Local runs Sentence Transformers on the worker. OpenAI calls the official OpenAI API. OpenAI Compatible and LM Studio send document chunks and queries to an embeddings API.,Локальный режим запускает Sentence Transformers в рабочем процессе. OpenAI использует официальный API. OpenAI-совместимый режим и LM Studio отправляют фрагменты документов и запросы в API эмбеддингов.
+Match Pattern,Шаблон совпадения
+Matching Algorithm,Алгоритм сопоставления
+Message is unavailable.,Сообщение недоступно.
+Minimum Semantic Score,Минимальная оценка смыслового совпадения
+"Minimum age in seconds before a file is ingested, to avoid importing files still being copied.",Минимальный возраст файла в секундах до импорта. Задержка позволяет дождаться окончания копирования.
+Minimum cosine similarity required for semantic-only evidence. Lexical matches are not affected.,"Минимальное косинусное сходство для результатов, найденных только по смыслу. Порог не применяется к совпадениям по словам."
+Minimum non-whitespace characters used to identify a PDF as digital text.,"Минимальное число символов без пробелов, по которому PDF считается цифровым."
+Model used to rewrite follow-up questions and generate Document Chat answers. For LM Studio use an identifier returned by /v1/models.,Модель для уточнения запросов и формирования ответов в чате с документами. Для LM Studio укажите идентификатор из /v1/models.
+New revisions must be submitted to publish them.,Для публикации новую редакцию нужно провести.
+OCR,Распознавание текста
+OCR Content,Распознанный текст
+OCR Languages,Языки распознавания
+OCR Mode,Режим распознавания
+OCR Processing Timeout (Minutes),Тайм-аут распознавания (минуты)
+OCR Status,Статус распознавания
+OCR is already processing this version.,Текст этой версии уже распознаётся.
+Obsolete,Устарел
+Only Me,Только я
+Only a working draft can be submitted.,Провести можно только рабочий черновик.
+OpenAI API Key,Ключ API OpenAI
+OpenAI Compatible,Совместимый с OpenAI
+OpenAI Compatible API Key,Ключ OpenAI-совместимого API
+OpenAI Vision Model,Модель OpenAI Vision
+OpenAI calls the official OpenAI API. OpenAI Compatible calls another remote API endpoint. Ollama uses its native API. LM Studio uses its local OpenAI-compatible server.,"OpenAI обращается к официальному API. OpenAI-совместимый режим использует другой удалённый API. Ollama использует собственный API, а LM Studio — локальный OpenAI-совместимый сервер."
+"OpenAI-compatible base URL, Ollama server URL, or LM Studio URL. LM Studio defaults to http://localhost:1234/v1.",Базовый URL OpenAI-совместимого API либо адрес сервера Ollama или LM Studio. По умолчанию LM Studio использует http://localhost:1234/v1.
+Operational DocTypes indexed in Tantivy for fast full-text lookup. Document records use the separate semantic RAG index. Rebuild Indexed DocTypes Search after changing this list.,"Типы рабочих записей, которые Tantivy индексирует для быстрого полнотекстового поиска. Для документов используется отдельный семантический индекс RAG. После изменения списка перестройте полнотекстовый индекс."
+Operational Indexed DocTypes,Индексируемые типы рабочих записей
+Optional default category applied to ingested documents.,Категория по умолчанию для импортируемых документов. Поле можно оставить пустым.
+Optional fallback only for pages where local OCR produced no text. It does not answer Document Chat questions.,"Резервное распознавание для страниц, на которых локальная обработка не извлекла текст. Чат с документами использует свою модель."
+Optional owner assigned to ingested documents. Defaults to Administrator.,Владелец импортируемых документов. По умолчанию используется Administrator.
+"Optional private file path below /private/files. Supported tokens: {category}, {department}, {document}, {document_code}, {status}, {year}, {month}. Leave empty to keep Frappe's default flat file storage.","Путь внутри закрытого каталога /private/files. Доступные подстановки — {category}, {department}, {document}, {document_code}, {status}, {year} и {month}. Оставьте поле пустым, чтобы хранить файлы в штатном каталоге Frappe."
+Original,Оригинал
+Original SHA-256,SHA-256 оригинала
+Payload,Содержимое сообщения
+Physical Storage,Хранилище файлов
+Preview Status,Статус предпросмотра
+Primary Context Creation,Дата создания основной связанной записи
+Processed files are moved here. Defaults to a done folder inside the ingestion folder.,Обработанные файлы перемещаются сюда. По умолчанию используется подпапка done в папке импорта.
+Processing jobs older than this are considered interrupted and can be queued again.,По истечении указанного времени задание считается прерванным. Его можно поставить в очередь повторно.
+Prompt Tokens,Токены запроса
+Provider Summary,Сводка по провайдерам
+Provider Timeout (Seconds),Тайм-аут провайдера (секунды)
+Questions per User per Minute,Вопросов на пользователя в минуту
+RAG Chat Model,Модель чата RAG
+Reference Creation,Дата создания связанной записи
+References JSON,Ссылки (JSON)
+Regular expression,Регулярное выражение
+Relationship,Тип связи
+Required when chat or embeddings use an OpenAI Compatible provider with authentication.,"Обязателен, если чат или эмбеддинги используют OpenAI-совместимого провайдера с аутентификацией."
+"Required when chat, embeddings, or OCR fallback uses official OpenAI services.","Обязателен, если чат, эмбеддинги или резервное распознавание используют официальный API OpenAI."
+Reranker Model,Модель переранжирования
+Retrieval and Indexing,Поиск и индексирование
+Retrieved Chunks,Найденные фрагменты
+Roles with Access,Роли с доступом
+Runs locally after hybrid retrieval. It does not call OpenAI or Ollama.,Переранжирование выполняется локально после гибридного поиска.
+Scan immediate subfolders and match subfolder names to existing Document Categories.,Просматривать непосредственные подпапки и сопоставлять их имена с существующими категориями документов.
+Scope data,Область поиска
+Searchable PDF Generation,Создание PDF с текстовым слоем
+Select a document and its revision.,Выберите документ и его редакцию.
+Select a revision.,Выберите редакцию.
+"Send daily reminders for documents expiring, due for review, or overdue within this many days. Set to 0 to disable reminders.",Отправлять ежедневные напоминания о предстоящих и просроченных датах окончания срока и пересмотра в пределах указанного числа дней. Значение 0 отключает напоминания.
+Server-side folder scanned for document files. Files are processed non-recursively.,Папка на сервере для импорта файлов. Обрабатываются файлы в самой папке.
+Session,Беседа
+Submit the unchanged working draft.,Проведите рабочий черновик в исходном виде.
+Submit the working revision to publish it.,"Проведите рабочую редакцию, чтобы опубликовать её."
+Tag Name,Название тега
+The available documents contain no evidence for this question.,В доступных документах нет сведений для ответа на этот вопрос.
+This revision requires approval. Reload the document to start review.,"Для этой редакции требуется согласование. Обновите карточку, чтобы запустить маршрут."
+Too many questions. Try again in a minute.,Слишком много вопросов. Попробуйте снова через минуту.
+Trash Retention (Days),Срок хранения в корзине (дни)
+Use OpenAI Vision as OCR Fallback,Использовать OpenAI Vision для резервного распознавания
+"Use a multilingual Sentence Transformers model for Local, an official OpenAI embedding model for OpenAI, an API model for OpenAI Compatible, or an LM Studio model identifier. Rebuild the RAG index after changing this value.","Выберите многоязычную модель Sentence Transformers для локального режима, официальную модель эмбеддингов для OpenAI, модель API для совместимого провайдера или идентификатор модели LM Studio. После изменения перестройте индекс RAG."
+Used only when OpenAI Vision OCR fallback is enabled and local OCR leaves a page without text.,"Используется, если включено резервное распознавание OpenAI Vision и локальное распознавание не извлекло текст страницы."
+Vector ID,Идентификатор вектора
+Version Number,Номер версии
+Version {0},Версия {0}
+View Name,Название представления
+assistant,Ассистент
+system,Система
+Select Categories,Выбрать категории
+Processing OCR,Распознаётся текст
+Keywords,Ключевые слова
+Toggle Full Screen,Полноэкранный режим
+Preview Notice:,О предпросмотре
+"You are viewing an automatically generated preview from an Office file. Some complex formatting or design elements might not display with 100% accuracy. For perfect fidelity, we recommend downloading the original file from the sidebar.","Это автоматически созданный предпросмотр файла Office. Сложное оформление может отображаться с нарушениями. Чтобы увидеть исходное оформление, скачайте оригинал из боковой панели."
+Fullscreen mode active,Включён полноэкранный режим
+Click here to exit fullscreen.,"Нажмите, чтобы выйти из полноэкранного режима."
+This document does not have any file attached yet.,К документу пока не прикреплён файл.
+Close Fullscreen,Выйти из полноэкранного режима
+Loading text...,Загрузка текста…
+Office Preview,Предпросмотр файла Office
+The PDF file for secure preview has not been generated yet or is processing.,PDF для защищённого предпросмотра ещё создаётся или пока недоступен.
+"Please wait a few seconds and refresh the page, or download the original file using the sidebar button.",Подождите несколько секунд и обновите страницу или скачайте оригинал из боковой панели.
+Preview not available,Предпросмотр недоступен
+This file type cannot be previewed. Please download it to view.,"Для этого типа файла предпросмотр недоступен. Скачайте файл, чтобы открыть его."
+Unable to load PDF preview.,Не удалось загрузить предпросмотр PDF.
+Fit to width,По ширине
+Clear search,Очистить поиск
+Previous match,Предыдущее совпадение
+External Share,Открыть внешний доступ
+Reprocess OCR,Повторить распознавание
+Generate PDF (LibreOffice),Создать PDF (LibreOffice)
+Move to trash,Переместить в корзину
+New version uploaded,Новая версия загружена
+Unable to copy link to clipboard.,Не удалось скопировать ссылку в буфер обмена.
+PDF generated successfully,PDF создан
+Reprocess OCR from the original file and rebuild page-level text?,Повторно распознать исходный файл и обновить текст по страницам?
+OCR reprocessing queued,Повторное распознавание поставлено в очередь
+File version,Версия файла
+Ollama server,Сервер Ollama
+No API key is used for chat.,Для чата ключ API не используется.
+LM Studio OpenAI-compatible server,"Сервер LM Studio, совместимый с OpenAI"
+No API key is required.,Ключ API не требуется.
+Official OpenAI API,Официальный API OpenAI
+Uses the OpenAI API Key below.,Используется указанный ниже ключ API OpenAI.
+OpenAI-compatible API,"API, совместимый с OpenAI"
+endpoint required,Укажите адрес сервера
+Uses the OpenAI Compatible API Key below when authentication is required.,Для аутентификации используется указанный ниже ключ OpenAI-совместимого API.
+Runs Sentence Transformers inside the worker.,Sentence Transformers запускается в рабочем процессе.
+LM Studio embeddings API,API эмбеддингов LM Studio
+Requires an embedding model loaded in LM Studio.,Загрузите модель эмбеддингов в LM Studio.
+Official OpenAI embeddings API,Официальный API эмбеддингов OpenAI
+OpenAI-compatible embeddings API,"API эмбеддингов, совместимый с OpenAI"
+Uses the OpenAI Compatible API Key below.,Используется указанный ниже ключ OpenAI-совместимого API.
+OCRmyPDF runs locally first. OpenAI Vision is called only for pages that still have no extracted text.,"OCRmyPDF сначала распознаёт текст локально. OpenAI Vision обрабатывает только страницы, на которых текст распознать не удалось."
+OCR is local only. OpenAI Vision fallback is disabled.,Текст распознаётся локально. Резервное распознавание OpenAI Vision отключено.
+Local OCR + OpenAI fallback,Локальное распознавание с резервом OpenAI
+Local OCR only,Только локальное распознавание
+"LM Studio must be reachable from the Frappe worker. localhost refers to the Frappe server, not the browser computer.",Рабочий процесс Frappe должен иметь доступ к LM Studio. Адрес localhost указывает на сервер Frappe.
+Party and Tags,Контрагент и теги
+Open,Открыть,DMS action
