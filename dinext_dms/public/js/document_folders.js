@@ -111,6 +111,7 @@
 				fields = [{ ...folderField(), fieldname: "parent", label: __("Destination Folder"),
 					reqd: Number(!canMoveToRoot.value),
 					description: canMoveToRoot.value ? __("Leave empty to move to Home.") : "",
+					filter_description: __("Writable folders outside the selected folder"),
 					get_query: () => ({ query: folderQuery, filters: { move_folder: row.folder_id } }),
 				}];
 			} else if (operation === "delete") {

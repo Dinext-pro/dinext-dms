@@ -762,6 +762,7 @@ Edit Folder,Изменить папку
 Move Folder,Переместить папку
 Delete Folder,Удалить папку
 Destination Folder,Папка назначения
+Writable folders outside the selected folder,Папки с правом записи вне выбранной папки
 Leave empty to open Home.,"Оставьте поле пустым, чтобы открыть корень каталога."
 Leave empty to move to Home.,"Оставьте поле пустым, чтобы переместить папку в корень каталога."
 Delete folder {0}?,Удалить папку {0}?

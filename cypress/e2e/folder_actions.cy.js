@@ -54,8 +54,13 @@ describe("Folder and document actions in the native DMS console", () => {
 		cy.window().should(win => {
 			const field = win.cur_dialog?.get_field("parent")?.df;
 			expect(field?.fieldtype).to.equal("Link");
+			expect(field.filter_description, "native description for the custom move filter").to.be.a("string").and.not.be.empty;
 			expect(Boolean(field.reqd), "destination is required without permission to move to Home").to.equal(!canMoveToRoot);
 			expect((field.description || "").includes("Home")).to.equal(canMoveToRoot);
+		});
+		cy.intercept("POST", "**/api/method/frappe.desk.search.search_link", request => {
+			const args = linkArgs(request);
+			if (args.doctype === "File" && args.txt === f.child) request.alias = "moveChoices";
 		});
 		cy.intercept("POST", "**/api/method/frappe.client.validate_link", request => {
 			const args = linkArgs(request);
@@ -65,6 +70,12 @@ describe("Folder and document actions in the native DMS console", () => {
 			if (linkArgs(request).operation === "move") request.alias = "folderMoved";
 		});
 		selectDeskLink(modal + ' [data-fieldname="parent"]', f.child);
+		cy.wait("@moveChoices", { responseTimeout: 120000, log: false }).then(({ request, response }) => {
+			expect(linkArgs(request).query).to.equal("dinext_dms.folders.get_folder_options");
+			expect(response?.statusCode, "native File link search").to.equal(200);
+			const option = response.body.message.find(item => item.value === f.child);
+			expect(option?.description, "folder title for the selected File name").to.equal(f.child_label);
+		});
 		cy.wait("@moveDestination", { responseTimeout: 120000, log: false }).then(({ response }) => {
 			expect(response?.statusCode, "native File link validation").to.equal(200);
 			expect(response.body.message?.name === f.child, "validated destination matches the chosen folder").to.equal(true);
@@ -73,7 +84,11 @@ describe("Folder and document actions in the native DMS console", () => {
 			const dialog = win.cur_dialog;
 			expect(dialog?.title, "current folder dialog").to.equal("Move Folder");
 			expect(dialog.get_value("parent") === f.child, "selected move destination").to.equal(true);
-			expect(dialog.get_primary_btn().text().trim(), "native primary action").to.equal("Move");
+			const button = dialog.get_primary_btn()[0];
+			expect(button.textContent.trim(), "native primary action").to.equal("Move");
+			const bounds = button.getBoundingClientRect();
+			const hit = win.document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+			expect(button.contains(hit), "Move remains accessible after choosing the File link").to.equal(true);
 		}).then(win => {
 			cy.wrap(win.cur_dialog.get_primary_btn(), { log: false }).should("be.visible").click({ scrollBehavior: false });
 		});
