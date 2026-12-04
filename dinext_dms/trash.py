@@ -11,6 +11,7 @@ from frappe.utils import cint, now_datetime
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, require_document
 from dinext_dms.catalog import matches_tags, related_constraints, revision_view
+from dinext_dms.console_models import TrashCatalogFormInput, TrashCatalogResponse, TrashedDocument, TrashedRevision
 from dinext_dms.file_markers import refresh_registered_sources
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
@@ -66,10 +67,12 @@ def _workflow_task(document, revisions, *, active=False):
 
 
 @frappe.whitelist(methods=["GET"])
-def list_trashed(start=0, query="", filters=None):
+def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
+    """List deleted documents that the current user can manage."""
     from dinext_dms.console import _available, _can_use_console, _filters, _tag_options
 
-    selected = _filters(filters)
+    form_input: TrashCatalogFormInput = {"start": start, "query": query, "filters": filters}
+    selected = _filters(form_input.get("filters"))
     can_use = _can_use_console()
     if not _available(selected, _tag_options() if can_use else [], can_use=can_use):
         return {"items": [], "next": None, "unavailable": True}
@@ -85,11 +88,11 @@ def list_trashed(start=0, query="", filters=None):
         requested["category"] = ("in", selected["categories"])
     tags = set(selected["tags"])
     user = frappe.session.user
-    start = max(0, cint(start))
-    needle = str(selected["query"] or query or "").strip().casefold()[:180]
+    start = max(0, cint(form_input.get("start")))
+    needle = str(selected["query"] or form_input.get("query") or "").strip().casefold()[:180]
     cursor = 0
     visible = 0
-    items = []
+    items: list[TrashedRevision | TrashedDocument] = []
     while names := frappe.get_all(
         c.DOCUMENT, filters=requested,
         pluck="name", order_by="deleted_at desc, name desc", start=cursor, limit=100,

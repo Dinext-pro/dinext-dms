@@ -13,6 +13,20 @@ from dinext_dms import semantic
 from dinext_dms.access import roles
 from dinext_dms.catalog import parse_related_records, related_records_allowed
 from dinext_dms.rag_config import complete, get_config
+from dinext_dms.search_models import (
+    AskQuestionFormInput,
+    AskQuestionResponse,
+    ChatMessageFormInput,
+    ChatMessageResponse,
+    ChatSessionFormInput,
+    ChatSessionResponse,
+    ChatSessionSummary,
+    DeleteChatResponse,
+    OpenChatFormInput,
+    OpenChatResponse,
+    RenameChatFormInput,
+    RenameChatResponse,
+)
 
 SESSION = "Dinext Chat Session"
 MESSAGE = "Dinext Chat Message"
@@ -48,7 +62,7 @@ def _live_pin(pinned, physical=None):
     return current if current and current["sha"] == pinned["sha"] else None
 
 
-def _session_view(doc, physical=None):
+def _session_view(doc, physical=None) -> ChatSessionSummary | None:
     scope = _read(doc.scope_data)
     pinned = scope.get("pinned")
     filters = scope["filters"].copy()
@@ -76,7 +90,7 @@ def _session_view(doc, physical=None):
             "last_message_at": doc.modified}
 
 
-def _visible_session(doc, physical=None):
+def _visible_session(doc, physical=None) -> ChatSessionSummary:
     view = _session_view(doc, physical)
     if view is None:
         frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
@@ -84,13 +98,16 @@ def _visible_session(doc, physical=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def open_session(document: str | None = None, revision: str | None = None, filters=None):
+def open_session(document: str | None = None, revision: str | None = None, filters=None) -> OpenChatResponse:
+    """Open a conversation for a document revision or filtered catalog."""
+    form_input: OpenChatFormInput = {"document": document, "revision": revision, "filters": filters}
     _user()
-    filters = semantic.parse_filters(filters)
+    filters = semantic.parse_filters(form_input.get("filters"))
     physical = semantic.folder_scope(filters, remember=True)
     if physical == set() or not related_records_allowed(filters["related_records"], frappe.session.user):
         frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
     pinned = None
+    document, revision = form_input.get("document"), form_input.get("revision")
     if document or revision:
         if not document or not revision:
             frappe.throw(_("Select a document and its revision."))
@@ -104,14 +121,15 @@ def open_session(document: str | None = None, revision: str | None = None, filte
 
 
 @frappe.whitelist()
-def list_sessions():
+def list_sessions() -> list[ChatSessionSummary]:
+    """List the user's currently readable conversations."""
     rows = frappe.get_all(SESSION, filters={"owner": _user()}, fields=["name", "modified", "scope_data"],
                           order_by="modified desc", limit_page_length=100)
     return [view for row in rows if (view := _session_view(row))]
 
 
-def _view(row, physical=None):
-    result = {"name": row.name, "role": row.role, "status": row.status, "content": "", "references": []}
+def _view(row, physical=None) -> ChatMessageResponse | None:
+    result: ChatMessageResponse = {"name": row.name, "role": row.role, "status": row.status, "content": "", "references": []}
     if row.status == "Failed":
         result["error_message"] = _("Generation failed. Check the configured model.")
     if row.status != "Completed":
@@ -129,16 +147,22 @@ def _rows(session, *, limit, descending=False):
 
 
 @frappe.whitelist()
-def get_session(session: str):
-    doc = _owned(session)
+def get_session(session: str) -> ChatSessionResponse:
+    """Read a conversation and its messages that are still visible."""
+    form_input: ChatSessionFormInput = {"session": session}
+    doc = _owned(form_input["session"])
     physical = semantic.folder_scope(_read(doc.scope_data)["filters"])
     return {"session": _visible_session(doc, physical),
-            "messages": [view for row in reversed(_rows(session, limit=500, descending=True)) if (view := _view(row, physical))]}
+            "messages": [view for row in reversed(_rows(form_input["session"], limit=500, descending=True)) if (view := _view(row, physical))]}
 
 
 @frappe.whitelist()
-def get_message(message: str):
-    row = frappe.db.get_value(MESSAGE, message, ["name", "session", "role", "status", "payload"], as_dict=True)
+def get_message(message: str) -> ChatMessageResponse:
+    """Read the current status and visible contents of a chat message."""
+    form_input: ChatMessageFormInput = {"message": message}
+    row = frappe.db.get_value(
+        MESSAGE, form_input["message"], ["name", "session", "role", "status", "payload"], as_dict=True,
+    )
     if not row:
         frappe.throw(_("Message is unavailable."), frappe.PermissionError)
     doc = _owned(row.session)
@@ -158,10 +182,13 @@ def _insert(session, role, status, payload=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def ask_question(session: str, query: str):
+def ask_question(session: str, query: str) -> AskQuestionResponse:
+    """Queue an answer to a question in the user's conversation."""
+    form_input: AskQuestionFormInput = {"session": session, "query": query}
     user = _user()
+    session = form_input["session"]
     doc = _owned(session, lock=True)
-    query = (query or "").strip()
+    query = (form_input["query"] or "").strip()
     if not query or len(query) > 4000:
         frappe.throw(_("Enter a question of up to 4000 characters."))
     config = get_config()
@@ -292,7 +319,10 @@ def _finish(message, status, body=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def cancel_message(message: str):
+def cancel_message(message: str) -> ChatMessageResponse:
+    """Cancel an active answer in the user's conversation."""
+    form_input: ChatMessageFormInput = {"message": message}
+    message = form_input["message"]
     session = frappe.db.get_value(MESSAGE, message, "session")
     _owned(session, lock=True)
     _finish(message, "Cancelled")
@@ -300,12 +330,15 @@ def cancel_message(message: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def rename_session(session: str, title: str):
+def rename_session(session: str, title: str) -> RenameChatResponse:
+    """Rename the user's conversation."""
+    form_input: RenameChatFormInput = {"session": session, "title": title}
+    session = form_input["session"]
     doc = _owned(session, lock=True)
     _visible_session(doc)
     if _active(session):
         frappe.throw(_("Wait for the response before renaming the conversation."))
-    title = title.strip()
+    title = form_input["title"].strip()
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid conversation title."))
     scope = _read(doc.scope_data)
@@ -323,7 +356,10 @@ def rename_session(session: str, title: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def delete_session(session: str):
+def delete_session(session: str) -> DeleteChatResponse:
+    """Delete the user's conversation and its messages."""
+    form_input: ChatSessionFormInput = {"session": session}
+    session = form_input["session"]
     _owned(session, lock=True)
     if _active(session):
         frappe.throw(_("Cancel the active response before deleting the conversation."))

@@ -994,3 +994,8 @@ Local OCR only,Только локальное распознавание
 "LM Studio must be reachable from the Frappe worker. localhost refers to the Frappe server, not the browser computer.",Рабочий процесс Frappe должен иметь доступ к LM Studio. Адрес localhost указывает на сервер Frappe.
 Party and Tags,Контрагент и теги
 Open,Открыть,DMS action
+Chat,Чат,DMS system health
+Embeddings,Эмбеддинги,DMS system health
+Local,Локально,DMS provider location
+{0} chunks,Фрагменты ({0})
+Uploaded new version,Новая версия загружена

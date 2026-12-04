@@ -29,6 +29,19 @@ from dinext_dms.attachment_sources import (
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ALLOWED_EXTENSIONS, ingest, validate_upload
 from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
+from dinext_dms.models import (
+    AttachmentCandidate,
+    AttachmentCandidatesFormInput,
+    AttachmentCandidatesResponse,
+    AttachmentFilterOption,
+    AttachmentOptionsFormInput,
+    AttachmentOptionsResponse,
+    AttachmentRegistration,
+    AttachmentSelectionFormInput,
+    RegisterAttachmentsFormInput,
+    RegisterAttachmentsResponse,
+    RegisteredAttachment,
+)
 from dinext_dms.revisions import is_published_revision, submit_revision
 from dinext_dms.target_records import target_creation, target_meta
 
@@ -49,7 +62,7 @@ def _require_registrar():
         raise frappe.PermissionError(_("You cannot register existing attachments."))
 
 
-def _source_filters(doctype):
+def _source_filters(doctype) -> list[AttachmentFilterOption]:
     meta = target_meta(doctype)
     if not meta:
         raise frappe.ValidationError(_("Choose an installed source document type."))
@@ -68,9 +81,12 @@ def _source_filters(doctype):
 
 
 @frappe.whitelist(methods=["GET"])
-def options(source_doctype=None):
+def options(source_doctype=None) -> AttachmentOptionsResponse:
+    """Return permitted attachment filters and registration settings."""
+    form_input: AttachmentOptionsFormInput = {"source_doctype": source_doctype}
     _require_registrar()
     available = catalog.options()
+    source_doctype = form_input.get("source_doctype")
     return {
         "extra_filters": _source_filters(source_doctype) if source_doctype else [],
         "companies": available["companies"],
@@ -192,19 +208,24 @@ def _visible_registration(mapping, user):
 
 
 @frappe.whitelist(methods=["GET"])
-def candidates(source_doctype, filters=None, start=0):
+def candidates(source_doctype, filters=None, start=0) -> AttachmentCandidatesResponse:
+    """List one page of attachments the user can read."""
+    form_input: AttachmentCandidatesFormInput = {
+        "source_doctype": source_doctype, "filters": filters, "start": start,
+    }
     _require_registrar()
+    source_doctype = form_input["source_doctype"]
     extra = {row["key"] for row in _source_filters(source_doctype)}
-    query = _attachment_query(source_doctype, _parse_filters(filters, extra), extra)
+    query = _attachment_query(source_doctype, _parse_filters(form_input.get("filters"), extra), extra)
     try:
-        start = int(start)
+        start = int(form_input.get("start", 0))
         if start < 0 or start > 2**31 - 1:
             raise ValueError
     except (TypeError, ValueError):
         raise frappe.ValidationError(_("Invalid attachment page."))
 
     user = frappe.session.user
-    items = []
+    items: list[AttachmentCandidate] = []
     scanned = 0
     visible = 0
     while names := query.offset(scanned).limit(_SCAN_SIZE).run(pluck=True):
@@ -270,11 +291,13 @@ def _valid_entry(entry):
 
 
 @frappe.whitelist(methods=["GET"])
-def preview(file, selection):
+def preview(file, selection) -> Response:
+    """Stream the selected attachment if its contents and permissions still match."""
+    form_input: AttachmentSelectionFormInput = {"file": file, "selection": selection}
     _require_registrar()
-    if not _valid_entry({"file": file, "selection": selection}):
+    if not _valid_entry(form_input):
         raise frappe.ValidationError(_("Choose an attachment from the list."))
-    source, _target = _source(file, selection)
+    source, _target = _source(**form_input)
     filename, content = _read_source(source)
     extension = PurePath(filename).suffix.lower()[1:]
     inline = c.INLINE_PREVIEW_TYPES.get(extension)
@@ -289,7 +312,7 @@ def preview(file, selection):
     return response
 
 
-def _register_one(source_doctype, entry, company, category):
+def _register_one(source_doctype, entry, company, category) -> AttachmentRegistration:
     user = frappe.session.user
     source, target = _source(entry["file"], entry["selection"], for_update=True)
     if target.doctype != source_doctype:
@@ -347,14 +370,19 @@ def _commit_attachment(source_doctype, entry, company, category):
 
 
 @frappe.whitelist(methods=["POST"])
-def register_selected(source_doctype, entries, company, category):
+def register_selected(source_doctype, entries, company, category) -> RegisterAttachmentsResponse:
+    """Register the selected attachments and report the outcome for each File."""
+    form_input: RegisterAttachmentsFormInput = {
+        "source_doctype": source_doctype, "entries": entries, "company": company, "category": category,
+    }
     available = options()
+    source_doctype, company, category = form_input["source_doctype"], form_input["company"], form_input["category"]
     if not target_meta(source_doctype):
         raise frappe.ValidationError(_("Choose an installed source document type."))
     if company not in available["companies"] or category not in available["categories"]:
         raise frappe.PermissionError(_("Choose a company and category you can register in."))
     try:
-        entries = frappe.parse_json(entries)
+        entries = frappe.parse_json(form_input["entries"])
     except ValueError:
         entries = None
     if (
@@ -367,8 +395,9 @@ def register_selected(source_doctype, entries, company, category):
             _("Select between 1 and {0} different attachments.").format(_BATCH_LIMIT)
         )
 
-    items = []
+    items: list[RegisteredAttachment] = []
     for entry in entries:
+        result: AttachmentRegistration
         try:
             result = _commit_attachment(source_doctype, entry, company, category)
         except (frappe.PermissionError, frappe.DoesNotExistError):

@@ -8,8 +8,10 @@ from document_management.frappe_document_management.page.document_management_con
 )
 from document_management.frappe_document_management.utils.document_provider import get_standalone_document
 
+from dinext_dms.console_models import StandaloneDocumentResponse, StandaloneMetadata
 
-def detail(name, version=None):
+
+def detail(name, version=None) -> StandaloneDocumentResponse:
     document = get_standalone_document(name)
     document.check_permission("read")
     if document.is_deleted:
@@ -21,7 +23,7 @@ def detail(name, version=None):
     if version and not selected:
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
     original = next((row for row in document.versions if selected and row.name == selected["name"]), None)
-    metadata = {
+    metadata: StandaloneMetadata = {
         "name": document.name, "document_name": document.title, "document_code": document.document_code,
         "category": document.category, "status": document.status, "ocr_status": document.ocr_status,
         "parties": document.party_name, "use_native_actions": True,

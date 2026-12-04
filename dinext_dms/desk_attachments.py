@@ -24,6 +24,13 @@ from dinext_dms.access import (
 )
 from dinext_dms.attachment_sources import attached_document, find_registration, local_attachment
 from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
+from dinext_dms.models import (
+    DeskAttachmentContext,
+    DeskAttachmentFormInput,
+    DeskAttachmentItem,
+    ResolveFileFormInput,
+    ResolveFileResponse,
+)
 
 
 def _scope_links(target):
@@ -134,7 +141,7 @@ def _get_parent(name):
         return None
 
 
-def _project(parent, pin, user):
+def _project(parent, pin, user) -> DeskAttachmentItem | None:
     if not parent or parent.is_deleted:
         return None
     if parent.get(c.OWNER_FIELD) == c.PROVIDER:
@@ -231,7 +238,7 @@ def _selected(target, files, user, *, include_detached=False):
 
 
 @catalog_target_reads()
-def context(doctype, name, files):
+def context(doctype, name, files) -> DeskAttachmentContext | None:
     user = frappe.session.user
     if not document_role_permission(user, "read") or not (target := check_target(doctype, name, user=user)):
         return None
@@ -253,8 +260,10 @@ def context(doctype, name, files):
 
 @frappe.whitelist(methods=["GET"])
 @catalog_target_reads()
-def resolve_file(file: str):
-    if not (source := _get_file(file)):
+def resolve_file(file: str) -> ResolveFileResponse | None:
+    """Find the readable document and revision represented by a File."""
+    form_input: ResolveFileFormInput = {"file": file}
+    if not (source := _get_file(form_input["file"])):
         return None
     user = frappe.session.user
     if (
@@ -285,8 +294,10 @@ def _already_linked(target, document, user):
 
 
 @frappe.whitelist(methods=["POST"])
-def attach(doctype: str, name: str, document: str):
-    target, parent, user = _change_context(doctype, name, document)
+def attach(doctype: str, name: str, document: str) -> None:
+    """Attach a readable document to the specified business record."""
+    form_input: DeskAttachmentFormInput = {"doctype": doctype, "name": name, "document": document}
+    target, parent, user = _change_context(**form_input)
     if not target_permission(target, user, "write") or not can_link_target(target, user):
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
     if not _already_linked(target, document, user):
@@ -301,8 +312,10 @@ def attach(doctype: str, name: str, document: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def detach(doctype: str, name: str, document: str):
-    target, _parent, user = _change_context(doctype, name, document)
+def detach(doctype: str, name: str, document: str) -> None:
+    """Detach a document from the specified business record."""
+    form_input: DeskAttachmentFormInput = {"doctype": doctype, "name": name, "document": document}
+    target, _parent, user = _change_context(**form_input)
     if not _can_detach_target(target, user) or not _already_linked(target, document, user):
         frappe.throw(_("The attachment is unavailable."), frappe.PermissionError)
     catalog.insert_reference(document, target, relation=c.DETACHED_ATTACHMENT)

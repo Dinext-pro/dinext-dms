@@ -432,10 +432,48 @@
 		return { anchor, target, button, controlsId, expanded, smallScreen, label, toggleSearch };
 	}
 
+	function localizeConsoleDialog() {
+		if (frappe.get_route()[0] !== "document-management-console") return;
+		const dialog = window.cur_dialog;
+		if (dialog?.title === __("Upload New Version")) {
+			const note = dialog.get_field("change_log");
+			if (note?.df.default === "Uploaded new version" && note.get_value() === note.df.default) {
+				const label = __("Uploaded new version");
+				if (label !== note.df.default) note.set_value(label);
+			}
+			return;
+		}
+		if (dialog?.title !== __("External share links")) return;
+		const options = new Map([
+			["Original", __("Original")],
+			["Searchable PDF", __("Searchable PDF")],
+		]);
+		const wrapper = dialog.get_field("links_html")?.$wrapper.get(0);
+		if (!wrapper) return;
+
+		// The shared dialog renders API values into the list again after create and revoke.
+		const translateRows = () => {
+			for (const cell of wrapper.querySelectorAll(".share-link-row > span")) {
+				const text = cell.firstChild;
+				if (text?.nodeType !== Node.TEXT_NODE) continue;
+				const value = text.data.split(" · ", 1)[0];
+				const translated = options.get(value);
+				if (translated && translated !== value) text.data = translated + text.data.slice(value.length);
+			}
+		};
+		const observer = new MutationObserver(translateRows);
+		translateRows();
+		observer.observe(wrapper, { childList: true });
+		dialog.$wrapper.one("hide.bs.modal", () => observer.disconnect());
+	}
+
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
 		sort_by, total_documents, manage_share_links,
 		open_native_upload, load_text_preview }) {
 		const { computed, ref } = Vue;
+		const dialogEvent = "frappe.ui.Dialog:shown.dinextDmsConsole";
+		Vue.onMounted(() => $(document).on(dialogEvent, localizeConsoleDialog));
+		Vue.onUnmounted(() => $(document).off(dialogEvent, localizeConsoleDialog));
 		const card = frappe.dinext_dms.documentCard;
 		const { request, consoleRequest, cardRequest, failureMessage, unconfirmed,
 			documentUrl, present, showDialog, showError, upload } = card;

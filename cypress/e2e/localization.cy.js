@@ -59,4 +59,57 @@ describe("DMS Russian localization", () => {
 			expect(messages).to.include("Выберите редакцию.");
 		});
 	});
+
+	function openNativeCard() {
+		const { document, title } = Cypress.env("dmsProviders").native;
+		visitRussianDesk("/app/document-management-console?" + new URLSearchParams({ document }));
+		cy.get(".paperless-sidebar").should("contain.text", title);
+	}
+
+	it("translates file types in the existing share links list", () => {
+		cy.intercept("**/api/method/document_management.frappe_document_management.utils.document_sharing.get_share_links*", {
+			body: {
+				message: ["Original", "Searchable PDF"].map(file_version => ({
+					file_version, expires_at: "2026-12-07 12:00:00", access_count: 1, max_views: 5,
+				})),
+			},
+		}).as("shareLinks");
+		openNativeCard();
+		cy.contains(".paperless-sidebar button", "Открыть внешний доступ").click();
+		cy.wait("@shareLinks");
+		cy.get(".modal:visible .share-link-row").should("have.length", 2)
+			.and("contain.text", "Оригинал").and("contain.text", "PDF с поиском").and("contain.text", "1/5");
+	});
+
+	it("translates the default note in the native upload dialog", () => {
+		cy.intercept("GET", "**/api/method/dinext_dms.console.options*").as("consoleOptions");
+		openNativeCard();
+		cy.wait("@consoleOptions").its("response.statusCode").should("eq", 200);
+		cy.window().then(win => {
+			const file = new win.File(["Synthetic version note"], "locale.txt");
+			cy.stub(win.frappe.dinext_dms, "pickFiles").resolves([file]).as("versionPicker");
+		});
+		cy.contains(".paperless-sidebar button", /^\s*Загрузить новую версию\s*$/).click();
+		cy.get("@versionPicker").should("have.been.calledOnce");
+		cy.get(".modal:visible textarea[data-fieldname=change_log]").should("have.value", "Новая версия загружена");
+	});
+
+	it("translates system health index counts and endpoint names", () => {
+		cy.intercept("**/api/method/document_management.frappe_document_management.doctype.document_management_settings.document_management_settings.check_system_health*", {
+			body: {
+				message: {
+					rag_index: { valid: true, chunks: 3 },
+					endpoints: { chat: { provider: "OpenAI Compatible", ok: true },
+						embedding: { provider: "Local", ok: true, detail: "Local" } },
+				},
+			},
+		}).as("systemHealth");
+		visitRussianDesk("/app/document-management-settings");
+		const maintenance = '.inner-group-button[data-label="' + encodeURIComponent("Обслуживание") + '"]';
+		cy.get(maintenance).find("button[data-toggle=dropdown]").click();
+		cy.contains(maintenance + " .dropdown-menu.show a", "Проверить состояние системы").click();
+		cy.wait("@systemHealth");
+		cy.get(".modal:visible .msgprint").should("contain.text", "Фрагменты (3)")
+			.and("contain.text", "Чат (").and("contain.text", "Эмбеддинги (").and("contain.text", "Локально");
+	});
 });

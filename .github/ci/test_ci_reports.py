@@ -81,13 +81,23 @@ class TestPublishedReports(unittest.TestCase):
         self.assertNotIn(PRIVATE, result.stdout + result.stderr)
         self.assertEqual(len(ET.parse(self.work / "local-report.xml").findall(".//testcase")), 2)
 
+    def test_verification_requires_all_layout_suites(self):
+        result = self.invoke("check-browser", self.browser, self.work / "layout-missing.xml")
+        self.assertNotEqual(result.returncode, 0)
+        for missing in (
+            "Document thumbnails in Grid View",
+            "Adaptive Grid View layout",
+            "DMS sidebar width",
+            "DMS saved view preferences",
+        ):
+            self.assertIn(missing, result.stdout)
+
     def complete_browser_suite(self):
-        from ci_reports import BROWSER, FOLDER_SUITES, folder_case_titles
+        from ci_reports import BROWSER, REQUIRED_CASE_SUITES, browser_case_titles
         self.assertIn("Document metadata and category overrides", BROWSER)
-        self.assertEqual(len(BROWSER), 11)
         suite = ET.Element("testsuite")
         for title, spec in BROWSER.items():
-            cases = folder_case_titles(spec) if title in FOLDER_SUITES else ["Regression"]
+            cases = browser_case_titles(title, spec) if title in REQUIRED_CASE_SUITES else ["Regression"]
             for case_name in cases:
                 ET.SubElement(suite, "testcase", name=f"{title} {case_name}")
         return suite
@@ -107,33 +117,42 @@ class TestPublishedReports(unittest.TestCase):
         self.assertIn("1 skipped", pending.stdout)
         self.assertNotIn("Missing", pending.stdout)
 
-    def test_folder_reports_require_each_source_case_once(self):
-        from ci_reports import FOLDER_SUITES, folder_case_titles
-        titles = [folder_case_titles(spec) for spec in FOLDER_SUITES.values()]
-        self.assertEqual([len(group) for group in titles], [4, 2, 3])
-        self.assertEqual(len({title for group in titles for title in group}), 9)
-        suite = self.complete_browser_suite()
-        case = next(item for item in suite if item.get("name").startswith(next(iter(FOLDER_SUITES)) + " "))
+    def test_required_browser_reports_require_each_source_case_once(self):
+        groups_and_cases = {
+            "Folder browsing in the native DMS console":
+                "sorts real folder pages, retries a failed page and discards an old append after leaving the folder",
+            "Document thumbnails in Grid View":
+                "shows page one of the displayed revision in both themes",
+            "Adaptive Grid View layout":
+                "fits two phone columns and four tablet columns through the viewport breakpoints",
+            "DMS sidebar width":
+                "sets the exact 30–70% keyboard limits in List Cards and Table View",
+            "DMS saved view preferences":
+                "blocks a remembered view with unavailable filters and forgets a missing view",
+        }
         path = self.browser / "browser-deadbeef.xml"
         output = self.work / "verified.xml"
-        suite.remove(case)
-        for copies in (0, 2):
-            with self.subTest(copies=copies):
-                for _ in range(copies):
-                    ET.SubElement(suite, "testcase", case.attrib)
-                ET.ElementTree(suite).write(path)
-                result = self.invoke("check-browser", self.browser, output)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Incomplete or repeated folder cases", result.stdout)
+        for group, title in groups_and_cases.items():
+            for copies in (0, 2):
+                with self.subTest(group=group, copies=copies):
+                    suite = self.complete_browser_suite()
+                    case = next(item for item in suite if item.get("name") == f"{group} {title}")
+                    suite.remove(case)
+                    for _ in range(copies):
+                        ET.SubElement(suite, "testcase", case.attrib)
+                    ET.ElementTree(suite).write(path)
+                    result = self.invoke("check-browser", self.browser, output)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"Incomplete or repeated browser cases: {group}", result.stdout)
 
-    def test_all_folder_reports_preserve_safe_case_names_and_locations(self):
-        from ci_reports import FOLDER_SUITES, folder_case_titles
-        for group, spec in FOLDER_SUITES.items():
+    def test_required_browser_reports_preserve_safe_case_names_and_locations(self):
+        from ci_reports import REQUIRED_CASE_SUITES, browser_case_titles
+        for index, (group, spec) in enumerate(REQUIRED_CASE_SUITES.items()):
             suite = ET.Element("testsuite")
-            name = folder_case_titles(spec)[0]
+            name = browser_case_titles(group, spec)[0]
             case = ET.SubElement(suite, "testcase", name=f"{group} {name}", classname=PRIVATE)
             ET.SubElement(case, "failure", message=f"Cookie: sid={PRIVATE}").text = f"{spec}.cy.js:37:8"
-            ET.ElementTree(suite).write(self.browser / f"browser-{spec}.xml")
+            ET.ElementTree(suite).write(self.browser / f"browser-required-{index}.xml")
         output = self.raw / "browser-tests.xml"
         self.invoke("check-browser", self.browser, output)
         result = self.invoke("publish", self.raw, self.public)
@@ -141,10 +160,25 @@ class TestPublishedReports(unittest.TestCase):
         path = self.public / "browser-tests.xml"
         self.assertNotIn(PRIVATE, path.read_text())
         cases = {case.get("classname"): case for case in ET.parse(path).findall(".//testcase")}
-        for group, spec in FOLDER_SUITES.items():
+        for group, spec in REQUIRED_CASE_SUITES.items():
             case = cases[group]
-            self.assertEqual(case.get("name"), folder_case_titles(spec)[0])
+            self.assertEqual(case.get("name"), browser_case_titles(group, spec)[0])
             self.assertIn(f"cypress/e2e/{spec}.cy.js:37", case.find("failure").get("message").replace("\\", "/"))
+
+    def test_browser_reports_keep_parameterized_titles(self):
+        examples = {
+            "Installed Document providers": "opens the native Document from the Desk list route",
+            "Assigned approvers for managed Document revisions":
+                "keeps edits across tabs after a conflict on 390px dark Desk",
+        }
+        suite = ET.Element("testsuite")
+        for group, name in examples.items():
+            ET.SubElement(suite, "testcase", name=f"{group} {name}")
+        ET.ElementTree(suite).write(self.browser / "browser-parameterized.xml")
+        output = self.work / "parameterized.xml"
+        self.invoke("check-browser", self.browser, output)
+        cases = {case.get("classname"): case.get("name") for case in ET.parse(output).findall(".//testcase")}
+        self.assertEqual({group: cases[group] for group in examples}, examples)
 
     def test_early_infrastructure_failure_publishes_only_validated_stage_outcomes(self):
         result = self.invoke("publish", self.raw, self.public, env={

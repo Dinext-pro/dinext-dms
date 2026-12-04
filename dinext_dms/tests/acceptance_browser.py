@@ -12,12 +12,46 @@ from document_management.frappe_document_management.page.document_management_con
 
 from dinext_dms import approvals, constants as c
 from dinext_dms.ingestion import ingest
+from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment,
     seed_document_metadata_scenarios,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
+from dinext_dms.tests.test_thumbnails import sample_pdf
+
+
+def seed_layout_fixtures(project):
+    token = frappe.generate_hash(length=10)
+    # The console also searches the open PDF, so use plain words for the layout fixtures.
+    pdf_title = f"DMS Grid PDF {token}"
+    text_title = f"DMS Grid Text {token}"
+    source = {
+        "company": COMPANY,
+        "category": ARCHIVE_CATEGORY,
+        "primary_doctype": "Project",
+        "primary_name": project,
+    }
+    effective = ingest(
+        filename="grid.pdf", content=sample_pdf(), title=pdf_title,
+        operation_id=frappe.generate_hash(), **source,
+    )
+    submit_revision(effective.name, frappe.generate_hash())
+    working = ingest(
+        filename="grid-draft.pdf", content=sample_pdf((0, 175, 0)), title=pdf_title,
+        operation_id=frappe.generate_hash(), document=effective.document,
+    )
+    text = ingest(
+        filename="grid-note.txt", content=b"Test text with no PDF preview", title=text_title,
+        operation_id=frappe.generate_hash(), **source,
+    )
+    submit_revision(text.name, frappe.generate_hash())
+    return {
+        "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name},
+        "dmsSearchToolbar": {"document": effective.document, "title": pdf_title},
+        "dmsSidebarHeader": {"effective": effective.name, "working": working.name},
+    }
 
 
 def main():
@@ -66,6 +100,7 @@ def main():
                               primary_doctype="Project", primary_name=project)
             rows[category] = {"document": revision.document, "revision": revision.name, "title": revision.title}
         approvals.request_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
+        layout = seed_layout_fixtures(project)
         frappe.set_user("Administrator")
         frappe.db.commit()
         acknowledgment = seed_configured_acknowledgment()
@@ -77,6 +112,7 @@ def main():
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
         data["dmsLocalizationUser"] = localization_user
+        data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
                     dmsProviders={"native": {"document": native["docname"], "title": native_title},

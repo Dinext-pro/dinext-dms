@@ -11,6 +11,7 @@ from frappe.utils import cint
 from dinext_dms import constants as c
 from dinext_dms.access import can_use_documents
 from dinext_dms.file_markers import IS_DMS
+from dinext_dms.models import FolderOptionsFormInput, FolderOptionsResponse, ManageFolderFormInput, ManageFolderResponse
 
 HOME = "Home"
 SYSTEM_FOLDERS = {HOME, "Home/Attachments"}
@@ -354,7 +355,12 @@ def _flag(value):
 
 
 @frappe.whitelist(methods=["POST"])
-def manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None):
+def manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None) -> ManageFolderResponse:
+    """Create, update, move, or delete a readable DMS folder."""
+    form_input: ManageFolderFormInput = {
+        "operation": operation, "folder": folder, "parent": parent, "title": title,
+        "is_private": is_private, "is_dms": is_dms,
+    }
     # Failed native File operations can add their own detailed permission messages.
     messages = list(frappe.local.message_log)
     # Frappe can abort in File.after_rename before the closing hook runs.
@@ -362,7 +368,7 @@ def manage_folder(operation, folder=None, parent=None, title=None, is_private=No
     outer_renames = frappe.flags.dms_folder_renames
     frappe.flags.dms_folder_renames = dict(outer_renames or {})
     try:
-        return _manage_folder(operation, folder, parent, title, is_private, is_dms)
+        return _manage_folder(**form_input)
     except (frappe.PermissionError, frappe.DoesNotExistError):
         frappe.local.message_log = messages
         _unavailable()
@@ -373,7 +379,7 @@ def manage_folder(operation, folder=None, parent=None, title=None, is_private=No
             frappe.flags.dms_folder_renames = outer_renames
 
 
-def _manage_folder(operation, folder, parent, title, is_private, is_dms):
+def _manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None) -> ManageFolderResponse:
     _require_console()
     if not isinstance(operation, str) or operation not in {"create", "update", "move", "delete"}:
         frappe.throw(_("Invalid folder operation."))
@@ -446,23 +452,28 @@ def _manage_folder(operation, folder, parent, title, is_private, is_dms):
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
-def get_folder_options(doctype, txt, searchfield, start, page_len, filters=None):
+def get_folder_options(doctype, txt, searchfield, start, page_len, filters=None) -> FolderOptionsResponse:
+    """Search visible folders, optionally limiting results to valid move destinations."""
+    form_input: FolderOptionsFormInput = {
+        "doctype": doctype, "txt": txt, "searchfield": searchfield,
+        "start": start, "page_len": page_len, "filters": filters,
+    }
     _require_console()
-    if doctype != "File":
+    if form_input["doctype"] != "File":
         return []
     tree = FolderTree()
-    options = frappe.parse_json(filters) if filters else {}
+    options = frappe.parse_json(form_input["filters"]) if form_input.get("filters") else {}
     if not isinstance(options, dict):
         return []
     excluded = set()
     source = options.get("move_folder")
-    if source:
-        if source not in tree.visible or not tree.permissions(source)["move"]:
+    if source not in (None, ""):
+        if not isinstance(source, str) or source not in tree.visible or not tree.permissions(source)["move"]:
             _unavailable()
         excluded = {source} | tree.descendants(source)
-    query = (txt or "").casefold()
+    query = (form_input["txt"] or "").casefold()
     matches = sorted((name for name in tree.visible
                       if name not in excluded and query in name.casefold() and (not source or tree.can_write(name))),
                      key=lambda name: (tree.visible[name].file_name.casefold(), name))
-    start, page_len = max(0, start), min(100, max(0, page_len))
+    start, page_len = max(0, form_input["start"]), min(100, max(0, form_input["page_len"]))
     return [(name, tree.visible[name].file_name) for name in matches[start:start + page_len]]

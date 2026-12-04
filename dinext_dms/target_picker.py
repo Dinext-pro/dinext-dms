@@ -12,6 +12,7 @@ from dinext_dms import catalog
 from dinext_dms import constants as c
 from dinext_dms.access import can_use_documents, check_target, company_allowed, roles
 from dinext_dms.link_rules import allowed_link_doctypes, check_link_target, link_doctypes_allowed
+from dinext_dms.models import TargetPickerFormInput
 from dinext_dms.target_records import target_meta
 
 _RELATED_FILTERS = {"filter", "trash_filter"}
@@ -91,17 +92,22 @@ def _page_length(page_len):
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
-def search_types(doctype, txt, searchfield, start, page_len, filters=None):
-    if doctype != "DocType":
+def search_types(doctype, txt, searchfield, start, page_len, filters=None) -> list[tuple[str]]:
+    """List DocTypes available for the requested DMS operation."""
+    form_input: TargetPickerFormInput = {
+        "doctype": doctype, "txt": txt, "searchfield": searchfield,
+        "start": start, "page_len": page_len, "filters": filters,
+    }
+    if form_input["doctype"] != "DocType":
         return []
-    purpose = _purpose(filters)
+    purpose = _purpose(form_input.get("filters"))
     if purpose == "settings":
         if not frappe.has_permission(c.SETTINGS, "write"):
             return []
     elif not _can_choose():
         return []
-    start = max(0, cint(start))
-    needle = txt[:140].casefold()
+    start = max(0, cint(form_input["start"]))
+    needle = form_input["txt"][:140].casefold()
     related = None
     trashed = purpose == "trash_filter"
     if purpose in _RELATED_FILTERS:
@@ -121,7 +127,7 @@ def search_types(doctype, txt, searchfield, start, page_len, filters=None):
             doctype for doctype in matching
             if any(_has_related_match(doctype, name, trashed=trashed) for name in sorted(related[doctype]))
         )
-    return [(name,) for name in islice(matching, start, start + _page_length(page_len))]
+    return [(name,) for name in islice(matching, start, start + _page_length(form_input["page_len"]))]
 
 
 def _candidates(meta, txt, start, limit):
@@ -179,10 +185,16 @@ def _shared_matches(meta, txt, user):
 
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
-def search_records(doctype, txt, searchfield, start, page_len, filters=None):
+def search_records(doctype, txt, searchfield, start, page_len, filters=None) -> list[tuple[object, ...] | list[object]]:
+    """Find readable or linkable records using the native Link query format."""
+    form_input: TargetPickerFormInput = {
+        "doctype": doctype, "txt": txt, "searchfield": searchfield,
+        "start": start, "page_len": page_len, "filters": filters,
+    }
+    doctype, txt = form_input["doctype"], form_input["txt"]
     if not _can_choose() or not (meta := target_meta(doctype)):
         return []
-    purpose = _purpose(filters)
+    purpose = _purpose(form_input.get("filters"))
     user = frappe.session.user
     if purpose in _RELATED_FILTERS:
         if doctype == "Company":
@@ -191,8 +203,8 @@ def search_records(doctype, txt, searchfield, start, page_len, filters=None):
                 (name,) for name in frappe.get_all("Company", pluck="name", order_by="name")
                 if needle in name.casefold() and company_allowed(name, user)
             ]
-            offset = max(0, cint(start))
-            return companies[offset:offset + _page_length(page_len)]
+            offset = max(0, cint(form_input["start"]))
+            return companies[offset:offset + _page_length(form_input["page_len"])]
         purpose = "read"
     if purpose not in {"read", "write"} and not link_doctypes_allowed(doctype):
         return []
@@ -201,8 +213,8 @@ def search_records(doctype, txt, searchfield, start, page_len, filters=None):
         if purpose in {"read", "write"}:
             return check_target(doctype, name, user=user, permission=purpose)
         return check_link_target(doctype, name, user=user)
-    remaining = _page_length(page_len)
-    skip = max(0, cint(start))
+    remaining = _page_length(form_input["page_len"])
+    skip = max(0, cint(form_input["start"]))
     txt = txt[:140].strip()
     known_name = ((txt,),) if txt else ()
     candidates = chain(known_name, _listed_matches(meta, txt), _shared_matches(meta, txt, user))

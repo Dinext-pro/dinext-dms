@@ -24,8 +24,10 @@ from dinext_dms.access import (
     target_company,
 )
 from dinext_dms.approvals import draft_lifecycle_actions
+from dinext_dms.console_models import CatalogOptionsResponse, ManagedDocumentResponse, RevisionCatalogResponse
 from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
+from dinext_dms.models import RevisionSummary, TargetRecord
 from dinext_dms.revisions import can_discard_revision, display_state, was_published
 from dinext_dms.target_records import target_creation
 
@@ -46,7 +48,7 @@ REVISION_ORDERS = {
 SORT_OPTIONS = DOCUMENT_ORDERS.keys() | REVISION_ORDERS.keys()
 
 
-def revision_view(revision):
+def revision_view(revision) -> RevisionSummary:
     return {
         "name": revision.name,
         "title": revision.title,
@@ -63,7 +65,7 @@ def revision_view(revision):
     }
 
 
-def detail(name):
+def detail(name) -> ManagedDocumentResponse:
     parent = read_catalog_record(c.DOCUMENT, name)
     require_document(parent)
     user = frappe.session.user
@@ -183,7 +185,7 @@ def unlink(document, reference):
     frappe.delete_doc(c.REFERENCE, row.name, ignore_permissions=True)
 
 
-def options():
+def options() -> CatalogOptionsResponse:
     user = frappe.session.user
     if not can_use_documents(user):
         return {"can_create": False, "can_import_attachments": False, "categories": [], "companies": []}
@@ -249,7 +251,7 @@ def matching_references(doctype, name):
     return references
 
 
-def parse_related_records(filters):
+def parse_related_records(filters) -> list[TargetRecord]:
     if "related_records" in filters:
         rows = filters["related_records"]
     else:
@@ -540,7 +542,7 @@ def list_documents(
     physical_folders=None,
     with_folder=False,
     previews_only=False,
-):
+) -> RevisionCatalogResponse:
     page_size = page_size or PAGE_SIZE
     if scope not in SCOPES or sort_by not in SORT_OPTIONS:
         frappe.throw(_("Unknown document filter."))

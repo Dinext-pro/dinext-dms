@@ -16,8 +16,9 @@ from dinext_dms import catalog, constants as c
 from dinext_dms.access import document_allowed, revision_allowed
 from dinext_dms.document_fields import can_read_ocr
 from dinext_dms.identity import fingerprint
-from dinext_dms.revisions import is_published_revision, revision_text
 from dinext_dms.rag_config import configured, embed, get_config
+from dinext_dms.revisions import is_published_revision, revision_text
+from dinext_dms.search_models import SearchReference, SemanticSearchFormInput, SemanticSearchItem, SemanticSearchResponse
 from dinext_dms.storage import version_content
 
 
@@ -326,7 +327,7 @@ def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_
     return selected
 
 
-def reference(chunk):
+def reference(chunk) -> SearchReference:
     return {key: chunk[key] for key in ("document", "revision", "title", "version", "page", "score")} | {
         "url": "/app/dinext-document-revision/" + quote(chunk["revision"], safe=""),
         "excerpt": chunk["content"][:360],
@@ -334,12 +335,14 @@ def reference(chunk):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def search(query: str, filters=None, limit=20):
-    query = (query or "").strip()
+def search(query: str, filters=None, limit=20) -> SemanticSearchResponse:
+    """Find relevant excerpts in readable published revisions."""
+    form_input: SemanticSearchFormInput = {"query": query, "filters": filters, "limit": limit}
+    query = (form_input["query"] or "").strip()
     if not query or len(query) > 4000:
         frappe.throw(_("Enter a search query of up to 4000 characters."))
-    maximum = max(1, min(cint(limit), 100))
-    filters = parse_filters(filters)
+    maximum = max(1, min(cint(form_input.get("limit")), 100))
+    filters = parse_filters(form_input.get("filters"))
     if not configured():
         return {"results": [], "status": "unconfigured"}
     if folder_scope(filters, remember=True) == set():
@@ -347,7 +350,7 @@ def search(query: str, filters=None, limit=20):
     chunks = retrieve(query, filters, limit=maximum, distinct=True)
     if chunks:
         _refresh_reads()
-    results = {}
+    results: dict[str, SemanticSearchItem] = {}
     physical = folder_scope(filters)
     for chunk in chunks:
         if not readable(chunk, physical):

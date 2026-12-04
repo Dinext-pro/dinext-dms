@@ -44,10 +44,23 @@ trap 'exit 143' TERM
 cd "$repo"
 report=(--reporter junit --reporter-options "mochaFile=$raw/browser-[hash].xml,toConsole=false,includePending=true")
 ui_config="baseUrl=http://localhost:$port,viewportWidth=1440,viewportHeight=900,defaultCommandTimeout=45000,pageLoadTimeout=90000,responseTimeout=90000,screenshotOnRunFailure=false,video=false"
+catalog_specs=(
+    cypress/e2e/installed_providers.cy.js
+    cypress/e2e/sidebar_workflow_help.cy.js
+    cypress/e2e/workspace_skeleton.cy.js
+    cypress/e2e/configured_acknowledgment.cy.js
+    cypress/e2e/semantic_rebuild.cy.js
+    cypress/e2e/document_metadata_layout.cy.js
+    cypress/e2e/localization.cy.js
+    cypress/e2e/grid_thumbnails.cy.js
+    cypress/e2e/sidebar_resize.cy.js
+    cypress/e2e/saved_view_preferences.cy.js
+)
+catalog_spec_list=$(IFS=,; printf '%s' "${catalog_specs[*]}")
 status=0
 if stage fixtures run_fixture seed; then
     DINEXT_DMS_BROWSER_FIXTURE="$state/session.json" stage catalog "$modules/.bin/cypress" run --headless --browser electron --project "$repo" \
-        --spec 'cypress/e2e/installed_providers.cy.js,cypress/e2e/sidebar_workflow_help.cy.js,cypress/e2e/workspace_skeleton.cy.js,cypress/e2e/configured_acknowledgment.cy.js,cypress/e2e/semantic_rebuild.cy.js,cypress/e2e/document_metadata_layout.cy.js,cypress/e2e/localization.cy.js' \
+        --spec "$catalog_spec_list" \
         --config "$ui_config" "${report[@]}" || status=1
 else
     status=1

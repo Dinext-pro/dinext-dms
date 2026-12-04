@@ -6,6 +6,7 @@ import subprocess
 from contextvars import ContextVar
 from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
+from typing import cast
 
 import frappe
 from frappe import _
@@ -16,6 +17,14 @@ from pypika.terms import ExistsCriterion
 from document_management.frappe_document_management.utils.document_sharing import _share_url, _token_hash, share_controls
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, guest_card_grant, is_managed_name, permission_user, revision_allowed, roles
+from dinext_dms.models import (
+    CreateShareLinkFormInput,
+    CreateShareLinkResponse,
+    DocumentFormInput,
+    RevokeShareLinkResponse,
+    ShareLinkFormInput,
+    ShareLinkResponse,
+)
 from dinext_dms.storage import read_blob, remove_blob, version_for, write_blob
 
 DOCTYPE = "Document Share Link"
@@ -180,25 +189,32 @@ def _audit(parent, name, *, revoked=False):
 def create_share_link(
     document, expiration_days=7, file_version=PREVIEW, hide_download_button=None, revision=None,
     max_views=0, passcode=None,
-):
-    parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
+) -> CreateShareLinkResponse:
+    """Issue an external link for the current effective revision."""
+    form_input: CreateShareLinkFormInput = {
+        "document": document, "expiration_days": expiration_days, "file_version": file_version,
+        "hide_download_button": hide_download_button, "revision": revision, "max_views": max_views,
+        "passcode": passcode,
+    }
+    parent = frappe.get_doc(c.DOCUMENT, form_input["document"], for_update=True)
     creator = frappe.session.user
-    sealed = _eligible_revision(parent, creator, revision)
+    sealed = _eligible_revision(parent, creator, form_input.get("revision"))
     if not sealed:
         _denied()
     try:
-        days = int(expiration_days)
+        days = int(form_input.get("expiration_days", 7))
     except (ValueError, TypeError):
         days = 0
     if not 1 <= days <= 365:
         frappe.throw(_("Expiration days must be between 1 and 365."))
+    file_version = form_input.get("file_version", PREVIEW)
     if file_version not in (PREVIEW, ORIGINAL):
         frappe.throw(_("Invalid shared file version."))
 
-    controls = share_controls(max_views, passcode)
+    controls = share_controls(form_input.get("max_views"), form_input.get("passcode"))
     version = _checked_version(sealed, for_update=True)
     original = _original_bytes(version)
-    original_allowed = file_version == ORIGINAL and not cint(hide_download_button)
+    original_allowed = file_version == ORIGINAL and not cint(form_input.get("hide_download_button"))
     preview_sha = version.preview_checksum
     if not original_allowed and preview_sha in (None, "", version.file_checksum):
         preview_sha = _persist_rendered_preview(version, original)
@@ -230,15 +246,21 @@ def create_share_link(
     finally:
         _LINK_INSERT.reset(write)
     _audit(parent, link.name)
-    return frappe._dict(
-        name=link.name, url=_share_url(token), expires_at=link.expires_at,
-        max_views=controls["max_views"], has_passcode=bool(controls.get("passcode_hash")),
-    )
+    response: CreateShareLinkResponse = {
+        "name": link.name,
+        "url": _share_url(token),
+        "expires_at": link.expires_at,
+        "max_views": controls["max_views"],
+        "has_passcode": bool(controls.get("passcode_hash")),
+    }
+    return cast(CreateShareLinkResponse, frappe._dict(response))
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_share_links(document):
-    parent = frappe.get_doc(c.DOCUMENT, document)
+def get_share_links(document) -> list[ShareLinkResponse]:
+    """List the current user's manageable external links for a document."""
+    form_input: DocumentFormInput = {"document": document}
+    parent = frappe.get_doc(c.DOCUMENT, form_input["document"])
     if not _can_manage(parent, frappe.session.user):
         _denied()
     rows = frappe.get_all(
@@ -250,11 +272,14 @@ def get_share_links(document):
     )
     for row in rows:
         row["has_passcode"] = bool(row.pop("passcode_hash", None))
-    return rows
+    return cast(list[ShareLinkResponse], rows)
 
 
 @frappe.whitelist(methods=["POST"])
-def revoke_share_link(name):
+def revoke_share_link(name) -> RevokeShareLinkResponse:
+    """Disable an external link to a managed revision."""
+    form_input: ShareLinkFormInput = {"name": name}
+    name = form_input["name"]
     parent_name = frappe.db.get_value(DOCTYPE, name, "document")
     if not parent_name:
         _denied()

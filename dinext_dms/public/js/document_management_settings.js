@@ -1,5 +1,36 @@
+function localizeSystemHealth() {
+    const dialog = frappe.msg_dialog;
+    if (!dialog || window.cur_dialog !== dialog
+            || window.cur_frm?.doctype !== "Document Management Settings"
+            || dialog.header.find(".modal-title").text() !== __("Document Management System Health")) return;
+
+    const endpointLabels = new Map([
+        ["chat", __("Chat", null, "DMS system health")],
+        ["embedding", __("Embeddings", null, "DMS system health")],
+        ["embeddings", __("Embeddings", null, "DMS system health")],
+        ["ocr", __("OCR")],
+    ]);
+    const content = dialog.msg_area.get(0);
+    for (const cell of content.querySelectorAll("td:first-child")) {
+        const match = cell.textContent.match(/^([a-z]+) \((.*)\)$/);
+        if (!match || !endpointLabels.has(match[1])) continue;
+        cell.textContent = endpointLabels.get(match[1]) + " (" + __(match[2]) + ")";
+        const detail = cell.nextElementSibling?.lastChild;
+        if (detail?.nodeType === Node.TEXT_NODE && detail.data.trim() === "Local") {
+            detail.data = " " + __("Local", null, "DMS provider location");
+        }
+    }
+    for (const paragraph of content.querySelectorAll("p")) {
+        const detail = paragraph.lastChild;
+        const match = detail?.nodeType === Node.TEXT_NODE && detail.data.match(/^\s*(\d+) chunks\s*$/);
+        if (match) detail.data = " " + __("{0} chunks", [match[1]]);
+    }
+}
+
 frappe.ui.form.on("Document Management Settings", {
     setup(frm) {
+        const dialogEvent = "frappe.ui.Dialog:shown.dinextDmsSystemHealth";
+        $(document).off(dialogEvent, localizeSystemHealth).on(dialogEvent, localizeSystemHealth);
         frm.set_query("custom_dinext_link_doctypes", () => ({
             query: "dinext_dms.target_picker.search_types",
             filters: { purpose: "settings" },

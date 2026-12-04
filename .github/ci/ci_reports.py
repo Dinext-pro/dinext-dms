@@ -11,14 +11,18 @@ from xml.etree import ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FOLDER_SUITES = {
+REQUIRED_CASE_SUITES = {
     "Folder browsing in the native DMS console": "folder_catalog",
     "Folder and document actions in the native DMS console": "folder_actions",
     "Folder views and delegated access in the native DMS console": "folder_views",
+    "Document thumbnails in Grid View": "grid_thumbnails",
+    "Adaptive Grid View layout": "grid_thumbnails",
+    "DMS sidebar width": "sidebar_resize",
+    "DMS saved view preferences": "saved_view_preferences",
 }
 BROWSER = {
     "Installed Document providers": "installed_providers",
-    **FOLDER_SUITES,
+    **REQUIRED_CASE_SUITES,
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
@@ -30,9 +34,13 @@ BROWSER = {
 }
 # The other case titles are literal strings in their specs.
 PARAMETERIZED_TITLES = {
-    "installed_providers": {f"opens the {kind} Document from the Desk list route" for kind in ("native", "managed")},
-    "assigned_approvers": {f"keeps edits across tabs after a conflict on {width}px {theme} Desk"
-                           for width, theme in ((1440, "light"), (390, "dark"))},
+    "Installed Document providers": {
+        f"opens the {kind} Document from the Desk list route" for kind in ("native", "managed")
+    },
+    "Assigned approvers for managed Document revisions": {
+        f"keeps edits across tabs after a conflict on {width}px {theme} Desk"
+        for width, theme in ((1440, "light"), (390, "dark"))
+    },
 }
 STAGES = ("fixtures", "catalog", "folders", "assigned-approvers", "release", "cleanup")
 OPERATIONS = ("request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should")
@@ -57,7 +65,7 @@ def identity(case, kind, number):
             else:
                 continue
             path = ROOT / "cypress/e2e" / (spec + ".cy.js")
-            if (title in PARAMETERIZED_TITLES.get(spec, ())
+            if (title in PARAMETERIZED_TITLES.get(suite, ())
                     or (title and "\n" not in title and f'"{title}"' in source(path))):
                 return suite, title, path
             return suite, fallback, path
@@ -118,9 +126,14 @@ def write_junit(paths, output, kind):
     return suite
 
 
-def folder_case_titles(spec):
+def browser_case_titles(group, spec):
     path = ROOT / "cypress/e2e" / (spec + ".cy.js")
-    return re.findall(r'^\s+it\("([^"\n]+)",', source(path), re.MULTILINE)
+    pattern = rf'^describe\("{re.escape(group)}",[^\n]*\n(.*?)^\}}\);'
+    match = re.search(pattern, source(path), re.MULTILINE | re.DOTALL)
+    if not match:
+        return []
+    literal_titles = re.findall(r'^\s+it\("([^"\n]+)",', match[1], re.MULTILINE)
+    return literal_titles + sorted(PARAMETERIZED_TITLES.get(group, ()))
 
 
 def check_browser(raw, output):
@@ -129,13 +142,13 @@ def check_browser(raw, output):
     if missing:
         print("Missing browser suites: " + ", ".join(sorted(missing)))
     incomplete = []
-    for group, spec in FOLDER_SUITES.items():
-        expected = folder_case_titles(spec)
+    for group, spec in REQUIRED_CASE_SUITES.items():
+        expected = browser_case_titles(group, spec)
         actual = [case.get("name") for case in suite if case.get("classname") == group]
         if not expected or sorted(expected) != sorted(actual):
             incomplete.append(group)
     if incomplete:
-        print("Incomplete or repeated folder cases: " + ", ".join(incomplete))
+        print("Incomplete or repeated browser cases: " + ", ".join(incomplete))
     print(f"{len(suite)} browser tests, {suite.get('failures')} failed, "
           f"{suite.get('errors')} errors, {suite.get('skipped')} skipped")
     return bool(missing or incomplete or any(len(case) for case in suite))

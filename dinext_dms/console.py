@@ -28,8 +28,33 @@ from dinext_dms.access import (
     revision_allowed,
     roles,
 )
+from dinext_dms.console_models import (
+    ConsoleCatalogFormInput,
+    ConsoleDocumentResponse,
+    ConsoleFilters,
+    ConsoleOptionsResponse,
+    ConsolePageFormInput,
+    ConsolePageResponse,
+    DocumentTagResponse,
+    OpenDocumentFormInput,
+    SavedViewResponse,
+    SaveViewFormInput,
+    StandaloneDocumentResponse,
+)
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ALLOWED_EXTENSIONS
+from dinext_dms.models import (
+    CreationFieldsFormInput,
+    CreationFieldsResponse,
+    DocumentFormInput,
+    DocumentRevisionFormInput,
+    DocumentRevisionTargetFormInput,
+    EditDocumentFormInput,
+    EditDocumentResponse,
+    RelatedDocumentsFormInput,
+    RevisionActionResponse,
+    RevisionFieldsResponse,
+)
 
 TAG = "Document Tag"
 VIEW = "Document Saved View"
@@ -43,7 +68,7 @@ def _can_use_console():
     return can_use_documents(frappe.session.user)
 
 
-def _tag_options():
+def _tag_options() -> list[DocumentTagResponse]:
     if not frappe.has_permission(TAG, "read"):
         return []
     return frappe.get_list(TAG, fields=["name", "color", "is_active"], order_by="name", limit_page_length=0)
@@ -68,7 +93,7 @@ def _names(value):
     return list(dict.fromkeys(names))
 
 
-def _filters(value):
+def _filters(value) -> ConsoleFilters:
     filters = _json(value, {}, dict)
     query = filters.get("query", "")
     scope = filters.get("scope") or "effective"
@@ -92,7 +117,7 @@ def _filters(value):
         or (scope == "related" and not related_records)
     ):
         frappe.throw(_("Invalid document filters."))
-    selected = {
+    selected: ConsoleFilters = {
         "query": query.strip()[:180],
         "scope": scope,
         "processing_errors": processing_errors,
@@ -212,7 +237,8 @@ def _add_filter_actions(settings, doctype, key):
 
 
 @frappe.whitelist(methods=["GET"])
-def options():
+def options() -> ConsoleOptionsResponse:
+    """Return filters and permitted console and upload actions."""
     settings = _filter_options()
     settings["chat_available"] = settings["can_save_view"] and rag_config.configured()
     settings["upload_limits"] = {
@@ -227,18 +253,20 @@ def options():
 
 
 @frappe.whitelist(methods=["GET"])
-def list_documents(filters=None, start=0, cursor: str | None = None):
-    return _search_page(filters, start=start, cursor=cursor)
+def list_documents(filters=None, start=0, cursor: str | None = None) -> ConsolePageResponse:
+    """List visible folders and documents in the console."""
+    form_input: ConsoleCatalogFormInput = {"filters": filters, "start": start, "cursor": cursor}
+    return _search_page(**form_input)
 
 
 @frappe.whitelist(methods=["GET"])
-def has_related_documents(target_doctype: str, target_name: str):
+def has_related_documents(target_doctype: str, target_name: str) -> bool:
+    """Check whether a record has readable related documents."""
+    form_input: RelatedDocumentsFormInput = {"target_doctype": target_doctype, "target_name": target_name}
     if not _can_use_console():
         return False
     try:
-        result = catalog.list_documents(
-            scope="related", target_doctype=target_doctype, target_name=target_name, page_size=1,
-        )
+        result = catalog.list_documents(scope="related", page_size=1, **form_input)
     except frappe.PermissionError:
         frappe.clear_last_message()
         return False
@@ -246,11 +274,13 @@ def has_related_documents(target_doctype: str, target_name: str):
 
 
 @frappe.whitelist(methods=["GET"])
-def semantic_documents(filters=None, start=0):
-    return _search_page(filters, start=start, semantic=True)
+def semantic_documents(filters=None, start=0) -> ConsolePageResponse:
+    """Find readable effective revisions within the selected console filters."""
+    form_input: ConsolePageFormInput = {"filters": filters, "start": start}
+    return _search_page(semantic=True, **form_input)
 
 
-def _search_page(filters, *, start=0, semantic=False, cursor=None):
+def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> ConsolePageResponse:
     selected = _filters(filters)
     can_use = _can_use_console()
     tag_options = _tag_options() if can_use else []
@@ -260,7 +290,7 @@ def _search_page(filters, *, start=0, semantic=False, cursor=None):
 
         browser = FolderBrowser(selected)
     if not _available(selected, tag_options, can_use=can_use, tree=browser.tree if browser else None):
-        response = {"items": [], "next": None, "unavailable": True}
+        response: ConsolePageResponse = {"items": [], "next": None, "unavailable": True}
         if browser and browser.folder and browser.folder not in browser.tree.visible:
             response["folder_unavailable"] = True
         return response
@@ -309,7 +339,7 @@ def _catalog_parameters(selected, revision=None):
     } | {"include_action_revision": True, "exact_revision": revision}
 
 
-def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browser=None):
+def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browser=None) -> ConsolePageResponse:
     start = max(0, min(cint(start), 100000))
     # The opaque continuation contains an internal row offset, which may include
     # records outside the user's access. Older callers can still use visible offsets.
@@ -335,7 +365,7 @@ def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browse
     _add_file_metadata(rows)
     items = prefix + rows
     next_start = start + len(items) if more else None
-    response = {"items": items, "next": next_start}
+    response: ConsolePageResponse = {"items": items, "next": next_start}
     if remaining and next_start is not None and result.get("next_scan") is not None:
         response["next_cursor"] = encrypt(f"{result['next_scan']}:{_page_key(selected, next_start)}")
     if browser:
@@ -343,7 +373,7 @@ def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browse
     return response
 
 
-def _workflow_actions(transitions, user_roles):
+def _workflow_actions(transitions, user_roles) -> list[RevisionActionResponse]:
     return [
         {
             "action": transition["action"],
@@ -365,7 +395,7 @@ def _workflow_actions(transitions, user_roles):
     ]
 
 
-def _semantic_page(selected, tag_options, *, start=0, browser=None):
+def _semantic_page(selected, tag_options, *, start=0, browser=None) -> ConsolePageResponse:
     from dinext_dms.semantic import search
 
     hits = search(selected["query"], filters=selected, limit=25)
@@ -405,7 +435,7 @@ def _semantic_page(selected, tag_options, *, start=0, browser=None):
     for item in items:
         item["tags"] = tags[item["document"]]
     _add_file_metadata(items)
-    result = {"items": items, "next": None}
+    result: ConsolePageResponse = {"items": items, "next": None}
     if browser:
         browser.sort_semantic_matches(items)
         browser.decorate_documents(items)
@@ -423,11 +453,13 @@ def _semantic_page(selected, tag_options, *, start=0, browser=None):
 
 @frappe.whitelist(methods=["GET"])
 @catalog_target_reads()
-def get_document(document: str):
-    return _document_details(document)
+def get_document(document: str) -> ConsoleDocumentResponse:
+    """Return the managed document card with its readable revision history."""
+    form_input: DocumentFormInput = {"document": document}
+    return _document_details(**form_input)
 
 
-def _document_details(document, *, include_workflow=True):
+def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResponse:
     try:
         result = catalog.detail(document)
     except (frappe.DoesNotExistError, frappe.PermissionError):
@@ -443,27 +475,36 @@ def _document_details(document, *, include_workflow=True):
                 revision["approval_actions"] = actions
     from dinext_dms.sharing import can_share
 
-    result["can_share"] = bool(result["effective"] and can_share(parent, result["effective"]["name"]))
-    result["expiry_date"] = parent.get("expiry_date")
-    result["review_date"] = parent.get("review_date")
-    result["can_edit_tags"] = document_allowed(parent, frappe.session.user, "edit")
-    result["tags"] = _with_tags((parent.name,), _tag_options())[parent.name]
-    _add_file_metadata(result["history"])
-    return result
+    card: ConsoleDocumentResponse = {
+        **result,
+        "can_share": bool(result["effective"] and can_share(parent, result["effective"]["name"])),
+        "expiry_date": parent.get("expiry_date"),
+        "review_date": parent.get("review_date"),
+        "can_edit_tags": document_allowed(parent, frappe.session.user, "edit"),
+        "tags": _with_tags((parent.name,), _tag_options())[parent.name],
+    }
+    _add_file_metadata(card["history"])
+    return card
 
 
 @frappe.whitelist(methods=["GET"])
 @catalog_target_reads()
-def open_document(document: str, revision: str | None = None, sidebar: int = 0, preferred_revision: str | None = None):
-    """Return the sidebar's fields with its card and load Workflow actions separately."""
+def open_document(
+    document: str, revision: str | None = None, sidebar: int = 0, preferred_revision: str | None = None,
+) -> ConsoleDocumentResponse | StandaloneDocumentResponse:
+    """Open a managed or standalone document and include fields for the sidebar."""
     from dinext_dms.access import is_managed_name
     from dinext_dms.standalone_card import detail
 
-    sidebar = bool(cint(sidebar))
+    form_input: OpenDocumentFormInput = {
+        "document": document, "revision": revision, "sidebar": sidebar, "preferred_revision": preferred_revision,
+    }
+    document, revision = form_input["document"], form_input.get("revision")
+    sidebar = bool(cint(form_input.get("sidebar")))
     try:
         if is_managed_name(document):
             result = _document_details(document, include_workflow=not sidebar)
-            requested = revision or preferred_revision
+            requested = revision or form_input.get("preferred_revision")
             selected = next((item for item in result["history"] if item["name"] == requested), None)
             if not selected and not revision:
                 selected = result["effective"] or result["working"] or next(iter(result["history"]), None)
@@ -474,10 +515,10 @@ def open_document(document: str, revision: str | None = None, sidebar: int = 0, 
                 result["card_fields"] = get_revision_fields(document, selected["name"])
             return result
 
-        result = detail(document, revision)
+        standalone = detail(document, revision)
         if sidebar:
-            result["card_fields"] = get_revision_fields(document, result["standalone"].get("revision"))
-        return result
+            standalone["card_fields"] = get_revision_fields(document, standalone["standalone"].get("revision"))
+        return standalone
     except (frappe.PermissionError, frappe.DoesNotExistError):
         frappe.clear_last_message()
         frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
@@ -495,55 +536,72 @@ def _workflow_diagram_available(source):
 
 @frappe.whitelist(methods=["GET"])
 @catalog_target_reads()
-def get_revision_fields(document: str, revision: str | None = None):
+def get_revision_fields(document: str, revision: str | None = None) -> RevisionFieldsResponse:
+    """Return readable fields and edit rules for the selected revision."""
     from dinext_dms.access import is_managed_name
     from dinext_dms.document_fields import managed_payload, standalone_payload
     from document_management.frappe_document_management.utils.document_provider import get_standalone_document
 
-    if is_managed_name(document):
+    form_input: DocumentRevisionFormInput = {"document": document, "revision": revision}
+    revision = form_input.get("revision")
+    if is_managed_name(form_input["document"]):
         if not revision:
             frappe.throw(_("Select a revision."))
         source = read_catalog_record(c.REVISION, revision)
-        fields = managed_payload(read_catalog_record(c.DOCUMENT, document), source)
+        fields = managed_payload(read_catalog_record(c.DOCUMENT, form_input["document"]), source)
     else:
-        source = get_standalone_document(document)
+        source = get_standalone_document(form_input["document"])
         fields = standalone_payload(source, revision)
-    fields["workflow_diagram_available"] = _workflow_diagram_available(source)
-    return fields
+    return {**fields, "workflow_diagram_available": _workflow_diagram_available(source)}
 
 
 @frappe.whitelist(methods=["GET"])
-def get_revision_actions(document: str, revision: str):
-    parent = frappe.get_doc(c.DOCUMENT, document)
-    record = frappe.get_doc(c.REVISION, revision)
+def get_revision_actions(document: str, revision: str) -> list[RevisionActionResponse]:
+    """Return the current user's Workflow transitions for a visible revision."""
+    form_input: DocumentRevisionTargetFormInput = {"document": document, "revision": revision}
+    parent = frappe.get_doc(c.DOCUMENT, form_input["document"])
+    record = frappe.get_doc(c.REVISION, form_input["revision"])
     require_revision(record, parent=parent)
     transitions = catalog.personal_revision_transitions([record.name])
     return _workflow_actions(transitions.get(record.name, []), roles(frappe.session.user))
 
 
 @frappe.whitelist(methods=["GET"])
-def get_creation_fields(category=None, company=None, document=None, reuse_original=0, reuse_revision=None):
+def get_creation_fields(category=None, company=None, document=None, reuse_original=0, reuse_revision=None) -> CreationFieldsResponse:
+    """Return editable and required fields for a new document or revision."""
     from dinext_dms.document_fields import creation_payload
 
-    return creation_payload(category, company, document, reuse_original, reuse_revision)
+    form_input: CreationFieldsFormInput = {
+        "category": category, "company": company, "document": document,
+        "reuse_original": reuse_original, "reuse_revision": reuse_revision,
+    }
+    return creation_payload(**form_input)
 
 
 @frappe.whitelist(methods=["POST"])
-def edit_document(document: str, revision=None, changes=None, expected=None, operation_id=None):
+def edit_document(document: str, revision=None, changes=None, expected=None, operation_id=None) -> EditDocumentResponse:
+    """Save permitted changes to the selected revision or standalone document."""
     from dinext_dms.access import is_managed_name
     from dinext_dms.document_fields import edit_managed, edit_standalone
     from document_management.frappe_document_management.utils.document_provider import require_standalone
 
+    form_input: EditDocumentFormInput = {
+        "document": document, "revision": revision, "changes": changes, "expected": expected,
+        "operation_id": operation_id,
+    }
+    document = form_input["document"]
     if is_managed_name(document):
         return edit_managed(
-            document, revision, changes, expected, operation_id=operation_id or frappe.generate_hash(length=24)
+            document, form_input.get("revision"), form_input.get("changes"), form_input.get("expected"),
+            operation_id=form_input.get("operation_id") or frappe.generate_hash(length=24),
         )
-    return edit_standalone(require_standalone(frappe.get_doc(c.DOCUMENT, document, for_update=True)), changes, expected)
+    parent = require_standalone(frappe.get_doc(c.DOCUMENT, document, for_update=True))
+    return edit_standalone(parent, form_input.get("changes"), form_input.get("expected"))
 
 
 @frappe.whitelist(methods=["POST"])
 def quick_edit(document: str, revision: str, title=None, document_number=None,
-               expiry_date=None, review_date=None, operation_id=None):
+               expiry_date=None, review_date=None, operation_id=None) -> EditDocumentResponse:
     from dinext_dms.document_fields import edit_managed, stamp
 
     parent = frappe.get_doc(c.DOCUMENT, document)
@@ -618,11 +676,12 @@ def rename_saved_folder(old, new, creation):
 
 
 @frappe.whitelist(methods=["GET"])
-def list_saved_views():
+def list_saved_views() -> list[SavedViewResponse]:
+    """List the user's saved views with currently accessible filters."""
     if not _can_use_console():
         return []
     tag_options = _tag_options()
-    saved = []
+    saved: list[SavedViewResponse] = []
     tree = None
     for row in frappe.get_all(
         VIEW,
@@ -653,12 +712,14 @@ def list_saved_views():
 
 
 @frappe.whitelist(methods=["POST"])
-def save_saved_view(view_name: str, filters):
+def save_saved_view(view_name: str, filters) -> SavedViewResponse:
+    """Save a named console view for the current user."""
+    form_input: SaveViewFormInput = {"view_name": view_name, "filters": filters}
     user = _require_view_access()
-    title = (view_name or "").strip()
+    title = (form_input["view_name"] or "").strip()
     if not title or len(title) > 140:
         frappe.throw(_("Enter a valid view name."))
-    values = _filters(filters)
+    values = _filters(form_input["filters"])
     tree = None
     if values.get("folder"):
         from dinext_dms.folders import FolderTree
@@ -688,7 +749,7 @@ def save_saved_view(view_name: str, filters):
 
 
 @frappe.whitelist(methods=["POST"])
-def delete_saved_view(view: str):
+def delete_saved_view(view: str) -> None:
     user = _require_view_access()
     row = frappe.db.get_value(
         VIEW, {"name": view, "user": user}, ["name", "filters_json"], as_dict=True, for_update=True

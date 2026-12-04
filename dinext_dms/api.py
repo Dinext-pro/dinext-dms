@@ -13,6 +13,16 @@ from dinext_dms import approvals, catalog, thumbnails
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision
 from dinext_dms.ingestion import ingest as store_revision
+from dinext_dms.models import (
+    IngestRevisionFormInput,
+    LinkDocumentFormInput,
+    LinkDocumentResponse,
+    RequestReviewFormInput,
+    RevisionFormInput,
+    RevisionSummary,
+    SubmitRevisionFormInput,
+    UnlinkDocumentFormInput,
+)
 from dinext_dms.processing import enqueue_processing
 from dinext_dms.storage import read_blob, version_for
 from dinext_dms.revisions import (
@@ -62,8 +72,17 @@ def ingest(
     primary_name=None,
     reuse_revision=None,
     field_values=None,
-):
+) -> RevisionSummary:
+    """Create a working revision from an uploaded file or an existing original."""
+    form_input: IngestRevisionFormInput = {
+        "operation_id": operation_id, "title": title, "document_number": document_number, "document": document,
+        "company": company, "category": category, "management_mode": management_mode,
+        "primary_doctype": primary_doctype, "primary_name": primary_name, "reuse_revision": reuse_revision,
+        "field_values": field_values,
+    }
     uploaded = frappe.request.files.get("file")
+    reuse_revision = form_input.get("reuse_revision")
+    document = form_input.get("document")
     if uploaded and not reuse_revision:
         filename, content = uploaded.filename, uploaded.stream.read(c.MAX_FILE_SIZE + 1)
     elif not uploaded and reuse_revision and document:
@@ -78,39 +97,54 @@ def ingest(
     revision = store_revision(
         filename=filename,
         content=content,
-        operation_id=operation_id,
-        title=title,
-        document_number=document_number,
+        operation_id=form_input["operation_id"],
+        title=form_input["title"],
+        document_number=form_input.get("document_number"),
         document=document,
-        company=company,
-        category=category,
-        primary_doctype=primary_doctype,
-        primary_name=primary_name,
-        field_values=field_values,
+        company=form_input.get("company"),
+        category=form_input.get("category"),
+        primary_doctype=form_input.get("primary_doctype"),
+        primary_name=form_input.get("primary_name"),
+        field_values=form_input.get("field_values"),
         ocr_source_revision=reuse_revision,
     )
     return catalog.revision_view(revision)
 
 
 @frappe.whitelist(methods=["POST"])
-def request_review(revision: str, operation_id: str, expected_workflow: str | None = None,
-                   transition_uuid: str | None = None, comment: str | None = None):
-    return catalog.revision_view(approvals.request_review(revision, operation_id, expected_workflow, transition_uuid, comment))
+def request_review(
+    revision: str, operation_id: str, expected_workflow: str | None = None,
+    transition_uuid: str | None = None, comment: str | None = None,
+) -> RevisionSummary:
+    """Start the selected approval Workflow for a working revision."""
+    form_input: RequestReviewFormInput = {
+        "revision": revision, "operation_id": operation_id, "expected_workflow": expected_workflow,
+        "transition_uuid": transition_uuid, "comment": comment,
+    }
+    record = approvals.request_review(
+        form_input["revision"], form_input["operation_id"], form_input.get("expected_workflow"),
+        form_input.get("transition_uuid"), form_input.get("comment"),
+    )
+    return catalog.revision_view(record)
 
 
 @frappe.whitelist(methods=["POST"])
-def submit_revision(revision: str, operation_id: str):
-    return catalog.revision_view(publish_draft(revision, operation_id))
+def submit_revision(revision: str, operation_id: str) -> RevisionSummary:
+    """Submit a working revision when its lifecycle allows direct publication."""
+    form_input: SubmitRevisionFormInput = {"revision": revision, "operation_id": operation_id}
+    return catalog.revision_view(publish_draft(form_input["revision"], form_input["operation_id"]))
 
 
 @frappe.whitelist(methods=["POST"])
-def register_archive_revision(revision: str, operation_id: str):
+def register_archive_revision(revision: str, operation_id: str) -> RevisionSummary:
     return submit_revision(revision, operation_id)
 
 
 @frappe.whitelist(methods=["POST"])
-def discard_draft(revision: str):
-    parent, record = lock_revision(revision)
+def discard_draft(revision: str) -> RevisionSummary:
+    """Withdraw a draft or a revision awaiting its effective date."""
+    form_input: RevisionFormInput = {"revision": revision}
+    parent, record = lock_revision(form_input["revision"])
     require_document(parent, "edit")
     require_revision(record, parent=parent)
     assert_working(parent, record)
@@ -127,13 +161,20 @@ def discard_draft(revision: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def link(document: str, target_doctype: str, target_name: str, revision=None, relation="Related"):
-    return {"name": catalog.link(document, target_doctype, target_name, revision, relation)}
+def link(document: str, target_doctype: str, target_name: str, revision=None, relation="Related") -> LinkDocumentResponse:
+    """Link a document or revision to a business record."""
+    form_input: LinkDocumentFormInput = {
+        "document": document, "target_doctype": target_doctype, "target_name": target_name,
+        "revision": revision, "relation": relation,
+    }
+    return {"name": catalog.link(**form_input)}
 
 
 @frappe.whitelist(methods=["POST"])
-def unlink(document: str, reference: str):
-    catalog.unlink(document, reference)
+def unlink(document: str, reference: str) -> None:
+    """Remove a related-record reference from a managed document."""
+    form_input: UnlinkDocumentFormInput = {"document": document, "reference": reference}
+    catalog.unlink(**form_input)
 
 
 @frappe.whitelist(methods=["GET"])

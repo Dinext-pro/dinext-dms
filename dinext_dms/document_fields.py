@@ -12,6 +12,7 @@ from frappe.utils import cint, strip_html
 from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, document_role_permission, require_document, require_revision
 from dinext_dms.identity import fingerprint
+from dinext_dms.models import CreationFieldsResponse, EditDocumentResponse, FieldProjection, RevisionFieldProjection
 
 FIELD_RULES = "custom_dinext_field_rules"
 FIELD_RULE = "Dinext DMS Category Field Rule"
@@ -261,7 +262,7 @@ def _value(df, value, right=None):
     return value
 
 
-def _shape(fields, rules, editable, values, *, stamp=None, right="write"):
+def _shape(fields, rules, editable, values, *, stamp=None, right="write") -> FieldProjection:
     from dinext_dms.folders import readable_folder
 
     visible = {key: _value(df, values.get(key), right="read") for key, df in fields.items()}
@@ -336,7 +337,7 @@ def can_change_revision(parent, revision):
     )
 
 
-def managed_payload(parent, revision, *, current_fields=None):
+def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldProjection:
     from dinext_dms.revisions import can_edit_current_fields
 
     user = frappe.session.user
@@ -359,16 +360,17 @@ def managed_payload(parent, revision, *, current_fields=None):
         key: parent.get(key) for key in SHARED_FIELDS | READ_ONLY if key in fields
     })
     values["versions"] = []
-    payload = _shape(fields, rules, editable, values, stamp=stamp(parent, revision, current_fields=current_fields))
-    payload["provider"] = c.PROVIDER
-    payload["new_revision_fields"] = (
-        [key for key in editable if key not in SHARED_FIELDS | current_fields]
-        if _can_start_working_revision(parent, revision) else []
-    )
-    return payload
+    return {
+        **_shape(fields, rules, editable, values, stamp=stamp(parent, revision, current_fields=current_fields)),
+        "provider": c.PROVIDER,
+        "new_revision_fields": (
+            [key for key in editable if key not in SHARED_FIELDS | current_fields]
+            if _can_start_working_revision(parent, revision) else []
+        ),
+    }
 
 
-def standalone_payload(document, version_name=None):
+def standalone_payload(document, version_name=None) -> FieldProjection:
     document.check_permission("read")
     fields = _fields(document, {}, "read", managed=False)
     editable = {}
@@ -561,7 +563,7 @@ def _carried_fields(parent, *, reuse_effective=False, reuse_revision=None, origi
     return previous
 
 
-def creation_payload(category=None, company=None, document=None, reuse_original=False, reuse_revision=None):
+def creation_payload(category=None, company=None, document=None, reuse_original=False, reuse_revision=None) -> CreationFieldsResponse:
     from dinext_dms.access import can_create_document, category_allowed, company_allowed, roles
 
     user = frappe.session.user
@@ -588,14 +590,16 @@ def creation_payload(category=None, company=None, document=None, reuse_original=
 
     proposed = frappe.get_doc(parent.as_dict())
     proposed.update(previous)
-    payload["provider"] = c.PROVIDER
-    payload["required"] = [
-        key for key, df in editable.items()
-        if df.reqd or cint(rules.get(key, {}).get("required")) or df.mandatory_depends_on and (
-            df.mandatory_depends_on.startswith("fn:") or dependency(df.mandatory_depends_on, proposed, proposed, df)
-        )
-    ]
-    return payload
+    return {
+        **payload,
+        "provider": c.PROVIDER,
+        "required": [
+            key for key, df in editable.items()
+            if df.reqd or cint(rules.get(key, {}).get("required")) or df.mandatory_depends_on and (
+                df.mandatory_depends_on.startswith("fn:") or dependency(df.mandatory_depends_on, proposed, proposed, df)
+            )
+        ],
+    }
 
 
 def _creation_fields(parent, rules, *, right="create"):
@@ -658,7 +662,7 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
     return number, snapshot_values(proposed, snapshot_keys)
 
 
-def edit_managed(document, revision_name, changes, expected, *, operation_id, legacy=False):
+def edit_managed(document, revision_name, changes, expected, *, operation_id, legacy=False) -> EditDocumentResponse:
     from document_management.frappe_document_management.utils.document_provider import provider_write
     from dinext_dms.ingestion import _plain_text, ingest
     from dinext_dms.revisions import allow_revision_write, read_original, revision_fields, save_current_fields, write_snapshot
@@ -733,7 +737,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
     return {"document": parent.name, "revision": revision.name}
 
 
-def edit_standalone(document, changes, expected):
+def edit_standalone(document, changes, expected) -> EditDocumentResponse:
     payload = standalone_payload(document)
     document.check_permission("write")
     if expected != payload["stamp"]:
