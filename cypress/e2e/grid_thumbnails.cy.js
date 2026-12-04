@@ -171,12 +171,13 @@ describe("Adaptive Grid View layout", () => {
 	});
 
 	it("uses the full-width document panel on phones and small tablets and restores the same grid", () => {
-		cy.viewport(390, 844);
 		login();
-		visitDesk(consolePath + "?" + new URLSearchParams({ query: fixture.pdf }));
+		const url = consolePath + "?" + new URLSearchParams({ query: fixture.pdf });
 		const search = ".paperless-toolbar .search-box input";
 		for (const [width, count] of [[390, 2], [320, 2], [834, 4], [992, 4]]) {
 			cy.viewport(width, 844);
+			// Start Desk at this width so its own sidebar transition does not change the available space.
+			visitDesk(url);
 			checkGrid(count).then(($grid) => {
 				const size = tracks($grid[0])[0];
 				cy.contains(grid + " .paperless-card", fixture.pdf).click();

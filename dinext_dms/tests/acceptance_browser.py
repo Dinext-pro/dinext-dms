@@ -73,6 +73,12 @@ def main():
         assert action == "seed" and not path.exists()
         frappe.flags.mute_emails = True
         seed()
+        if frappe.local.site == "ci.test" and not frappe.is_setup_complete():
+            from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
+
+            setup_complete({"enable_telemetry": 0})
+            if not frappe.is_setup_complete():
+                raise RuntimeError("Desk setup did not complete on the CI site.")
         run = frappe.generate_hash(length=10)
         project = seed_attachment_project(f"DMS-LOCAL-DEMO Install {run}")
         frappe.share.add("Project", project, REVIEWER_1, read=1, notify=0)
