@@ -47,6 +47,7 @@ ui_config="baseUrl=http://localhost:$port,viewportWidth=1440,viewportHeight=900,
 catalog_specs=(
     cypress/e2e/installed_providers.cy.js
     cypress/e2e/sidebar_workflow_help.cy.js
+    cypress/e2e/workflow_diagram.cy.js
     cypress/e2e/workspace_skeleton.cy.js
     cypress/e2e/configured_acknowledgment.cy.js
     cypress/e2e/semantic_rebuild.cy.js

@@ -160,6 +160,44 @@ def seed_attachment_project(title="DMS Acceptance Attachment Source", *, editor=
     return name
 
 
+
+def seed_workflow_diagram_scenario():
+    """Create a synthetic revision with an optional approval step."""
+    from dinext_dms.approvals import request_review
+    from dinext_dms.ingestion import ingest
+
+    seed(with_workflow=False)
+    run = frappe.generate_hash(length=12)
+    title = f"DMS Acceptance Workflow Diagram {run}"
+    project = seed_attachment_project(title, unique_name=True)
+    for user in (REVIEWER_1, REVIEWER_2):
+        frappe.share.add("Project", project, user, read=1, notify=0)
+    category = frappe.get_doc({
+        "doctype": c.CATEGORY,
+        "category_name": title,
+        "roles_with_access": [{"role": c.READER}],
+    }).insert().name
+    workflow = create_ui_escalation_workflow(category, name=title)
+
+    actor = frappe.session.user
+    try:
+        frappe.set_user(AUTHOR)
+        draft = ingest(
+            title=title,
+            filename="workflow-diagram.txt",
+            content=b"Synthetic document for the DMS workflow diagram",
+            operation_id=frappe.generate_hash(length=25),
+            company=COMPANY,
+            category=category,
+            primary_doctype="Project",
+            primary_name=project,
+        )
+        revision = request_review(draft.name, frappe.generate_hash(length=25), expected_workflow=workflow)
+        return {"document": revision.document, "revision": revision.name, "reviewer": REVIEWER_1}
+    finally:
+        frappe.set_user(actor)
+
+
 def create_configured_acknowledgment(name, category, role, selection_order, done):
     from dinext_dms.workflow_setup import _ensure_workflow_records
 

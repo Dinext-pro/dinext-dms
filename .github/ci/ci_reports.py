@@ -19,6 +19,7 @@ REQUIRED_CASE_SUITES = {
     "Adaptive Grid View layout": "grid_thumbnails",
     "DMS sidebar width": "sidebar_resize",
     "DMS saved view preferences": "saved_view_preferences",
+    "DMS revision workflow diagram": "workflow_diagram",
 }
 BROWSER = {
     "Installed Document providers": "installed_providers",

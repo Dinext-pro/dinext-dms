@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   install:
-    name: Clean v15 install and restore
+    name: Cypress acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     defaults:

@@ -16,7 +16,7 @@ from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment,
-    seed_document_metadata_scenarios,
+    seed_document_metadata_scenarios, seed_workflow_diagram_scenario,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
 from dinext_dms.tests.test_thumbnails import sample_pdf
@@ -111,6 +111,7 @@ def main():
         frappe.db.commit()
         acknowledgment = seed_configured_acknowledgment()
         metadata = seed_document_metadata_scenarios()
+        diagram = seed_workflow_diagram_scenario()
         frappe.set_user("Administrator")
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
@@ -118,6 +119,7 @@ def main():
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
         data["dmsLocalizationUser"] = localization_user
+        data["dmsWorkflowDiagram"] = diagram
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
