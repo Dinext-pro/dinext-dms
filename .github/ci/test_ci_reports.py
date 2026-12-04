@@ -182,7 +182,8 @@ class TestPublishedReports(unittest.TestCase):
 
     def test_early_infrastructure_failure_publishes_only_validated_stage_outcomes(self):
         result = self.invoke("publish", self.raw, self.public, env={
-            **os.environ, "DMS_INSTALL_OUTCOME": "failure", "DMS_BROWSER_OUTCOME": PRIVATE,
+            **{key: value for key, value in os.environ.items() if not key.startswith("DMS_")},
+            "DMS_INSTALL_OUTCOME": "failure", "DMS_BROWSER_OUTCOME": PRIVATE,
             "DMS_VERIFY_OUTCOME": "skipped",
         })
         self.assertEqual(result.returncode, 0, result.stderr)

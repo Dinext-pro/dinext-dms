@@ -152,7 +152,10 @@ def check_browser(raw, output):
         print("Incomplete or repeated browser cases: " + ", ".join(incomplete))
     print(f"{len(suite)} browser tests, {suite.get('failures')} failed, "
           f"{suite.get('errors')} errors, {suite.get('skipped')} skipped")
-    return bool(missing or incomplete or any(len(case) for case in suite))
+    unsuccessful = [case for case in suite if len(case)]
+    for case in unsuccessful:
+        print(f"{case.get('classname')} / {case.get('name')} | {case[0].get('message')}")
+    return bool(missing or incomplete or unsuccessful)
 
 
 def publish(raw, destination):

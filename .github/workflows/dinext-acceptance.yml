@@ -101,6 +101,9 @@ jobs:
           bench --site ci.test execute dinext_dms.tests.concurrent_use_cases.run > "$reports/concurrent.json" 2> "$reports/concurrent.log"
           bench --site ci.test execute dinext_dms.tests.test_release_concurrency.run > "$reports/activation-race.json" 2> "$reports/activation-race.log"
           bash "$repo/.github/ci/verify-browser.sh" "$PWD" "$reports"
+      - name: Test acceptance report generation
+        if: always()
+        run: python3 -m unittest discover -s .github/ci -p test_ci_reports.py
       - name: Prepare shareable acceptance reports
         if: always()
         env:
@@ -110,9 +113,7 @@ jobs:
           DMS_VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           DMS_BROWSER_DEPENDENCIES_OUTCOME: ${{ steps.browser_dependencies.outcome }}
           DMS_BROWSER_OUTCOME: ${{ steps.browser.outcome }}
-        run: |
-          python3 -m unittest discover -s .github/ci -p test_ci_reports.py
-          python3 .github/ci/ci_reports.py publish "$RUNNER_TEMP/dms-install-results" "$RUNNER_TEMP/dms-acceptance-public"
+        run: python3 .github/ci/ci_reports.py publish "$RUNNER_TEMP/dms-install-results" "$RUNNER_TEMP/dms-acceptance-public"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
