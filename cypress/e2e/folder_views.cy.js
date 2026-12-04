@@ -4,6 +4,21 @@ import {
 	openMenu, checkFolderPage, openParentForCreate, checkField, checkMenuHeader, submit, createFolder,
 } from "../support/folders";
 
+function saveNamedFolderView(name) {
+	cy.intercept("POST", "**/api/method/dinext_dms.console.save_saved_view*").as("savedFolderView");
+	cy.get('.saved-view-box button[title="Save current view"]').click();
+	cy.get(modal + ' [data-fieldname="view_name"] input').should("be.visible").clear().type(name).should("have.focus");
+	cy.window().should(win => {
+		expect(win.cur_dialog?.get_value("view_name"), "name in the native prompt").to.equal(name);
+	}).then(win => {
+		cy.wrap(win.cur_dialog.get_primary_btn(), { log: false }).should("be.visible").click({ scrollBehavior: false });
+	});
+	return cy.wait("@savedFolderView", { responseTimeout: 120000, log: false }).then(({ response }) => {
+		expect(response?.statusCode, "saving the owner's view: " + (response?.body?.exc_type || "HTTP")).to.equal(200);
+		expect(response.body.message?.view_name).to.equal(name);
+	});
+}
+
 describe("Folder views and delegated access in the native DMS console", () => {
 	it("restores a saved folder, layout and sort and asks for an explicit choice when the saved folder disappears", () => {
 		const f = data();
@@ -17,9 +32,7 @@ describe("Folder views and delegated access in the native DMS console", () => {
 		expandDesktopSearch();
 		cy.get('.view-toggles [title="List Cards"]').click();
 		cy.get('.paperless-toolbar select[aria-label="Sort"]').select("title_desc");
-		cy.get('.saved-view-box button[title="Save current view"]').click();
-		cy.get(modal + ' [data-fieldname="view_name"] input').type(view);
-		submit();
+		saveNamedFolderView(view);
 		cy.get(select + " option:selected").should("have.text", view);
 		cy.reload();
 		cy.get(select + " option:selected").should("have.text", view);
@@ -60,9 +73,7 @@ describe("Folder views and delegated access in the native DMS console", () => {
 		visitDesk(base + "?" + new URLSearchParams({ query: f.outside_title }));
 		row(f.outside_title).should("be.visible");
 		cy.get('.view-toggles [title="Table View"]').click();
-		cy.get('.saved-view-box button[title="Save current view"]').click();
-		cy.get(modal + ' [data-fieldname="view_name"] input').type(name);
-		submit();
+		saveNamedFolderView(name);
 		cy.get(select + " option:selected").should("have.text", name);
 		cy.get(select).invoke("val").then(id => {
 			const resource = "/api/resource/Document%20Saved%20View/" + encodeURIComponent(id);
@@ -131,9 +142,7 @@ describe("Folder views and delegated access in the native DMS console", () => {
 		});
 		cy.get(trail + ' [aria-current="page"]').should("have.text", hidden);
 		expandDesktopSearch();
-		cy.get('.saved-view-box button[title="Save current view"]').click();
-		cy.get(modal + ' [data-fieldname="view_name"] input').type(view);
-		submit();
+		saveNamedFolderView(view);
 		cy.get(select + " option:selected").should("have.text", view).invoke("val").then(id => {
 			viewId = id;
 		});

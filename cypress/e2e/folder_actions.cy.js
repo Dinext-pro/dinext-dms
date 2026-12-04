@@ -73,9 +73,10 @@ describe("Folder and document actions in the native DMS console", () => {
 			const dialog = win.cur_dialog;
 			expect(dialog?.title, "current folder dialog").to.equal("Move Folder");
 			expect(dialog.get_value("parent") === f.child, "selected move destination").to.equal(true);
+			expect(dialog.get_primary_btn().text().trim(), "native primary action").to.equal("Move");
+		}).then(win => {
+			cy.wrap(win.cur_dialog.get_primary_btn(), { log: false }).should("be.visible").click({ scrollBehavior: false });
 		});
-		cy.contains(modal + " .modal-title", /^Move Folder$/).closest(".modal-content")
-			.contains(".modal-footer .btn-primary", /^Move$/).should("be.visible").click({ scrollBehavior: false });
 		cy.wait("@folderMoved", { responseTimeout: 120000, log: false }).then(({ response }) => {
 			expect(response?.statusCode, "folder move HTTP status").to.equal(200);
 			expect(response.body.message?.parent === f.child, "folder moved to the chosen destination").to.equal(true);

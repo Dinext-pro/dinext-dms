@@ -46,7 +46,22 @@ describe("Folder browsing in the native DMS console", () => {
 		cy.get(".view-toggles").nextAll(toggle).first().should("have.attr", "aria-pressed", "false");
 		cy.get(trail).should("not.exist");
 		cy.get("[data-dms-new-folder]").should("not.exist");
+		let rebound = false;
+		cy.get("#document-management-vue-app").then($app => {
+			const filters = $app[0]._vnode.component.proxy.filters;
+			cy.intercept({ method: "GET", pathname: listing, middleware: true }, request => {
+				const criteria = JSON.parse(request.query.filters);
+				if (!criteria.folder_mode || criteria.folder || criteria.query || Number(request.query.start)) return;
+				request.on("before:response", () => {
+					// Rebind the native control selections while Vue is awaiting this real root response.
+					filters.categories = [...filters.categories];
+					filters.tags = [...filters.tags];
+					rebound = true;
+				});
+			});
+		});
 		openRoot();
+		cy.then(() => expect(rebound, "unchanged filters reapplied before delivery of the root page").to.equal(true));
 		cy.contains(".paperless-toolbar .btn-upload", "New Document").next("[data-dms-new-folder]").should("be.visible");
 		cy.get(toggle).click();
 		cy.get(trail).should("not.exist");

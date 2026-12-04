@@ -451,8 +451,9 @@
 		let restoringFilters = false;
 
 		// Restore rejected native filter inputs before their handlers can fetch the list.
-		Vue.watch(sharedFilters, ([query], previous) => {
-			if (restoringFilters) return;
+		Vue.watch(sharedFilters, (current, previous) => {
+			if (restoringFilters || JSON.stringify(current) === JSON.stringify(previous)) return;
+			const [query] = current;
 			if (!canLeaveEditor()) {
 				restoringFilters = true;
 				[filters.search, filters.categories, filters.tags] = previous;
@@ -1169,10 +1170,10 @@
 
 		function saveView() {
 			if (!canLeaveEditor()) return;
-			frappe.prompt({
+			const dialog = showDialog(__("Save current view"), [{
 				fieldname: "view_name", fieldtype: "Data", label: __("View name"),
 				default: selectedView.value?.view_name, reqd: 1,
-			}, async ({ view_name }) => {
+			}], __("Submit", null, "Primary action of prompt dialog"), async ({ view_name }) => {
 				try {
 					const saved = await consoleRequest("save_saved_view", {
 						view_name, filters: JSON.stringify({
@@ -1189,8 +1190,10 @@
 					frappe.show_alert({ message: __("View saved"), indicator: "green" });
 				} catch {
 					frappe.msgprint(__("The view could not be saved."));
+					return false;
 				}
-			}, __("Save current view"));
+			});
+			dialog.show();
 		}
 
 		function deleteView() {
