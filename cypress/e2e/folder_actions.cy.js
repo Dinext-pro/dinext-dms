@@ -24,8 +24,12 @@ describe("Folder and document actions in the native DMS console", () => {
 		const f = data();
 		const title = "DMS-LOCAL-DEMO Folder " + Date.now();
 		const renamed = title + " renamed";
+		let canMoveToRoot;
 		enter();
-		openParentForCreate(f);
+		openParentForCreate(f, page => {
+			expect(page.can_move_to_root).to.be.a("boolean");
+			canMoveToRoot = page.can_move_to_root;
+		});
 		createFolder(title);
 		rightClickFolder(title);
 		cy.window().then(win => win.dispatchEvent(new win.Event("scroll")));
@@ -47,6 +51,12 @@ describe("Folder and document actions in the native DMS console", () => {
 		cy.focused().trigger("keydown", { key: "Escape" });
 		row(renamed).find("[data-dms-open-folder]").should("have.focus").trigger("keydown", { key: "ContextMenu" });
 		action("move").should("be.visible").click({ scrollBehavior: false });
+		cy.window().should(win => {
+			const field = win.cur_dialog?.get_field("parent")?.df;
+			expect(field?.fieldtype).to.equal("Link");
+			expect(Boolean(field.reqd), "destination is required without permission to move to Home").to.equal(!canMoveToRoot);
+			expect((field.description || "").includes("Home")).to.equal(canMoveToRoot);
+		});
 		cy.intercept("POST", "**/api/method/frappe.client.validate_link", request => {
 			const args = linkArgs(request);
 			if (args.doctype === "File" && args.docname === f.child) request.alias = "moveDestination";

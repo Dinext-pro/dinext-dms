@@ -148,9 +148,10 @@ export function checkFolderPage(id, label, navigate, verify = () => {}) {
 	return cy.get(trail + ' [aria-current="page"]').should("have.text", label);
 }
 
-export function openParentForCreate(f) {
+export function openParentForCreate(f, verify = () => {}) {
 	checkFolderPage(f.parent, f.parent_label, () => openFolder(f.parent_label), page => {
 		expect(Boolean(page.can_create_folder), "effective editor can create folders here").to.equal(true);
+		verify(page);
 	});
 	return cy.get("[data-dms-new-folder]").should("exist");
 }

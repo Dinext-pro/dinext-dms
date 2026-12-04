@@ -4,6 +4,7 @@
 		const { folderField, folderQuery } = card;
 		const breadcrumbs = ref([]);
 		const canCreate = ref(false);
+		const canMoveToRoot = ref(false);
 		const unavailable = ref(false);
 		const context = shallowRef(null);
 		const menu = ref(null);
@@ -12,12 +13,14 @@
 			context.value = null;
 			breadcrumbs.value = [];
 			canCreate.value = false;
+			canMoveToRoot.value = false;
 			unavailable.value = false;
 		}
 
 		function apply(result) {
 			breadcrumbs.value = result.breadcrumbs || [];
 			canCreate.value = Boolean(result.can_create_folder);
+			canMoveToRoot.value = Boolean(result.can_move_to_root);
 		}
 
 		function close(restoreFocus = false) {
@@ -106,7 +109,8 @@
 			let fields;
 			if (operation === "move") {
 				fields = [{ ...folderField(), fieldname: "parent", label: __("Destination Folder"),
-					description: __("Leave empty to move to Home."),
+					reqd: Number(!canMoveToRoot.value),
+					description: canMoveToRoot.value ? __("Leave empty to move to Home.") : "",
 					get_query: () => ({ query: folderQuery, filters: { move_folder: row.folder_id } }),
 				}];
 			} else if (operation === "delete") {

@@ -4,6 +4,7 @@ from functools import cached_property
 
 import frappe
 from frappe import _
+from frappe.core.api.file import move_file
 from frappe.model.rename_doc import rename_doc
 from frappe.utils import cint
 
@@ -72,6 +73,7 @@ class FolderTree:
             "File", filters={"is_folder": 1}, fields=["*"], order_by=order_by, limit_page_length=0,
         )}
         self._locations = {}
+        self._writable = {}
         self.visible = {name: row for name, row in self.rows.items()
                         if _marked(row) and self.location(name) == name}
 
@@ -126,16 +128,23 @@ class FolderTree:
                             .where(table.folder.isnotnull()).run(pluck=True))
         return occupied
 
+    def can_write(self, name):
+        name = name or HOME
+        if name not in self._writable:
+            row = self.rows.get(name)
+            self._writable[name] = bool(row and self.location(name) is not None and _file_permission("write", _file(row)))
+        return self._writable[name]
+
     def permissions(self, name):
         row = self.visible.get(name) if name else self.rows.get(HOME)
         readable = bool(row and self.location(row.name) is not None)
         source = bool(name and readable)
         create = bool(readable and _file_permission("create"))
-        write = bool(source and _file_permission("write", _file(row)))
+        write = bool(source and self.can_write(row.name))
         return {
             "create": create,
             "write": write,
-            "move": write and create,
+            "move": write and self.can_write(row.folder),
             "delete": bool(source and _file_permission("delete", _file(row)) and name not in self._occupied),
         }
 
@@ -145,7 +154,8 @@ def _renaming_row(row, target):
     # already authorized rename can still be traversing its children.
     expected = f"{row.folder}/{row.file_name}"
     active = frappe.flags.dms_folder_renames or {}
-    return expected == target or active.get(row.name) == row.creation
+    identity = active.get(row.name)
+    return expected == target or bool(identity and identity[1] == row.creation)
 
 
 def _readable_path(name, *, lock=False, marked=False, exclude=None, native_rename=False, target=None):
@@ -252,10 +262,13 @@ def guard_file_folder(doc, method=None):
             _lock_file_parent(doc.folder)
         return
     if old and any(old.get(key) != doc.get(key) for key in (IS_DMS, "folder", "file_name", "is_private")):
-        if not _file_permission("write", _locked_path(old.name)[0]):
+        source_path = _locked_path(old.name)
+        if not _file_permission("write", source_path[0]):
             _unavailable()
     if changed_parent or not old or old.get(IS_DMS) != doc.get(IS_DMS):
-        _locked_path(doc.folder, exclude=old.name if old else None)
+        destination = _locked_path(doc.folder, exclude=old.name if old else None)[0]
+        if old and changed_parent:
+            _require_move_parents(source_path[1], destination)
 
 
 def _require_empty(name):
@@ -295,8 +308,15 @@ def guard_folder_rename(doc, method, old, new, merge=False):
     # recursive pass also rewrites child links before renaming those children.
     if not _file_permission("write", _locked_path(old, native_rename=True, target=new)[0]):
         _unavailable()
-    _locked_path(destination, exclude=old, native_rename=True)
-    frappe.flags.setdefault("dms_folder_renames", {})[new] = doc.creation
+    destination_doc = _locked_path(destination, exclude=old, native_rename=True)[0]
+    old_parent = old.rpartition("/")[0]
+    if old_parent != destination:
+        # Before File recursively renames a child, the parent key and the child's
+        # folder Link have already been rewritten. Its exact parent move was authorized.
+        active_parent = (frappe.flags.dms_folder_renames or {}).get(destination)
+        if active_parent != (old_parent, destination_doc.creation):
+            _require_move_parents(_locked_path(old_parent)[0], destination_doc)
+    frappe.flags.setdefault("dms_folder_renames", {})[new] = (old, doc.creation)
 
 
 def after_folder_rename(doc, method, old, new, merge=False):
@@ -322,6 +342,11 @@ def _destination(parent, *, exclude=None):
     return _locked_path(parent or HOME, marked=bool(parent), exclude=exclude)[0]
 
 
+def _require_move_parents(old_parent, destination):
+    if not _file_permission("write", old_parent) or not _file_permission("write", destination):
+        _unavailable()
+
+
 def _flag(value):
     if value not in (0, 1, "0", "1", False, True):
         frappe.throw(_("Invalid folder settings."))
@@ -332,11 +357,20 @@ def _flag(value):
 def manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None):
     # Failed native File operations can add their own detailed permission messages.
     messages = list(frappe.local.message_log)
+    # Frappe can abort in File.after_rename before the closing hook runs.
+    # Keep an enclosing rename intact and discard this operation's temporary keys.
+    outer_renames = frappe.flags.dms_folder_renames
+    frappe.flags.dms_folder_renames = dict(outer_renames or {})
     try:
         return _manage_folder(operation, folder, parent, title, is_private, is_dms)
     except (frappe.PermissionError, frappe.DoesNotExistError):
         frappe.local.message_log = messages
         _unavailable()
+    finally:
+        if outer_renames is None:
+            frappe.flags.pop("dms_folder_renames", None)
+        else:
+            frappe.flags.dms_folder_renames = outer_renames
 
 
 def _manage_folder(operation, folder, parent, title, is_private, is_dms):
@@ -369,12 +403,15 @@ def _manage_folder(operation, folder, parent, title, is_private, is_dms):
         record.delete()
         return {"name": None, "parent": old_parent}
 
+    destination = None
+    previous_title = record.file_name
+    physical_parent = source_path[1]
     if operation == "move":
         if parent is None:
             frappe.throw(_("Select a destination folder."))
-        if not _file_permission("create"):
-            _unavailable()
-        record.folder = _destination(parent, exclude=record.name).name
+        destination = _destination(parent, exclude=record.name)
+        _require_move_parents(physical_parent, destination)
+        record.folder = destination.name
     if title is not None:
         record.file_name = _title(title)
     if is_private is not None:
@@ -388,10 +425,22 @@ def _manage_folder(operation, folder, parent, title, is_private, is_dms):
     # also restores Frappe callbacks if a child fails or InnoDB aborts the attempt.
     from dinext_common.workflow_approval.engine import _atomic_workflow_attempt
 
+    moving = destination and destination.name != physical_parent.name
     with _atomic_workflow_attempt(rollback_on=(Exception,)):
-        record.save()
-        if target != record.name:
-            rename_doc("File", record.name, target, force=True, show_alert=False)
+        if moving and record.file_name == previous_title:
+            if is_private is not None or is_dms is not None:
+                record.folder = physical_parent.name
+                record.save()
+            move_file([{"name": record.name}], new_parent=destination.name, old_parent=physical_parent.name)
+        else:
+            # A single request can also change the name and parent together. Save
+            # the final key directly so an occupied intermediate name is immaterial.
+            record.save()
+            if target != record.name:
+                rename_doc("File", record.name, target, force=True, show_alert=False)
+            if moving:
+                frappe.get_doc("File", physical_parent.name).save()
+                frappe.get_doc("File", destination.name).save()
     return {"name": target if record.get(IS_DMS) else None, "parent": (parent or "") if operation == "move" else old_parent}
 
 
@@ -406,12 +455,14 @@ def get_folder_options(doctype, txt, searchfield, start, page_len, filters=None)
     if not isinstance(options, dict):
         return []
     excluded = set()
-    if source := options.get("move_folder"):
+    source = options.get("move_folder")
+    if source:
         if source not in tree.visible or not tree.permissions(source)["move"]:
             _unavailable()
         excluded = {source} | tree.descendants(source)
     query = (txt or "").casefold()
-    matches = sorted((name for name in tree.visible if name not in excluded and query in name.casefold()),
+    matches = sorted((name for name in tree.visible
+                      if name not in excluded and query in name.casefold() and (not source or tree.can_write(name))),
                      key=lambda name: (tree.visible[name].file_name.casefold(), name))
     start, page_len = max(0, start), min(100, max(0, page_len))
     return [(name, tree.visible[name].file_name) for name in matches[start:start + page_len]]

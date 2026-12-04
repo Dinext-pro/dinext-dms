@@ -75,6 +75,87 @@ class TestFolders(FrappeTestCase):
         self.assertTrue(FolderTree().permissions(owned)["delete"])
         self.assertIsNone(manage_folder("delete", owned)["name"])
 
+    def test_move_checks_source_and_actual_parents_without_requiring_file_create(self):
+        from frappe.core.api.file import move_file
+        from frappe.permissions import update_permission_property
+
+        readonly_target = _native_folder(self.root, "Read only", marked=True).name
+        frappe.set_user(READER)
+        ordinary_parent = _native_folder(self.root, "Writable unmarked parent").name
+        source = _native_folder(ordinary_parent, "Movable", marked=True).name
+        target = _native_folder(self.root, "Writable target", marked=True).name
+        old_parent_denied = _native_folder(self.root, "Old parent denied", marked=True).name
+        frappe.set_user("Administrator")
+        source_denied = _native_folder(ordinary_parent, "Source denied", marked=True).name
+        roles = frappe.get_roles(READER)
+        grants = [rule for rule in frappe.get_meta("File", cached=False).permissions
+                  if rule.role in roles and rule.create and not rule.permlevel]
+        frappe.db.savepoint("dms_folder_move_permissions")
+
+        def restore_permissions():
+            frappe.set_user("Administrator")
+            # InnoDB may already have rolled back the transaction and its savepoints.
+            if any(frappe.db.exists("Custom DocPerm", {"parent": "File", "role": rule.role, "permlevel": 0,
+                                                      "if_owner": rule.if_owner or 0, "create": 0}) for rule in grants):
+                frappe.db.rollback(save_point="dms_folder_move_permissions")
+            frappe.clear_cache(doctype="File")
+
+        self.addCleanup(restore_permissions)
+        for rule in grants:
+            update_permission_property("File", rule.role, 0, "create", 0, validate=False, if_owner=rule.if_owner or 0)
+        frappe.clear_cache(doctype="File")
+        frappe.set_user(READER)
+        # The change is uncommitted. Load this connection's rules into the request
+        # cache even if another site request has already fetched the committed rules.
+        meta = frappe.get_meta("File", cached=False)
+        self.assertFalse(frappe.has_permission("File", "create"),
+                         [(p.role, p.create) for p in meta.permissions if p.role in roles])
+        self.assertTrue(frappe.has_permission("File", "write", doc=frappe.get_doc("File", ordinary_parent)))
+        tree = FolderTree()
+        self.assertEqual(tree.display_parent(source), self.root)
+        self.assertTrue(tree.permissions(source)["move"])
+        self.assertFalse(tree.permissions(source_denied)["move"])
+        self.assertFalse(tree.permissions(old_parent_denied)["move"])
+        for folder, destination in ((source_denied, target), (old_parent_denied, target), (source, readonly_target), (source, "")):
+            with self.subTest(folder=folder, destination=destination), self.assertRaises(frappe.PermissionError):
+                manage_folder("move", folder, parent=destination)
+        for action in ("save", "db_set", "spoofed old parent", "direct rename"):
+            with self.subTest(action=action), self.assertRaises(frappe.PermissionError):
+                doc = frappe.get_doc("File", old_parent_denied)
+                if action == "save":
+                    doc.folder = target
+                    doc.save()
+                elif action == "db_set":
+                    doc.db_set("folder", target)
+                elif action == "spoofed old parent":
+                    move_file([{"name": doc.name}], new_parent=target, old_parent=ordinary_parent)
+                else:
+                    rename_doc("File", doc.name, target + "/" + doc.file_name, force=True, show_alert=False)
+            self.assertEqual(frappe.db.get_value("File", old_parent_denied, "folder"), self.root)
+        moved = manage_folder("move", source, parent=target)["name"]
+        self.assertEqual(moved, target + "/Movable")
+        self.assertEqual(frappe.db.get_value("File", moved, "folder"), target)
+        self.assertFalse(frappe.db.exists("File", source))
+
+    def test_move_picker_only_suggests_writable_destinations(self):
+        from dinext_dms.folder_catalog import FolderBrowser
+
+        readonly = _native_folder(self.root, "Readable destination", marked=True).name
+        frappe.set_user(READER)
+        parent = _native_folder(self.root, "Writable unmarked parent").name
+        source = _native_folder(parent, "Moving folder", marked=True).name
+        child = _native_folder(source, "Own child", marked=True).name
+        writable = _native_folder(self.root, "Writable destination", marked=True).name
+        ordinary = {name for name, _ in get_folder_options("File", self.root, "name", 0, 40, {})}
+        self.assertTrue({readonly, source, child, writable}.issubset(ordinary))
+        destinations = get_folder_options("File", self.root, "name", 0, 40, {"move_folder": source})
+        self.assertEqual({name for name, _ in destinations}, {writable})
+        with self.assertRaises(frappe.PermissionError):
+            get_folder_options("File", self.root, "name", 0, 40, {"move_folder": writable})
+        self.assertFalse(FolderBrowser({"folder": self.root}).metadata()["can_move_to_root"])
+        frappe.set_user("Administrator")
+        self.assertTrue(FolderBrowser({"folder": self.root}).metadata()["can_move_to_root"])
+
     def test_inconsistent_file_path_cannot_disclose_a_private_name(self):
         private = _native_folder(self.root, "Private branch", private=True)
         formerly_private = _native_folder(private.name, "Child", marked=True)
@@ -109,7 +190,24 @@ class TestFolders(FrappeTestCase):
         options = get_folder_options("File", self.root, "name", 0, 50, {"move_folder": branch})
         self.assertEqual({name for name, _title in options}, {self.root})
         target = manage_folder("create", parent=self.root, title="Target")["name"]
-        moved = manage_folder("move", branch, parent=target)["name"]
+        outer = {self.root: ("Home/Original", frappe.db.get_value("File", self.root, "creation"))}
+        with patch.dict(frappe.flags, {"dms_folder_renames": dict(outer)}):
+            with patch("frappe.core.doctype.file.file.setup_folder_path", side_effect=frappe.PermissionError):
+                with self.assertRaises(frappe.PermissionError):
+                    manage_folder("move", branch, parent=target)
+            self.assertEqual(frappe.flags.dms_folder_renames, outer)
+            self.assertEqual(frappe.db.get_value("File", branch, "folder"), self.root)
+            self.assertEqual(frappe.db.get_value("File", child, "folder"), branch)
+            self.assertFalse(frappe.db.exists("File", target + "/Branch"))
+        collision = manage_folder("create", parent=target, title="Branch")["name"]
+        with self.assertRaises(frappe.ValidationError):
+            manage_folder("move", branch, parent=target)
+        self.assertEqual(frappe.db.get_value("File", branch, "folder"), self.root)
+        self.assertTrue(frappe.db.exists("File", child))
+        # Rename and move together when both intermediate names belong to other folders.
+        manage_folder("create", parent=self.root, title="Final")
+        moved = manage_folder("move", branch, parent=target, title="Final")["name"]
+        self.assertTrue(frappe.db.exists("File", collision))
         self.assertEqual(frappe.db.get_value("File", moved + "/Child", "folder"), moved)
         self.assertFalse(frappe.db.exists("File", child))
 
@@ -209,6 +307,10 @@ class TestFolders(FrappeTestCase):
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, first.document, "folder"), renamed)
         with self.assertRaises(frappe.PermissionError):
             updated.db_set("folder", first.folder)
+        destination = manage_folder("create", title="DMS history destination " + frappe.generate_hash(length=8))["name"]
+        moved = manage_folder("move", renamed, parent=destination)["name"]
+        self.assertEqual(first.reload().folder, moved + "/First")
+        self.assertEqual((first.metadata_snapshot, first.content_fingerprint), (original_snapshot, checksum))
 
     def test_required_clear_and_recheck_folder_policy_from_an_open_card(self):
         category = frappe.get_doc({

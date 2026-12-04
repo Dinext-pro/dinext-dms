@@ -44,6 +44,7 @@ class FolderBrowser:
         return {
             "breadcrumbs": self.breadcrumbs(self.folder),
             "can_create_folder": bool(self.tree.permissions(self.folder)["create"]),
+            "can_move_to_root": self.tree.can_write(""),
         }
 
     def physical_scope(self):
@@ -98,7 +99,7 @@ class FolderBrowser:
                 "is_folder": True, "name": "folder:" + row.name, "document": "folder:" + row.name,
                 "folder_id": row.name, "file_name": row.file_name, "title": row.file_name,
                 "is_private": bool(row.is_private), "can_write": bool(rights["write"]),
-                "can_delete": bool(rights["delete"]), "can_move": bool(rights["write"] and rights["create"]),
+                "can_delete": bool(rights["delete"]), "can_move": bool(rights["move"]),
                 "document_date": row.modified,
                 "folder_path": self.display_path(self.tree.display_parent(row.name)), "thumbnails": [],
             })
