@@ -999,3 +999,6 @@ Embeddings,Эмбеддинги,DMS system health
 Local,Локально,DMS provider location
 {0} chunks,Фрагменты ({0})
 Uploaded new version,Новая версия загружена
+Deleted At,Дата удаления
+Deleted By,Кем удалён
+Versions,Версии
