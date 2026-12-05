@@ -28,11 +28,18 @@ describe("Document metadata and category overrides", () => {
 		cy.get(mode).select("Editable");
 		cy.get(reference).type("DMS-LOCAL-DEMO reference");
 		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("metadataSave");
+		cy.intercept("GET", "**/api/method/dinext_dms.console.open_document*").as("savedRevision");
 		cy.get(save).click();
 		cy.wait("@metadataSave").then(({ response }) => {
 			expect(response.statusCode, response.body?._server_messages).to.eq(200);
+			const saved = response.body.message.revision;
+			expect(saved).to.be.a("string").and.not.eq(show.revision);
+			cy.wait("@savedRevision", { requestTimeout: Cypress.config("defaultCommandTimeout") }).then(({ request, response }) => {
+				expect(new URL(request.url).searchParams.get("revision")).to.eq(saved);
+				expect(response.body.message.selected_revision).to.eq(saved);
+			});
+			cy.get(picker).should("have.value", saved);
 		});
-		cy.get(picker).should("not.have.value", show.revision);
 		cy.get(".dms-card-layout" + tab).click();
 		cy.contains(".dms-card-layout", "DMS-LOCAL-DEMO reference").should("be.visible");
 	});

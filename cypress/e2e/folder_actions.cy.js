@@ -153,8 +153,8 @@ describe("Folder and document actions in the native DMS console", () => {
 			const args = linkArgs(req);
 			if (args.doctype === "File" && args.txt === "Home/Attachments") req.alias = "systemFolderOptions";
 		});
-		cy.get(createFolderControl + " input").clear().type("Home/Attachments");
-		cy.wait("@systemFolderOptions").then(({ request, response }) => {
+		cy.get(createFolderControl + " input").clear().type("Home/Attachments").should("have.value", "Home/Attachments");
+		cy.wait("@systemFolderOptions", { requestTimeout: Cypress.config("defaultCommandTimeout") }).then(({ request, response }) => {
 			expect(linkArgs(request).query).to.equal("dinext_dms.folders.get_folder_options");
 			expect(response.statusCode).to.equal(200);
 			expect(response.body.message.map(option => option.value)).not.to.include("Home/Attachments");
