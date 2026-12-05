@@ -147,13 +147,19 @@ describe("Folder and document actions in the native DMS console", () => {
 		row(f.parent_label).click();
 		expandDesktopSearch();
 		cy.contains(".paperless-toolbar button", "New Document").click();
+		cy.window({ log: false }).should(win => {
+			const dialog = win.cur_dialog;
+			expect(dialog?.title).to.equal("New Document");
+			expect(dialog.display, "native New Document dialog finished opening").to.equal(true);
+		});
 		const createFolderControl = modal + ' [data-fieldname="folder"]';
 		cy.get(createFolderControl + " input").should("have.value", f.parent);
 		cy.intercept("POST", "**/api/method/frappe.desk.search.search_link", req => {
 			const args = linkArgs(req);
 			if (args.doctype === "File" && args.txt === "Home/Attachments") req.alias = "systemFolderOptions";
 		});
-		cy.get(createFolderControl + " input").clear().type("Home/Attachments").should("have.value", "Home/Attachments");
+		cy.get(createFolderControl + " input").clear();
+		cy.get(createFolderControl + " input").type("Home/Attachments").should("have.value", "Home/Attachments");
 		cy.wait("@systemFolderOptions", { requestTimeout: Cypress.config("defaultCommandTimeout") }).then(({ request, response }) => {
 			expect(linkArgs(request).query).to.equal("dinext_dms.folders.get_folder_options");
 			expect(response.statusCode).to.equal(200);
