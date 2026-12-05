@@ -1,5 +1,6 @@
 import {
-	expandDesktopSearch, impersonateDeskUser, loginDeskSession, selectDeskLink, selectUploadFiles, uploadModal, visitDesk,
+	impersonateDeskUser, loginDeskSession, searchDeskDocuments,
+	selectDeskLink, selectUploadFiles, uploadModal, visitDesk,
 } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
@@ -44,8 +45,7 @@ function openDocument({ document, revision }, name = revision) {
 }
 
 function searchDocument(case_) {
-	expandDesktopSearch();
-	cy.get(".paperless-toolbar .search-box input").clear().type(case_.title);
+	searchDeskDocuments(case_.title);
 	return card(case_).should("be.visible");
 }
 
@@ -54,7 +54,7 @@ function openAssignment(case_, user, revision = case_.revision) {
 		loginDeskSession(user);
 		visitDesk(consolePath);
 	}
-	searchDocument(case_).find(".doc-action-marker").should("be.visible").click();
+	searchDocument(case_).find(".doc-action-marker").should("be.visible").click({ scrollBehavior: "center" });
 	cy.get(picker).should("have.value", revision);
 }
 

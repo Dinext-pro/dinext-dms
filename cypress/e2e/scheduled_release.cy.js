@@ -1,4 +1,4 @@
-import { expandDesktopSearch, impersonateDeskUser, loginDeskSession, visitDesk } from "../support/desk";
+import { impersonateDeskUser, loginDeskSession, searchDeskDocuments, visitDesk } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
 const sidebar = ".managed-sidebar";
@@ -21,8 +21,7 @@ function open(case_, revision = case_.revision) {
 
 function selectFromMarker(case_) {
 	visitDesk(consolePath);
-	expandDesktopSearch();
-	cy.get(".paperless-toolbar .search-box input").clear().type(case_.title).blur();
+	searchDeskDocuments(case_.title);
 	card(case_).find(".doc-action-marker").should("be.visible").click({ scrollBehavior: "center" });
 	cy.get(picker).should("have.value", case_.revision);
 }
