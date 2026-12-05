@@ -133,6 +133,10 @@ def index_processed_version(document, version_id):
     return indexed
 
 
+def is_number_query(query):
+    return any(char.isdigit() for char in query) and not any(char.isspace() for char in query)
+
+
 def candidate_revisions(query, *, with_snapshot=False):
     """Return internal candidate identities for live revision and permission checks."""
     import tantivy
@@ -148,7 +152,7 @@ def candidate_revisions(query, *, with_snapshot=False):
         searcher = index.searcher()
         search_query = build_natural_query(index, query, INDEX_FIELDS, require_all=True)
         hits = searcher.search(search_query, limit=500, count=False).hits
-        if not hits:
+        if not hits and not is_number_query(query):
             fallback = build_natural_query(index, query, INDEX_FIELDS, require_all=True, allow_prefix=False, fuzzy=True)
             hits = searcher.search(fallback, limit=500, count=False).hits
     except (OSError, ValueError):
@@ -170,6 +174,9 @@ def candidate_revisions(query, *, with_snapshot=False):
 
 def matches_revision_text(query, title, document_number, text=""):
     matcher = query if isinstance(query, TextQuery) else TextQuery(query)
+    if is_number_query(matcher.query) and not matcher.phrases and not matcher.excluded:
+        fragment = matcher.query.casefold()
+        return any(fragment in (value or "").casefold() for value in (document_number, title, text))
     return matcher.matches(document_number, title, text, fuzzy=True)
 
 
@@ -219,7 +226,8 @@ def revision_search_excerpt(matcher, record, *, include_content, candidate=None,
         return None
     text = revision_text(record, source.ocr_content)
     indexed_match = (
-        candidate and candidate["revision"] == record.name and candidate["original_sha256"] == record.original_sha256
+        not is_number_query(matcher.query)
+        and candidate and candidate["revision"] == record.name and candidate["original_sha256"] == record.original_sha256
         and candidate["source_snapshot"] == _snapshot(title, text)
     )
     if not indexed_match and not matches_revision_text(matcher, record.title, record.document_number, text):

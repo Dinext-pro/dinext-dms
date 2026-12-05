@@ -3,7 +3,7 @@ import { loginDeskSession, visitDesk } from "../support/desk";
 const consolePath = "/app/document-management-console";
 
 describe("Related documents on a custom form", () => {
-    it("opens the exact filtered catalog after the custom type is excluded from new links", () => {
+    it("opens the exact filtered catalog from an installed custom type", () => {
         const target = Cypress.env("dmsCustomTarget");
         expect(target, "seed_custom_form_target output").to.be.an("object");
         loginDeskSession("Administrator");

@@ -282,7 +282,10 @@ def semantic_documents(filters=None, start=0) -> ConsolePageResponse:
     return _search_page(semantic=True, **form_input)
 
 
+@catalog_target_reads()
 def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> ConsolePageResponse:
+    from dinext_dms.search import is_number_query
+
     selected = _filters(filters)
     can_use = _can_use_console()
     tag_options = _tag_options() if can_use else []
@@ -309,8 +312,7 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
         return {"items": [], "next": None, "exact_match": True}
 
     # Unqualified numbers and codes can still match a registration number locally.
-    code = any(char.isdigit() for char in query) and not any(char.isspace() for char in query)
-    if semantic and not code:
+    if semantic and not is_number_query(query):
         if selected["scope"] == "working" or selected["processing_errors"] or selected["my_approvals"]:
             frappe.throw(_("Semantic search is available for effective documents."))
         return _semantic_page(selected, tag_options, start=start, browser=browser)
