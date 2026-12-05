@@ -529,6 +529,7 @@
 			frappe.session.user, frappe.boot.user?.impersonated_by || null,
 		]);
 		let firstShow = true;
+		let displayedHistoryEntry;
 		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
@@ -688,13 +689,15 @@
 			const key = match ? JSON.stringify([match.name, match.revision]) : null;
 			if (openedExactSearch && key !== openedExactSearch) selectDocument(null);
 			if (match && pendingExactSearch === query.toLowerCase() && selectionAtStart === detailRequest) {
-				void selectDocument(match);
+				void selectDocument(match, match.revision, true);
 				openedExactSearch = key;
 			}
 		}
 
 		function openFolder(name, fromResult = false) {
 			if (!canLeaveEditor()) return;
+			const navigate = !filters.folder_mode || filters.folder !== name || Boolean(selected_doc.value);
+			if (navigate) saveHistoryEntry();
 			if (folders.unavailable.value) {
 				rememberView("");
 				viewName.value = "";
@@ -707,20 +710,22 @@
 				filters.search = "";
 				restoringFilters = false;
 			}
-			return changeFilters();
+			return changeFilters(navigate);
 		}
 
 		function toggleFolders() {
 			if (!canLeaveEditor()) return;
 			if (!filters.folder_mode) return openFolder("");
+			saveHistoryEntry();
 			folders.unavailable.value = false;
 			filters.folder_mode = false;
 			filters.folder = "";
-			return changeFilters();
+			return changeFilters(true);
 		}
 
-		function changeFilters() {
+		function changeFilters(navigate = false) {
 			if (folders.unavailable.value) return;
+			if (navigate) setDocumentUrl(null, null, null, true);
 			selectDocument(null);
 			blocked.value = false;
 			return fetchDocuments();
@@ -1072,7 +1077,34 @@
 			}
 		}
 
-		function setDocumentUrl(name, revisionName, page) {
+		function consoleHistoryEntry() {
+			const entry = window.history.state?.dinextDmsConsole;
+			return entry?.session === lastViewCookie ? entry : null;
+		}
+
+		function saveHistoryEntry(path = window.location.href, push = false) {
+			const current = consoleHistoryEntry();
+			const entry = {
+				session: lastViewCookie,
+				sequence: current?.sequence ?? frappe.utils.get_random(16),
+				position: (current?.position ?? 0) + Number(push),
+				view: {
+					name: viewName.value,
+					filters: JSON.parse(JSON.stringify({
+						...activeFilters(),
+						sidebar_width: preferredSidebarWidth.value,
+					})),
+				},
+				semantic: semanticMode.value,
+			};
+			window.history[push ? "pushState" : "replaceState"](
+				{ ...window.history.state, dinextDmsConsole: entry }, "", path,
+			);
+			displayedHistoryEntry = entry;
+		}
+
+		function setDocumentUrl(name, revisionName, page, push = false) {
+			if (window.location.pathname !== documentUrl()) return;
 			const url = new URL(documentUrl(name, revisionName, page), window.location.origin);
 			if (!viewName.value) {
 				const records = filters.related_records;
@@ -1089,25 +1121,31 @@
 				if (filters.folder_mode && filters.folder) url.searchParams.set("folder", filters.folder);
 			}
 			const path = url.pathname + url.search;
-			if (window.location.pathname + window.location.search !== path) {
-				window.history.replaceState(window.history.state, "", path);
-			}
+			if (push || window.location.pathname + window.location.search !== path) saveHistoryEntry(path, push);
 		}
 
-		function selectDocument(document, revisionName = document?.revision) {
+		function selectDocument(document, revisionName = document?.revision, navigate = false) {
 			if (!canLeaveEditor()) return;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			if (document?.is_folder) return openFolder(document.folder_id, true);
 			if (trashMode.value && document) return tools.trashActions(document);
-			setDocumentUrl(document?.name, revisionName);
-			return loadDocument(document?.name, revisionName, document?.document_name);
+			const name = document?.name;
+			let push = false;
+			if (navigate) {
+				const address = new URLSearchParams(window.location.search);
+				const currentName = address.get("document") || address.get("Doc") || address.get("doc");
+				push = (name || null) !== currentName || Boolean(revisionName && revisionName !== address.get("revision"));
+				if (push) saveHistoryEntry();
+			}
+			setDocumentUrl(name, revisionName, undefined, push);
+			return loadDocument(name, revisionName, document?.document_name);
 		}
 
 		function selectAssignedRevision(document) {
 			if (!canLeaveEditor()) return;
 			const assigned = document.action_revisions;
-			const open = name => selectDocument(document, name);
+			const open = name => selectDocument(document, name, true);
 			if (assigned.length <= 1) return open(document.action_revision);
 			frappe.prompt([{
 				label: __("Revision"),
@@ -1352,10 +1390,17 @@
 		}
 
 		async function onShow() {
+			const entry = consoleHistoryEntry();
 			if (!canLeaveEditor()) {
-				setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
+				if (entry && displayedHistoryEntry?.sequence === entry.sequence) {
+					const offset = displayedHistoryEntry.position - entry.position;
+					if (offset) window.history.go(offset);
+				} else {
+					setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
+				}
 				return;
 			}
+			displayedHistoryEntry = entry;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			trashMode.value = false;
@@ -1364,7 +1409,13 @@
 			const revisionName = params.get("revision");
 			const records = relatedRecordsFromUrl(params);
 			const filterLink = records.length || ["scope", "processing_errors", "query", "folder_mode", "folder"].some((key) => params.has(key));
-			if (filterLink) {
+			const restoreHistory = entry && (
+				!firstShow || performance.getEntriesByType("navigation")[0]?.type === "back_forward"
+			);
+			if (restoreHistory) {
+				setView(entry.view);
+				semanticMode.value = entry.semantic;
+			} else if (filterLink) {
 				const scope = params.get("scope") || relatedScope(records);
 				viewName.value = "";
 				restoringFilters = true;
@@ -1382,7 +1433,7 @@
 			const show = ++showRequest;
 			const configured = loadSettings();
 			const loadedViews = fetchViews();
-			if (firstShow && !filterLink && !params.has("create")) {
+			if (firstShow && !restoreHistory && !filterLink && !params.has("create")) {
 				const remembered = frappe.get_cookie(lastViewCookie);
 				if (remembered) {
 					const listVersion = listRequest;
@@ -1462,7 +1513,7 @@
 				title: __("Search documents"),
 				message: __("Enter a full document or revision ID to open it. Use id: for exact lookup.") + " " + __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
 			}),
-			select_document: selectDocument,
+			select_document: document => selectDocument(document, document?.revision, true),
 			on_show: onShow,
 			hide_empty_state: computed(() => !!listError.value),
 			sidebar_class: "managed-sidebar",

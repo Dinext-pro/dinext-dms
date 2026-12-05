@@ -39,6 +39,11 @@ function captureFolderCollage(label, name) {
 	});
 }
 
+function visitFolderForHistory(folder) {
+	loginDeskSession(editor);
+	visitDesk(base + "?" + new URLSearchParams({ folder_mode: "1", folder }));
+}
+
 describe("Folder browsing in the native DMS console", () => {
 	it("shows the folder toggle after the three layouts and keeps flat mode as the default", () => {
 		loginDeskSession(editor);
@@ -222,5 +227,73 @@ describe("Folder browsing in the native DMS console", () => {
 		cy.wait("@lateFolderPage");
 		cy.get(trail).should("contain.text", f.parent_label).and("not.contain.text", f.pages_label);
 		cy.contains(titles, /^Page 27$/).should("not.exist");
+	});
+
+	it("restores the nested folder and card in both directions", () => {
+		const f = data();
+		const currentFolder = trail + ' [aria-current="page"]';
+		const sidebar = ".managed-sidebar";
+		const layout = '.view-toggles [title="Table View"]';
+		const search = ".paperless-toolbar .search-box input";
+		let initialLength, childRevision;
+		visitFolderForHistory(f.parent);
+		cy.get(currentFolder).should("have.text", f.parent_label);
+		expandDesktopSearch();
+		cy.get(layout).click().should("have.class", "active");
+		cy.get(search).type(f.child_label).blur();
+		row(f.child_label).should("be.visible");
+		cy.window().then(win => { initialLength = win.history.length; });
+
+		openFolder(f.child_label);
+		cy.get(currentFolder).should("have.text", f.child_label);
+		cy.window().then(win => expect(win.history.length).to.equal(initialLength + 1));
+		row(f.child_title).click();
+		cy.get(sidebar + " .btn-close-sidebar").should("be.visible");
+		cy.get("#dms-console-revision").should($select => expect($select.val()).to.be.a("string").and.not.be.empty).invoke("val").then(value => { childRevision = value; });
+		cy.location("search").should(search => expect(new URLSearchParams(search).get("document")).to.equal(f.child_document));
+		cy.get(sidebar + " .btn-close-sidebar").click();
+		cy.get(sidebar).should("not.exist");
+
+		cy.go("back");
+		cy.get("#dms-console-revision").should($select => expect($select.val()).to.equal(childRevision));
+		cy.go("back");
+		cy.get(sidebar).should("not.exist");
+		cy.get(currentFolder).should("have.text", f.child_label);
+		cy.go("back");
+		cy.get(currentFolder).should("have.text", f.parent_label);
+		cy.get(layout).should("have.class", "active");
+		cy.get(search).should("have.value", f.child_label);
+
+		cy.go("forward");
+		cy.get(currentFolder).should("have.text", f.child_label);
+		cy.go("forward");
+		cy.get("#dms-console-revision").should($select => expect($select.val()).to.equal(childRevision));
+		cy.get(currentFolder).should("have.text", f.child_label);
+		cy.window().then(win => expect(win.history.length).to.equal(initialLength + 3));
+	});
+
+	it("retains an unsaved edit and keeps the Back destination after cancellation", () => {
+		const f = data();
+		const sidebar = ".managed-sidebar";
+		const folderField = ".dms-card-layout [data-fieldname=folder]";
+		visitFolderForHistory(f.parent);
+		row(f.document_title).click();
+		cy.get(sidebar + " [data-action=edit]").click();
+		cy.get(folderField).then($field => {
+			const tab = $field.closest(".tab-pane").attr("aria-labelledby");
+			if (tab) cy.get("#" + CSS.escape(tab)).click();
+		});
+		cy.get(folderField + " input").should("have.value", f.parent).clear().blur();
+
+		cy.go("back");
+		cy.get(".dms-inline-edit-notice").should("be.visible");
+		cy.get(folderField + " input").should("have.value", "");
+		cy.location("search").should(search => expect(new URLSearchParams(search).get("document")).to.equal(f.document));
+		cy.get(sidebar + " [data-action=cancel-edit]").click();
+		cy.go("back");
+		cy.get(sidebar).should("not.exist");
+		cy.get(trail + ' [aria-current="page"]').should("have.text", f.parent_label);
+		cy.go("forward");
+		cy.get("#dms-console-revision").should("have.value", f.revision);
 	});
 });
