@@ -111,6 +111,7 @@ class TestManagedOCR(TestCase):
         self.enterContext(patch.object(processing, "version_for", return_value=version))
         self.enterContext(patch.object(frappe, "generate_hash", return_value="lease"))
         self.enterContext(patch.object(frappe, "db", Mock()))
+        frappe.db.get_value.return_value = len(self.source)
         self.enterContext(patch.object(processing, "now_datetime", return_value=datetime(2026, 12, 3)))
         frappe.db.set_value.side_effect = lambda doctype, key, changes: version.update(changes)
         self.enterContext(patch.object(frappe, "logger"))

@@ -564,11 +564,21 @@ def split_identifier_query(query):
     return explicit, query[3:].strip() if explicit else query
 
 
-def identifier_name(doctype, query):
-    if not query:
-        return None
-    name = frappe.db.get_value(doctype, query, "name")
-    return name if name and name.casefold() == query.casefold() else None
+def identifier_record(doctype, query):
+    name = frappe.db.get_value(doctype, query, "name") if query else None
+    if name and name.casefold() == query.casefold():
+        try:
+            return read_catalog_record(doctype, name)
+        except frappe.DoesNotExistError:
+            frappe.clear_last_message()
+    return None
+
+
+def readable_document_identifier(query, user):
+    if document := identifier_record(c.DOCUMENT, query):
+        if document_allowed(document, user) and next(readable_revisions(document, user), None):
+            return document.name
+    return None
 
 
 def matches_tags(document, selected_tags):
@@ -633,10 +643,9 @@ def list_documents(
     needle = "" if exact_revision else str(query or "").strip()[:180]
     if exact_document is None and needle:
         explicit, text = split_identifier_query(needle)
-        if explicit:
-            exact_document = identifier_name(c.DOCUMENT, text)
-            if not exact_document:
-                return {"items": [], "next": None}
+        exact_document = readable_document_identifier(text, user)
+        if explicit and not exact_document:
+            return {"items": [], "next": None}
     if exact_document:
         needle = ""
         if document_names is not None and exact_document not in document_names:

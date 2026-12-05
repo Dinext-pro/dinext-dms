@@ -301,12 +301,11 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
         return response
     explicit, query = catalog.split_identifier_query(selected["query"])
     user = frappe.session.user
-    if document := _identifier_record(c.DOCUMENT, query):
-        if document_allowed(document, user) and next(catalog.readable_revisions(document, user), None):
-            return _catalog_page(
-                selected, tag_options, start, None, cursor=cursor, browser=browser, exact_document=document.name,
-            )
-    if (revision := _identifier_record(c.REVISION, query)) and revision_allowed(revision, user):
+    if name := catalog.readable_document_identifier(query, user):
+        return _catalog_page(
+            selected, tag_options, start, None, cursor=cursor, browser=browser, exact_document=name,
+        )
+    if (revision := catalog.identifier_record(c.REVISION, query)) and revision_allowed(revision, user):
         return _catalog_page(selected, tag_options, start, revision, cursor=cursor, browser=browser)
     if explicit:
         return {"items": [], "next": None, "exact_match": True}
@@ -317,15 +316,6 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
             frappe.throw(_("Semantic search is available for effective documents."))
         return _semantic_page(selected, tag_options, start=start, browser=browser)
     return _catalog_page(selected, tag_options, start, None, cursor=cursor, browser=browser, exact_document="")
-
-
-def _identifier_record(doctype, query):
-    if name := catalog.identifier_name(doctype, query):
-        try:
-            return read_catalog_record(doctype, name)
-        except frappe.DoesNotExistError:
-            frappe.clear_last_message()
-    return None
 
 
 def _page_key(filters, start):

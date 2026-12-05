@@ -410,7 +410,8 @@ class TestDocumentUseCases(FrappeTestCase):
             next_selection_order(), c.ACK_COMPLETED, legacy=True,
         )
         self.addCleanup(frappe.clear_document_cache, "Workflow", route.name)
-        self._grant_acknowledgment_role()
+        self._grant_acknowledgment_role(REVIEWER_1, REVIEWER_2, READER)
+        self.addCleanup(frappe.clear_cache, user=READER)
         first = self.make_revision(category=category)
         api.submit_revision(first.name, self.request_id())
         first.reload()

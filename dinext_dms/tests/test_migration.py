@@ -16,8 +16,9 @@ class TestLegacyMigration(TestCase):
         from dinext_dms import migration
 
         self.migration = migration
+        self.enterContext(patch.object(frappe, "get_system_settings", return_value=1))
         self.enterContext(patch.object(frappe, "session", new=frappe._dict(user="Administrator")))
-        self.enterContext(patch.object(frappe, "local", SimpleNamespace(site="migration.test")))
+        self.enterContext(patch.object(frappe, "local", SimpleNamespace(site="migration.test", flags=frappe._dict())))
         self.enterContext(patch.object(migration, "is_enabled", return_value=True))
         self.enterContext(patch.object(migration, "require_document"))
         self.enterContext(patch.object(migration, "document_allowed", return_value=True))
