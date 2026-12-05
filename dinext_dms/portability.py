@@ -72,6 +72,18 @@ def _import_session():
     return fingerprint(sid)
 
 
+def _package_expiry(path, meta):
+    if meta["kind"] == "export":
+        hours = cint(frappe.get_cached_value(c.SETTINGS, c.SETTINGS, "export_retention_hours"))
+        if hours <= 0:
+            return None
+        created = meta.get("created_at")
+        if type(created) is not int:
+            created = int(path.stat().st_mtime)
+        return created + hours * 3600
+    return meta["expires_at"]
+
+
 @contextmanager
 def _new_package(kind):
     root = _package_root()
@@ -79,13 +91,10 @@ def _new_package(kind):
     key = uuid4().hex
     path = root / (key + ".zip")
     sidecar = path.with_suffix(".json")
-    meta = {"kind": kind, "owner": _actor()}
+    meta = {"kind": kind, "owner": _actor(), "created_at": int(time.time())}
     if kind == "import":
         meta["session"] = _import_session()
-        meta["expires_at"] = int(time.time()) + get_expiry_in_seconds()
-    else:
-        hours = cint(frappe.get_cached_value(c.SETTINGS, c.SETTINGS, "export_retention_hours"))
-        meta["expires_at"] = int(time.time()) + 3600 * hours if hours > 0 else None
+        meta["expires_at"] = meta["created_at"] + get_expiry_in_seconds()
     try:
         path.touch(mode=0o600, exist_ok=False)
         yield key, path, meta
@@ -107,10 +116,11 @@ def _get_package(key, kind):
         _denied()
     if not isinstance(meta, dict) or meta.get("owner") != _actor() or meta.get("kind") != kind or not path.is_file():
         _denied()
-    expires = meta.get("expires_at")
-    if (expires is None and ("expires_at" not in meta or kind != "export")) or (
-        expires is not None and (type(expires) is not int or time.time() >= expires)
-    ):
+    try:
+        expires = _package_expiry(path, meta)
+    except (FileNotFoundError, KeyError):
+        _denied()
+    if not (kind == "export" and expires is None) and (type(expires) is not int or time.time() >= expires):
         _denied()
     if kind == "import" and meta.get("session") != _import_session():
         _denied()
@@ -119,17 +129,19 @@ def _get_package(key, kind):
 
 def cleanup_expired_packages():
     root = _package_root()
-    cutoff = time.time() - get_expiry_in_seconds()
+    now = time.time()
+    cutoff = now - get_expiry_in_seconds()
     for path in root.glob("*.zip"):
         if not _KEY.fullmatch(path.stem):
             continue
         try:
-            expires = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["expires_at"]
+            meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            expires = _package_expiry(path, meta)
         except (FileNotFoundError, ValueError, KeyError, TypeError):
             if not path.exists() or path.stat().st_mtime > cutoff:
                 continue
         else:
-            if expires is None or (type(expires) is int and expires > time.time()):
+            if (meta["kind"] == "export" and expires is None) or (type(expires) is int and expires > now):
                 continue
         path.with_suffix(".json").unlink(missing_ok=True)
         path.unlink(missing_ok=True)
@@ -245,8 +257,8 @@ def _open_archive(path):
         raise frappe.ValidationError(_("The document archive is damaged or unsupported.")) from error
 
 
-def _expires(meta):
-    expires = meta["expires_at"]
+def _expires(path, meta):
+    expires = _package_expiry(path, meta)
     return datetime.fromtimestamp(expires, timezone.utc).isoformat() if expires is not None else None
 
 
@@ -267,7 +279,7 @@ def preview_import():
                 target.write(chunk)
         with _open_archive(path) as zf:
             documents = _inspect(zf)
-    return {"package_id": key, "expires_at": _expires(meta), "documents": documents}
+    return {"package_id": key, "expires_at": _expires(path, meta), "documents": documents}
 
 
 def _export_source(document, revision=None):
@@ -371,7 +383,7 @@ def export_package(selection, include_previews=0):
             meta["revisions"] = _export_versions(zf, rows, include_previews in (1, "1"))
         if path.stat().st_size > archive.MAX_ARCHIVE_SIZE:
             frappe.throw(_("The generated document archive is too large."))
-    return {"package_id": key, "expires_at": _expires(meta),
+    return {"package_id": key, "expires_at": _expires(path, meta),
             "download_url": "/api/method/dinext_dms.portability.download_package?package_id=" + key}
 
 

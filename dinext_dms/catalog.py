@@ -65,6 +65,14 @@ def revision_view(revision) -> RevisionSummary:
     }
 
 
+def readable_revisions(parent, user):
+    names = frappe.get_all(c.REVISION, filters={"document": parent.name}, pluck="name", order_by="revision_number desc")
+    for name in names:
+        item = read_catalog_record(c.REVISION, name)
+        if revision_allowed(item, user, parent=parent):
+            yield item
+
+
 def detail(name) -> ManagedDocumentResponse:
     parent = read_catalog_record(c.DOCUMENT, name)
     require_document(parent)
@@ -72,18 +80,13 @@ def detail(name) -> ManagedDocumentResponse:
     history = []
     working = None
     effective = None
-    for row in frappe.get_all(
-        c.REVISION, filters={"document": name}, pluck="name", order_by="revision_number desc"
-    ):
-        item = read_catalog_record(c.REVISION, row)
-        if not revision_allowed(item, user, parent=parent):
-            continue
+    for item in readable_revisions(parent, user):
         summary = revision_view(item)
         history.append(summary)
-        if row == parent.get(c.EFFECTIVE):
+        if item.name == parent.get(c.EFFECTIVE):
             effective = summary
             summary.update(acknowledgment.start_options(parent, item))
-        if row == parent.get(c.WORKING):
+        if item.name == parent.get(c.WORKING):
             working = summary
             summary.update(draft_lifecycle_actions(parent, item))
             summary["can_discard"] = can_discard_revision(item) and document_allowed(parent, user, "edit")

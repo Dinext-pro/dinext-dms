@@ -226,7 +226,7 @@ def create_configured_acknowledgment(name, category, role, selection_order, done
     }).insert()
 
 
-def seed_configured_acknowledgment(password=None):
+def seed_configured_acknowledgment(password=None, *, publish_successor=False):
     """Prepare a running two-stage notice on an isolated project for the console scenario."""
     from dinext_dms.acknowledgment import DOCTYPE, start
     from dinext_dms.api import submit_revision
@@ -261,9 +261,41 @@ def seed_configured_acknowledgment(password=None):
         )
         submit_revision(revision.name, frappe.generate_hash(length=25))
         start(revision.name, frappe.generate_hash(length=25), expected_workflow=workflow)
-        return {"document": revision.document, "revision": revision.name, "title": revision.title}
+        fixture = {"document": revision.document, "revision": revision.name, "title": revision.title}
+        if publish_successor:
+            successor = ingest(
+                document=revision.document,
+                title=revision.title,
+                filename="notice-2.txt",
+                content=b"Synthetic acknowledgment successor",
+                operation_id=frappe.generate_hash(length=25),
+            )
+            submit_revision(successor.name, frappe.generate_hash(length=25))
+            fixture["successor"] = successor.name
+        return fixture
     finally:
         frappe.set_user(previous)
+
+
+def seed_custom_form_target(document):
+    """Link a synthetic document to an installed custom form for browser acceptance."""
+    from unittest.mock import patch
+
+    from dinext_dms import api, link_rules
+
+    name = "DMS Acceptance Link " + frappe.generate_hash(length=8).upper()
+    frappe.get_doc({
+        "doctype": "DocType", "name": name, "module": "Dinext DMS", "custom": 1, "issingle": 1,
+        "fields": [{"fieldname": "title", "label": "Title", "fieldtype": "Data"}],
+        "permissions": [{"role": "System Manager", "read": 1, "write": 1}],
+    }).insert()
+    target = frappe.get_single(name)
+    target.title = "Synthetic custom linked record"
+    target.save()
+    # Build a historical link without changing the site's creation allowlist.
+    with patch.object(link_rules, "allowed_link_doctypes", return_value={name}):
+        api.link(document, name, name)
+    return {"doctype": name, "name": name, "document": document}
 
 
 def seed_revision_workflow_scenarios(password=None):

@@ -49,17 +49,17 @@ class TestConfigurableFiles(TestCase):
             patch.object(frappe, "throw", raise_error),
         ):
             with portability._new_package("export") as (key, path, meta):
-                self.assertEqual(meta["expires_at"], 20800)
-            with patch.object(frappe, "get_cached_value", return_value=0):
-                with portability._new_package("export") as (unlimited, kept, meta):
-                    self.assertIsNone(meta["expires_at"])
+                self.assertEqual(portability._package_expiry(path, meta), 20800)
             with patch.object(portability.time, "time", return_value=20801):
-                portability.cleanup_expired_packages()
-                self.assertFalse(path.exists())
-                self.assertTrue(kept.exists())
-                self.assertEqual(portability._get_package(unlimited, "export")[0], kept)
+                with patch.object(frappe, "get_cached_value", return_value=0):
+                    self.assertIsNone(portability._package_expiry(path, meta))
+                    portability.cleanup_expired_packages()
+                    self.assertTrue(path.exists())
+                    self.assertEqual(portability._get_package(key, "export")[0], path)
                 with self.assertRaises(frappe.PermissionError):
                     portability._get_package(key, "export")
+                portability.cleanup_expired_packages()
+                self.assertFalse(path.exists())
 
     def test_import_preview_is_scoped_to_preparing_session(self):
         with (

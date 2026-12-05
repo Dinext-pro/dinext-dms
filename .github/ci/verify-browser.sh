@@ -51,6 +51,7 @@ catalog_specs=(
     cypress/e2e/workspace_skeleton.cy.js
     cypress/e2e/configured_acknowledgment.cy.js
     cypress/e2e/ai_system_health.cy.js
+    cypress/e2e/custom_form_documents.cy.js
     cypress/e2e/semantic_rebuild.cy.js
     cypress/e2e/document_metadata_layout.cy.js
     cypress/e2e/localization.cy.js

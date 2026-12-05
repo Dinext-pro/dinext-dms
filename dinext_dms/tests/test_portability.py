@@ -231,7 +231,7 @@ class TestArchiveInspection(unittest.TestCase):
             with patch.object(p, "_actor", return_value="other"):
                 with self.assertRaises(frappe.PermissionError):
                     p._get_package(key, "export")
-            with patch.object(p.time, "time", return_value=metadata["expires_at"] + 1):
+            with patch.object(p.time, "time", return_value=p._package_expiry(path, metadata) + 1):
                 with self.assertRaises(frappe.PermissionError):
                     p._get_package(key, "export")
                 p.cleanup_expired_packages()

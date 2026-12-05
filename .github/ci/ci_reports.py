@@ -29,6 +29,7 @@ BROWSER = {
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
     "Managed document search index": "semantic_rebuild",
     "Dinext AI diagnostics": "ai_system_health",
+    "Related documents on a custom form": "custom_form_documents",
     "Document metadata and category overrides": "document_metadata_layout",
     "DMS Russian localization": "localization",
     "Assigned approvers for managed Document revisions": "assigned_approvers",
