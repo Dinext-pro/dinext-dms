@@ -92,6 +92,7 @@ def getdoc(doctype: str, name: str | int):
         return []
     frappe.response.docs.append(record)
     frappe.response["docinfo"] = info
+    _extend_docinfo()
 
 
 @frappe.whitelist()
@@ -104,6 +105,7 @@ def get_docinfo(doctype: str | None = None, name: str | int | None = None, doc=N
     if doctype == c.DOCUMENT and name and is_managed_name(name):
         _, info = form_document(name)
         frappe.response["docinfo"] = info
+        _extend_docinfo()
         return
     result = _fallback(get_docinfo, load.get_docinfo)(doctype=doctype, name=name, doc=doc)
     _extend_docinfo()

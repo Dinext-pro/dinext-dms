@@ -88,6 +88,7 @@ class ConsoleOptionsResponse(CatalogOptionsResponse):
     can_save_view: bool
     tags: list[DocumentTagResponse]
     chat_available: bool
+    semantic_available: bool
     upload_limits: ConsoleUploadLimits
     can_create_categories: NotRequired[bool]
     can_create_tags: NotRequired[bool]
@@ -115,6 +116,8 @@ class CardRevision(RevisionSummary, RevisionFileMetadata):
     review_workflow: NotRequired[str | None]
     review_transition: NotRequired[ReviewTransition]
     review_transitions: NotRequired[list[ReviewTransition]]
+    acknowledgment_workflow: NotRequired[str]
+    acknowledgment_transitions: NotRequired[list[ReviewTransition]]
     approval_actions: NotRequired[list[RevisionActionResponse]]
     routing_error: NotRequired[str]
 
@@ -241,6 +244,7 @@ class ConsolePageResponse(TypedDict):
     items: list[ConsoleCatalogDocument | ConsoleCatalogFolder]
     next: int | None
     next_cursor: NotRequired[str]
+    exact_match: NotRequired[bool]
     unavailable: NotRequired[bool]
     folder_unavailable: NotRequired[bool]
     notice: NotRequired[str]

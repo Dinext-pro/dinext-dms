@@ -8,6 +8,7 @@ from zipfile import BadZipFile, ZipFile
 
 import frappe
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision, target_company
@@ -46,8 +47,9 @@ def validate_upload(filename, content):
         or extension not in ALLOWED_EXTENSIONS
     ):
         frappe.throw(_("Upload a PDF, Office document, image or plain text file."))
-    if not content or len(content) > c.MAX_FILE_SIZE:
-        frappe.throw(_("The original must be between 1 byte and 25 MB."))
+    limit = get_max_file_size()
+    if not content or len(content) > limit:
+        frappe.throw(_("The original must be between 1 byte and {0} bytes.").format(limit))
     if extension in _SIGNATURES and not content.startswith(_SIGNATURES[extension]):
         frappe.throw(_("The content does not match the file extension."))
     if extension in _OFFICE_ROOT:

@@ -9,6 +9,7 @@ from document_management.frappe_document_management.utils.document_provider impo
 
 from dinext_dms import constants as c
 from dinext_dms import rag_config
+from dinext_dms.semantic import _refresh_reads
 from dinext_dms.access import revision_allowed
 from dinext_dms.document_fields import can_read_ocr
 from dinext_dms.revisions import is_published_revision, revision_fields, revision_text
@@ -43,14 +44,14 @@ def after_ocr_job(method, kwargs, result=None):
     modified = frappe.db.get_value(
         c.DOCUMENT, {"name": document, "ocr_status": "Completed", c.OWNER_FIELD: ("is", "not set")}, "modified",
     )
-    if modified and frappe.db.exists(_TAG, {"is_active": 1, "matching_algorithm": _AUTO}) and rag_config.configured():
+    if modified and frappe.db.exists(_TAG, {"is_active": 1, "matching_algorithm": _AUTO}) and rag_config.chat_configured():
         _enqueue(
             tag_standalone_document, document=document,
             job_id=f"dms-tag-{document}-{modified:%Y%m%d%H%M%S%f}", deduplicate=True,
         )
 
 
-def _predict_tags(parent, fieldname, text):
+def _predict_tags(parent, fieldname, text, *, before_send):
     assigned = {row.tag for row in parent.get(fieldname) or ()}
     tags = {
         row.name: row.tag_name for row in frappe.get_all(
@@ -58,10 +59,10 @@ def _predict_tags(parent, fieldname, text):
             fields=["name", "tag_name"], order_by="name",
         ) if row.name not in assigned
     }
-    if not tags or not rag_config.configured():
+    if not tags or not rag_config.chat_configured():
         return set()
 
-    config = rag_config.get_config()
+    config = rag_config.get_chat_config()
     text = text[:config.context_size]
     names = list(tags)
     predicted = set()
@@ -84,13 +85,17 @@ def _predict_tags(parent, fieldname, text):
                     "document": text,
                 }, ensure_ascii=False)},
             ]
-            decisions = rag_config.complete_json(messages, config, schema=schema, max_tokens=20 * len(keys) + 64)
+            decisions = rag_config.complete_json(
+                messages, config, schema=schema, max_tokens=20 * len(keys) + 64, before_send=before_send,
+            )
             if (not isinstance(decisions, dict) or decisions.keys() != keys.keys()
                     or any(type(value) is not bool for value in decisions.values())):
                 raise ValueError("Invalid tag classification")
             predicted.update(keys[key] for key, matches in decisions.items() if matches)
+    except frappe.PermissionError:
+        return set()
     except (RuntimeError, ValueError) as error:
-        frappe.logger("dinext_dms").warning("Yandex document tagging failed (%s)", type(error).__name__)
+        frappe.logger("dinext_dms").warning("Document classification failed (%s)", type(error).__name__)
         return set()
     return predicted
 
@@ -126,6 +131,12 @@ def _standalone_text(parent):
     return None
 
 
+def _require_current_source(document, expected, read):
+    _refresh_reads()
+    if read(frappe.get_doc(c.DOCUMENT, document)) != expected:
+        raise frappe.PermissionError
+
+
 def _save_tags(parent, fieldname, matches, predictions):
     assigned = {row.tag for row in parent.get(fieldname) or ()}
     candidates = (matches | predictions) - assigned
@@ -157,7 +168,10 @@ def tag_effective_revision(document, *, revision=None, version=None):
         if not source or not source[1].strip():
             return False
         current, text = source
-        predictions = _predict_tags(parent, c.TAGS_FIELD, text)
+        read = partial(_effective_text, revision=current, version=version)
+        predictions = _predict_tags(
+            parent, c.TAGS_FIELD, text, before_send=partial(_require_current_source, document, source, read),
+        )
         parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
         if _effective_text(parent, current, version, for_update=True) != source:
             return False
@@ -175,7 +189,9 @@ def tag_standalone_document(document):
         source = _standalone_text(parent)
         if not source or not source[1].strip():
             return False
-        predictions = _predict_tags(parent, "tags", source[1])
+        predictions = _predict_tags(
+            parent, "tags", source[1], before_send=partial(_require_current_source, document, source, _standalone_text),
+        )
         if not predictions:
             return False
         parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)

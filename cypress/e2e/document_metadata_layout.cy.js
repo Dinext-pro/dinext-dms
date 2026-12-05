@@ -1,4 +1,5 @@
 import { openNative, editor, picker } from "../support/document_form";
+import { loginDeskSession, visitDesk } from "../support/desk";
 
 const fields = ".paperless-sidebar .dms-card-layout";
 const save = '.paperless-sidebar [data-action="save-edit"]';
@@ -62,6 +63,22 @@ describe("Document metadata and category overrides", () => {
 					expect(saved.map(row => [row.quantity, row.amount])).to.deep.equal([[7, 8], [3, 8]]);
 				});
 		});
+	});
+
+	it("identifies the field when a configured rule has unsupported syntax", () => {
+		loginDeskSession("Administrator");
+		visitDesk("/app/custom-field");
+		cy.window().then((win) => win.frappe.new_doc("Custom Field"));
+		cy.window().its("cur_frm.doctype").should("eq", "Custom Field");
+		cy.window().then((win) => win.cur_frm.set_value({
+			dt: "Document",
+			label: "Synthetic DMS condition",
+			fieldtype: "Data",
+			mandatory_depends_on: "eval:doc.category.includes('Archive')",
+		}));
+		cy.contains(".page-head:visible .primary-action", /^Save$/).click();
+		cy.contains(".msgprint", "Unsupported field condition for Synthetic DMS condition").should("be.visible");
+		cy.window().its("cur_frm.doc.__islocal").should("be.ok");
 	});
 
 	it("uses the same metadata tab and hides the field in the second category", () => {

@@ -28,6 +28,7 @@ BROWSER = {
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
     "Managed document search index": "semantic_rebuild",
+    "Dinext AI diagnostics": "ai_system_health",
     "Document metadata and category overrides": "document_metadata_layout",
     "DMS Russian localization": "localization",
     "Assigned approvers for managed Document revisions": "assigned_approvers",

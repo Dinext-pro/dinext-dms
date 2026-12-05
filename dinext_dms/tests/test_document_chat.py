@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from dinext_dms import chat, semantic
 from dinext_dms import constants as c
-from dinext_dms.rag_config import Config
+from dinext_dms.rag_config import ChatConfig, EmbeddingConfig
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, COMPANY, READER, RESTRICTED, seed
 from dinext_dms.tests.test_native_features import make_revision, register
 
@@ -22,9 +23,11 @@ class TestDocumentChat(FrappeTestCase):
         seed(with_workflow=False)
         self.enterContext(patch("frappe.enqueue"))
         self.enterContext(patch.object(semantic, "configured", return_value=True))
-        config = Config("synthetic", "synthetic-chat", "synthetic-document", "synthetic-query")
-        for module in [semantic, chat]:
-            self.enterContext(patch.object(module, "get_config", return_value=config))
+        self.embedding_config = EmbeddingConfig(
+            endpoint="https://synthetic.invalid/v1", document_model="synthetic-document", query_model="synthetic-query",
+        )
+        self.enterContext(patch.object(semantic, "get_config", return_value=self.embedding_config))
+        self.enterContext(patch.object(chat, "get_chat_config", return_value=ChatConfig(chat_model="synthetic-chat")))
         self.enterContext(patch.object(chat, "_fresh", side_effect=frappe.set_user))
         self.embed = self.enterContext(patch.object(semantic, "embed", side_effect=self.vectors))
         self.complete = self.enterContext(patch.object(chat, "complete", return_value="Synthetic answer [SOURCE 1]"))
@@ -60,6 +63,35 @@ class TestDocumentChat(FrappeTestCase):
         turn = chat.ask_question(session, query)
         chat.generate_answer(turn["message"], turn["user_message"], frappe.session.user)
         return turn["message"]
+
+    def test_chat_uses_only_readable_text_when_semantic_search_is_disabled(self):
+        allowed = self.published("The synthetic zircon ledger contains teal.")
+        hidden = self.published("The synthetic zircon ledger contains a withheld teal marker.")
+        outside = self.published("The synthetic zircon ledger contains a green marker.")
+        self.embed.reset_mock()
+        frappe.db.set_value(c.DOCUMENT, hidden.document, "only_me", 1)
+        frappe.set_user(READER)
+        with patch.object(semantic, "configured", return_value=False):
+            session = chat.open_session(filters={**self.filters, "query": "teal"})["session"]
+            answer = chat.get_message(self.turn(session, "What does the zircon ledger contain?"))
+        self.assertEqual([ref["revision"] for ref in answer["references"]], [allowed.name])
+        prompt = json.dumps(self.complete.call_args.args[0])
+        self.assertIn("contains teal", prompt)
+        self.assertNotIn("withheld teal marker", prompt)
+        self.assertNotIn(outside.name, prompt)
+        self.embed.assert_not_called()
+
+    def test_endpoint_rotation_excludes_old_vectors_until_revision_is_rebuilt(self):
+        row = self.published("Unique synthetic cobalt vector")
+        self.assertTrue(semantic.index_status(self.embedding_config)["valid"])
+        changed = replace(self.embedding_config, endpoint="https://replacement.invalid/v1")
+        with patch.object(semantic, "get_config", return_value=changed):
+            self.assertFalse(semantic.index_status(changed)["valid"])
+            self.assertEqual(semantic.search("cobalt", filters=self.filters)["results"], [])
+            self.assertTrue(semantic.index_revision(row.name))
+            self.assertTrue(semantic.index_status(changed)["valid"])
+            self.assertEqual([result["revision"] for result in semantic.search("cobalt", filters=self.filters)["results"]],
+                             [row.name])
 
     def test_effective_turn_and_title_disappear_when_superseded(self):
         first = self.published("FY synthetic v1 private passage")
@@ -189,7 +221,8 @@ class TestDocumentChat(FrappeTestCase):
         frappe.set_user(READER)
         session = chat.open_session(filters=self.filters)["session"]
 
-        def change_effective(messages, config):
+        def change_effective(messages, config, *, before_send):
+            before_send()
             frappe.db.set_value(c.DOCUMENT, first.document, c.EFFECTIVE, None)
             return "This answer must stay private [SOURCE 1]"
 

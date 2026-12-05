@@ -66,7 +66,6 @@ INLINE_PREVIEW_TYPES = {
 }
 
 MAX_FILE_SIZE = 25 * 1024 * 1024
-MAX_ZIP_SIZE = 64 * 1024 * 1024
 
 EFFECTIVE_DATE = "custom_dinext_effective_date"
 RELEASE_IN_REVIEW = "In Review"

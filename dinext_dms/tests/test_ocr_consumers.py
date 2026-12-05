@@ -9,6 +9,7 @@ import frappe
 import numpy as np
 
 from dinext_dms import chat, constants as c, semantic
+from dinext_dms.rag_config import EmbeddingConfig
 
 
 class TestSemanticOCRFreshness(TestCase):
@@ -29,7 +30,8 @@ class TestSemanticOCRFreshness(TestCase):
         self.enterContext(patch.object(frappe, "db", Mock(get_value=Mock(return_value=self.version))))
         for check in ("can_read_ocr", "document_allowed", "revision_allowed"):
             self.enterContext(patch.object(semantic, check, return_value=True))
-        self.config = SimpleNamespace(document_model="doc", query_model="query", chunk_size=128, chunk_overlap=12, min_semantic_score=0.1)
+        self.config = EmbeddingConfig(endpoint="https://vectors.invalid/v1", document_model="doc", query_model="query",
+                                      chunk_size=128, chunk_overlap=12, min_semantic_score=0.1)
 
     def binding(self, *, effective=True):
         return semantic.binding("DMS-1", "REV-1", effective=effective)
@@ -47,7 +49,7 @@ class TestSemanticOCRFreshness(TestCase):
     def test_correction_hides_unsigned_and_old_signed_chunks_until_reindexed(self):
         original = self.binding()
         self.insert_chunk(original, "obsolete OCR", legacy=True)
-        self.assertEqual([row[2] for row in semantic._rows([original], self.config)], ["obsolete OCR"])
+        self.assertEqual(list(semantic._rows([original], self.config)), [])
         self.insert_chunk(original, "obsolete signed excerpt")
         self.revision.current_field_values = '{"ocr_content":"corrected OCR"}'
         corrected = self.binding()

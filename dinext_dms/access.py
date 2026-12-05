@@ -20,7 +20,10 @@ _CATALOG_TARGET_LOADER = ContextVar("dinext_dms_catalog_target_loader", default=
 _GUEST_CARD_GRANT = ContextVar("dinext_dms_guest_card_grant", default=None)
 
 CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
-PROTECTED_DOCTYPES = (c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, *CHAT_DOCTYPES)
+PROTECTED_DOCTYPES = (
+    c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, "Dinext Document Acknowledgment",
+    *CHAT_DOCTYPES,
+)
 
 
 def require_no_protected_shares(doctypes):
@@ -120,17 +123,46 @@ def target_permission(target, user, permission):
 
 
 def target_company(target):
+    from dinext_dms.link_rules import rule_for
+
+    rule = rule_for(target.doctype)
+    return target_company_mapping(target, rule.get("company_field_path") if rule else None)[0]
+
+
+def target_company_mapping(target, explicit=None):
+    """Return the company and whether new links require a configured field path."""
+    from dinext_dms.link_rules import company_field_path
+
     if target.doctype == "Company":
-        return target.name
+        return target.name, False
     if target.doctype == c.DOCUMENT and target.get(c.OWNER_FIELD) == c.PROVIDER:
-        return target.get(c.COMPANY)
-    company = target.meta.get_field("company")
-    if company and company.fieldtype == "Link" and company.options == "Company" and target.get("company"):
-        return target.company
-    project = target.meta.get_field("project")
-    if project and project.fieldtype == "Link" and project.options == "Project" and target.get("project"):
-        return frappe.db.get_value("Project", target.project, "company")
-    return None
+        return target.get(c.COMPANY), False
+
+    meta = target.meta
+    if explicit and (fields := company_field_path(meta, explicit)):
+        return _company_at(target, fields), False
+
+    direct = [df for df in meta.fields if df.fieldtype == "Link" and df.options == "Company" and not df.is_virtual]
+    projects = [df for df in meta.fields if df.fieldtype == "Link" and df.options == "Project" and not df.is_virtual]
+    if len(direct) == 1 and not explicit and (company := target.get(direct[0].fieldname)):
+        return company, False
+    if not explicit and len(direct) <= 1 and len(projects) <= 1:
+        fields = company_field_path(meta, f"{projects[0].fieldname}.company") if projects else None
+        return (_company_at(target, fields) if fields else None), False
+
+    # Retain the previous company constraint for records linked before a mapping was required.
+    for path in ("company", "project.company"):
+        if (fields := company_field_path(meta, path)) and (company := _company_at(target, fields)):
+            return company, True
+    return None, True
+
+
+def _company_at(target, fields):
+    first, *rest = fields
+    name = target.get(first.fieldname)
+    if not rest or not name:
+        return name or None
+    return frappe.db.get_value(first.options, name, rest[0].fieldname)
 
 
 def document_role_permission(user, right, document=None):

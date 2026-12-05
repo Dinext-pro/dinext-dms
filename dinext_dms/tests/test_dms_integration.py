@@ -24,8 +24,8 @@ from dinext_dms.tests.fixtures import (
     seed,
 )
 from dinext_dms.workflow_setup import (
-    DEFAULT_ACKNOWLEDGMENT,
     DEFAULT_APPROVAL,
+    INDEPENDENT_ACKNOWLEDGMENT,
     configure_acknowledgment_route,
     configure_approval_route,
     create_controlled_workflow,
@@ -44,7 +44,7 @@ class TestDocumentUseCases(FrappeTestCase):
         frappe.db.rollback(save_point="dms_case")
         for user in (AUTHOR, REVIEWER_1, REVIEWER_2):
             frappe.clear_cache(user=user)
-        for workflow in (DEFAULT_APPROVAL, DEFAULT_ACKNOWLEDGMENT):
+        for workflow in (DEFAULT_APPROVAL, INDEPENDENT_ACKNOWLEDGMENT):
             frappe.clear_document_cache("Workflow", workflow)
 
     def make_revision(
@@ -330,46 +330,114 @@ class TestDocumentUseCases(FrappeTestCase):
         self._vote(successor.name, REVIEWER_2)
         self.assertEqual(frappe.db.get_value(c.REVISION, successor.name, "docstatus"), 1)
 
-    def test_acknowledgment_closes_on_supersession_and_preserves_votes(self):
-        self._grant_acknowledgment_role()
-        first = self.make_revision(controlled=True, number=self.request_id())
-        approvals.request_review(first.name, self.request_id())
-        self._vote(first.name, REVIEWER_1)
-        self._vote(first.name, REVIEWER_2)
-        self.assertFalse(
-            frappe.db.exists("Workflow Task", {
-                "reference_name": first.name, "workflow_state": c.ACK_PENDING,
-            })
-        )
-        self._start_acknowledgment(first.name)
-        first_vote = self._vote(first.name, REVIEWER_1, c.ACK_CONFIRM)
+    def test_independent_acknowledgment_continues_on_superseded_revision(self):
+        from dinext_common.workflow_approval.api import get_personal_queue
+        from dinext_dms.acknowledgment import DOCTYPE, start
+        from dinext_dms.trash import move_to_trash
 
-        second = self.make_revision(document=first.document, controlled=True, number=first.document_number)
-        approvals.request_review(second.name, self.request_id())
-        self._vote(second.name, REVIEWER_1)
-        self._vote(second.name, REVIEWER_2)
-        self._start_acknowledgment(second.name)
+        self._grant_acknowledgment_role()
+        first = self.make_revision(number=self.request_id())
+        api.submit_revision(first.name, self.request_id())
+        self.assertFalse(frappe.db.exists(DOCTYPE, {"revision": first.name}))
+        operation = self.request_id()
+        source = start(first.name, operation)["name"]
+        self.assertEqual(start(first.name, operation)["name"], source)
+        with self.assertRaises(frappe.ValidationError):
+            move_to_trash(first.document)
+
+        def open_task(user):
+            return frappe.db.get_value("Workflow Task", {
+                "reference_doctype": DOCTYPE, "reference_name": source,
+                "status": "Working", "round_status": "Open", "approver": user,
+            })
+
         frappe.set_user(REVIEWER_1)
-        row, = console.list_documents({"my_approvals": True, "query": first.document_number})["items"]
-        self.assertEqual([item.name for item in row["action_revisions"]], [second.name])
-        first.reload()
-        self.assertEqual((first.docstatus, first.publication_status, first.superseded_by), (2, c.SUPERSEDED, second.name))
+        vote(open_task(REVIEWER_1), action=c.ACK_CONFIRM, request_id=self.request_id())
+        second = self.make_revision(document=first.document, number=first.document_number)
+        api.submit_revision(second.name, self.request_id())
+        self.assertEqual((first.reload().docstatus, first.publication_status), (2, c.SUPERSEDED))
+
+        reviewer_task = open_task(REVIEWER_2)
+        frappe.set_user(REVIEWER_2)
+        self.assertIn(source, [
+            task.reference_name for task in get_personal_queue({"reference_doctype": DOCTYPE})
+        ])
+        old, = console.list_documents({"my_approvals": True, "query": first.document_number})["items"]
+        self.assertEqual(old["action_revision"], first.name)
+        sidebar, = console.get_revision_actions(first.document, first.name)
+        self.assertEqual(sidebar["task_name"], reviewer_task)
+
+        task = frappe.get_doc("Workflow Task", reviewer_task)
+        notice = frappe.get_doc(DOCTYPE, source)
+        with self.assertRaises(frappe.PermissionError):
+            notice.save(ignore_permissions=True)
+        link = approvals.acknowledgment_digest_item(task, notice, REVIEWER_2)["link"]
+        self.assertIn(f"?document={first.document}&revision={first.name}", link)
+        frappe.set_user("Administrator")
+        frappe.db.delete("Has Role", {"parent": REVIEWER_2, "role": c.READER})
+        frappe.clear_cache(user=REVIEWER_2)
+        frappe.set_user(REVIEWER_2)
+        self.assertNotIn(source, [
+            row.reference_name for row in get_personal_queue({"reference_doctype": DOCTYPE})
+        ])
+        self.assertFalse(approvals.acknowledgment_digest_item(task, notice, REVIEWER_2))
+        with self.assertRaises(frappe.PermissionError):
+            vote(reviewer_task, action=c.ACK_CONFIRM, request_id=self.request_id())
+        frappe.set_user("Administrator")
+        frappe.get_doc("User", REVIEWER_2).append("roles", {"role": c.READER}).db_insert()
+        frappe.clear_cache(user=REVIEWER_2)
+
+        frappe.set_user(REVIEWER_2)
+        self.assertTrue(vote(reviewer_task, action=c.ACK_CONFIRM, request_id=self.request_id())["transitioned"])
+        self.assertEqual(notice.reload().get(c.ACK_STATE), c.ACK_COMPLETED)
+        self.assertEqual((first.reload().docstatus, first.publication_status), (2, c.SUPERSEDED))
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, first.document, c.EFFECTIVE), second.name)
-        self.assertTrue(frappe.db.exists("Workflow Task", first_vote["task"]))
+
+    def test_started_legacy_acknowledgment_keeps_its_tasks_and_history(self):
+        from dinext_common.workflow_approval.scenarios import service
+        from dinext_dms.tests.fixtures import create_configured_acknowledgment
+
+        category = self._workflow_test_category()
+        for name in frappe.get_all("Workflow", filters={
+            "document_type": c.REVISION, "workflow_state_field": c.ACK_STATE, "is_active": 1,
+        }, pluck="name"):
+            route = frappe.get_doc("Workflow", name)
+            route.custom_activation_condition = f"({route.custom_activation_condition or 'True'}) and doc.category != {category!r}"
+            route.save()
+            self.addCleanup(frappe.clear_document_cache, "Workflow", name)
+        route = create_configured_acknowledgment(
+            "DMS Legacy Notice " + self.request_id(), category, c.ACKNOWLEDGER,
+            next_selection_order(), c.ACK_COMPLETED, legacy=True,
+        )
+        self.addCleanup(frappe.clear_document_cache, "Workflow", route.name)
+        self._grant_acknowledgment_role()
+        first = self.make_revision(category=category)
+        api.submit_revision(first.name, self.request_id())
+        first.reload()
+        context = service.get_context(first)
+        self.assertEqual((context["workflow"], context["state"]), (route.name, "Notice prepared"))
+        with self.assertRaises(frappe.PermissionError):
+            self._vote(first.name, AUTHOR, "Issue notices")
+        # Reproduce the pinned context of an acknowledgment already started on the old application.
+        service.pin_process(first, context["process_id"])
+        self.assertTrue(self._vote(first.name, AUTHOR, "Issue notices")["transitioned"])
+
+        first_vote = self._vote(first.name, REVIEWER_1, "Record reading")
+        self.assertFalse(first_vote["transitioned"])
+        second = self.make_revision(document=first.document)
+        api.submit_revision(second.name, self.request_id())
+        self.assertEqual((first.reload().docstatus, first.publication_status), (2, c.SUPERSEDED))
+        task = frappe.get_doc("Workflow Task", first_vote["task"])
+        self.assertEqual((task.status, task.action, task.approver), ("Completed", "Record reading", REVIEWER_1))
         self.assertFalse(frappe.db.exists("Workflow Task", {
             "reference_doctype": c.REVISION, "reference_name": first.name, "status": "Working", "round_status": "Open",
         }))
-        self.assertFalse(approvals.acknowledgment_email_permission(
-            frappe.get_doc("Workflow Task", first_vote["task"]), first, REVIEWER_1,
-        ))
-        self._vote(second.name, REVIEWER_1, c.ACK_CONFIRM)
-        self._vote(second.name, REVIEWER_2, c.ACK_CONFIRM)
-        self.assertEqual(frappe.db.get_value(c.REVISION, second.name, c.ACK_STATE), c.ACK_COMPLETED)
 
     def test_configured_acknowledgment_pins_tasks_and_rechecks_recipients(self):
         from dinext_common.workflow_approval import acting, notifications
         from dinext_common.workflow_approval.scenarios.service import get_context
         from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError
+        from dinext_dms.acknowledgment import DOCTYPE, start as begin_acknowledgment
         from dinext_dms.tests.fixtures import create_configured_acknowledgment
         from dinext_dms.trash import _workflow_task
         from dinext_dms.workflow_setup import _action, _ensure_workflow_records
@@ -377,7 +445,7 @@ class TestDocumentUseCases(FrappeTestCase):
         run = self.request_id()
         category = self._workflow_test_category()
         for name in frappe.get_all("Workflow", filters={
-            "document_type": c.REVISION, "workflow_state_field": c.ACK_STATE, "is_active": 1,
+            "document_type": DOCTYPE, "workflow_state_field": c.ACK_STATE, "is_active": 1,
         }, pluck="name"):
             # The synthetic category has its own acknowledgment route, including its terminal state.
             route = frappe.get_doc("Workflow", name)
@@ -385,16 +453,17 @@ class TestDocumentUseCases(FrappeTestCase):
             route.save()
             self.addCleanup(frappe.clear_document_cache, "Workflow", name)
         role = frappe.get_doc({"doctype": "Role", "role_name": "DMS Notice " + run}).insert().name
+
         def grant_notice_role(user):
             frappe.get_doc("User", user).append("roles", {"role": role}).db_insert()
             frappe.clear_cache(user=user)
             self.addCleanup(frappe.clear_cache, user=user)
 
         grant_notice_role(RESTRICTED)
-        ready, reading, training, done = ("Notice prepared", "Read the policy", "Confirm training", "Receipt filed")
+        reading, training, done = ("Read the policy", "Confirm training", "Receipt filed")
         start, confirm, finish = ("Issue notices", "Record reading", "Record training")
         workflow = create_configured_acknowledgment(
-            "DMS Notice " + run, category, role, next_selection_order(), done,
+            "DMS Notice " + run, category, role, next_selection_order(DOCTYPE), done,
         )
         alternate = "Verify reading as supervisor"
         _ensure_workflow_records((), (alternate,))
@@ -405,21 +474,22 @@ class TestDocumentUseCases(FrappeTestCase):
         first = self.make_revision(category=category, number=run)
         api.submit_revision(first.name, self.request_id())
         first.reload()
-        self.assertEqual(first.get(c.ACK_STATE), ready)
+        self.assertFalse(frappe.db.exists(DOCTYPE, {"revision": first.name}))
         self.assertFalse(_workflow_task(first.document, [first], active=True))
         self.assertNotIn(first.name, catalog._personal_approval_revisions({first.name}))
-        self.assertIn(start, [row["action"] for row in console.get_document(first.document)["effective"]["approval_actions"]])
+        options = console.get_document(first.document)["effective"]["acknowledgment_transitions"]
+        self.assertIn(start, [row["action"] for row in options])
         with self.assertRaisesRegex(frappe.ValidationError, "No assigned users"):
-            self._vote(first.name, AUTHOR, start)
-        self.assertEqual(first.reload().get(c.ACK_STATE), ready)
+            begin_acknowledgment(first.name, self.request_id())
+        self.assertFalse(frappe.db.exists(DOCTYPE, {"revision": first.name}))
         grant_notice_role(READER)
         grant_notice_role(REVIEWER_1)
-        self.assertTrue(self._vote(first.name, AUTHOR, start)["transitioned"])
+        source = frappe.get_doc(DOCTYPE, begin_acknowledgment(first.name, self.request_id())["name"])
         self.assertFalse(frappe.db.exists("Workflow Task", {
-            "reference_name": first.name, "workflow_state": reading, "approver": RESTRICTED,
+            "reference_name": source.name, "workflow_state": reading, "approver": RESTRICTED,
         }))
         self.assertTrue(_workflow_task(first.document, [first], active=True))
-        process = get_context(first.reload())["process_id"]
+        process = get_context(source)["process_id"]
         frappe.set_user("Administrator")
         # A different selection for new records must not move a running process or discard its votes.
         workflow.custom_activation_condition = "False"
@@ -437,58 +507,63 @@ class TestDocumentUseCases(FrappeTestCase):
             row, = console.list_documents({"query": first.document, "my_approvals": True})["items"]
             self.assertEqual(row["action_revision"], first.name)
         task = frappe.get_doc("Workflow Task", action["task_name"])
-        item = approvals.acknowledgment_digest_item(task, first, REVIEWER_1)
+        item = approvals.acknowledgment_digest_item(task, source, REVIEWER_1)
         self.assertIn(f"?document={first.document}&revision={first.name}", item["link"])
-        self.assertFalse(approvals.acknowledgment_email_permission(task, first, READER))
+        self.assertFalse(approvals.acknowledgment_email_permission(task, source, READER))
         # Both choices share a destination, but only the configured recipient's action survives.
         with self.assertRaises(WorkflowDomainRollbackError):
-            self._vote(first.name, REVIEWER_1, alternate)
+            self._vote(source.name, REVIEWER_1, alternate, doctype=DOCTYPE)
         self.assertEqual(task.reload().status, "Working")
         with self.assertRaises(frappe.ValidationError):
-            self._vote(first.name, REVIEWER_1, confirm, comment="")
+            self._vote(source.name, REVIEWER_1, confirm, comment="", doctype=DOCTYPE)
         self.assertEqual(task.reload().status, "Working")
         with acting.use(acting.Performer(AUTHOR, REVIEWER_1)):
-            partial = self._vote(first.name, REVIEWER_1, confirm, comment="Read on behalf of the recipient")
+            partial = self._vote(source.name, REVIEWER_1, confirm, comment="Read on behalf of the recipient",
+                                 doctype=DOCTYPE)
         self.assertFalse(partial["transitioned"])
         task.reload()
         self.assertEqual((task.status, task.performed_by, task.performed_as), ("Completed", AUTHOR, REVIEWER_1))
-        self.assertFalse(approvals.acknowledgment_digest_item(task, first, REVIEWER_1))
+        self.assertFalse(approvals.acknowledgment_digest_item(task, source, REVIEWER_1))
         self.assertNotIn(first.name, catalog._personal_approval_revisions({first.name}))
-        self.assertTrue(self._vote(first.name, READER, confirm)["transitioned"])
-        self.assertEqual(get_context(first.reload())["process_id"], process)
+        self.assertTrue(self._vote(source.name, READER, confirm, doctype=DOCTYPE)["transitioned"])
+        self.assertEqual(get_context(source.reload())["process_id"], process)
 
         frappe.set_user(READER)
         action, = console.get_document(first.document)["effective"]["approval_actions"]
         self.assertEqual(action["action"], finish)
         last = frappe.get_doc("Workflow Task", action["task_name"])
-        self.assertTrue(notifications.recipient_can_read(last, first, READER))
+        self.assertTrue(notifications.recipient_can_read(last, source, READER))
         frappe.set_user("Administrator")
         frappe.db.delete("Has Role", {"parent": READER, "role": role})
         frappe.clear_cache(user=READER)
         frappe.set_user(READER)
-        self.assertFalse(notifications.recipient_can_read(last, first, READER))
-        self.assertFalse(approvals.acknowledgment_digest_item(last, first, READER))
+        self.assertFalse(notifications.recipient_can_read(last, source, READER))
+        self.assertFalse(approvals.acknowledgment_digest_item(last, source, READER))
         self.assertFalse(console.get_document(first.document)["effective"].get("approval_actions"))
         self.assertNotIn(first.name, catalog._personal_approval_revisions({first.name}))
         with self.assertRaises(frappe.PermissionError):
-            self._vote(first.name, READER, finish)
+            self._vote(source.name, READER, finish, doctype=DOCTYPE)
         frappe.get_doc("User", READER).append("roles", {"role": role}).db_insert()
         frappe.clear_cache(user=READER)
-        self.assertTrue(self._vote(first.name, READER, finish)["transitioned"])
-        self.assertEqual((first.reload().get(c.ACK_STATE), first.docstatus), (done, 1))
+        self.assertTrue(self._vote(source.name, READER, finish, doctype=DOCTYPE)["transitioned"])
+        self.assertEqual((source.reload().get(c.ACK_STATE), first.reload().docstatus), (done, 1))
         self.assertEqual(frappe.db.get_value("Workflow Process", process, "status"), "Completed")
-        self.assertFalse(approvals.acknowledgment_digest_item(last, first, READER))
+        self.assertFalse(approvals.acknowledgment_digest_item(last, source, READER))
         self.assertFalse(_workflow_task(first.document, [first], active=True))
 
     def test_acknowledgment_rejects_an_empty_eligible_group(self):
+        from frappe.utils.user import get_users_with_role
+        from dinext_dms.acknowledgment import DOCTYPE
+
         first = self.make_revision(controlled=True)
         approvals.request_review(first.name, self.request_id())
         self._vote(first.name, REVIEWER_1)
         self._vote(first.name, REVIEWER_2)
-        with patch("dinext_common.workflow_approval.engine.get_users_with_role", return_value=[]):
+        with patch("dinext_common.workflow_approval.engine.get_users_with_role",
+                   side_effect=lambda role: [] if role == c.ACKNOWLEDGER else get_users_with_role(role)):
             with self.assertRaisesRegex(frappe.ValidationError, "No assigned users"):
-                self._vote(first.name, AUTHOR, c.ACK_START)
-        self.assertEqual(frappe.db.get_value(c.REVISION, first.name, c.ACK_STATE), c.ACK_READY)
+                self._start_acknowledgment(first.name)
+        self.assertFalse(frappe.db.exists(DOCTYPE, {"revision": first.name}))
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, first.document, c.EFFECTIVE), first.name)
 
     def test_legacy_route_finishes_beside_a_new_route(self):
@@ -590,11 +665,11 @@ class TestDocumentUseCases(FrappeTestCase):
         ))
 
     def test_install_defaults_preserve_changed_settings(self):
-        frappe.db.set_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "custom_group_send_times", "09:30")
+        frappe.db.set_value("Workflow", INDEPENDENT_ACKNOWLEDGMENT, "custom_group_send_times", "09:30")
         frappe.db.set_value("Email Template", c.ACK_DIGEST, "subject", "Site digest")
         configure_approval_route()
         configure_acknowledgment_route()
-        self.assertEqual(frappe.db.get_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "custom_group_send_times"), "09:30")
+        self.assertEqual(frappe.db.get_value("Workflow", INDEPENDENT_ACKNOWLEDGMENT, "custom_group_send_times"), "09:30")
         self.assertEqual(frappe.db.get_value("Email Template", c.ACK_DIGEST, "subject"), "Site digest")
 
     def test_acknowledgment_email_includes_assigned_author(self):
@@ -607,9 +682,9 @@ class TestDocumentUseCases(FrappeTestCase):
         approvals.request_review(revision.name, self.request_id())
         self._vote(revision.name, REVIEWER_1)
         self._vote(revision.name, REVIEWER_2)
-        self._start_acknowledgment(revision.name)
+        source = self._start_acknowledgment(revision.name)
         task = frappe.get_doc("Workflow Task", {
-            "reference_name": revision.name, "workflow_state": c.ACK_PENDING, "approver": AUTHOR,
+            "reference_name": source, "workflow_state": c.ACK_PENDING, "approver": AUTHOR,
         })
         self.assertEqual(task.source_owner, AUTHOR)
         self.assertTrue(notification_transitions(task, frappe.get_doc("Workflow", task.workflow)))
@@ -628,21 +703,21 @@ class TestDocumentUseCases(FrappeTestCase):
         approvals.request_review(revision.name, self.request_id())
         self._vote(revision.name, REVIEWER_1)
         self._vote(revision.name, REVIEWER_2)
-        self._start_acknowledgment(revision.name)
+        source = self._start_acknowledgment(revision.name)
         second = self.make_revision(number=self.request_id())
         self.assertEqual(api.submit_revision(second.name, self.request_id())["state"], c.SUBMITTED)
-        self._start_acknowledgment(second.name)
+        second_source = self._start_acknowledgment(second.name)
         frappe.set_user("Administrator")
 
         workflow = frappe.get_doc("Workflow", frappe.db.get_value("Workflow Task", {
-            "reference_name": revision.name, "workflow_state": c.ACK_PENDING,
+            "reference_name": source, "workflow_state": c.ACK_PENDING,
             "approver": REVIEWER_1,
         }, "workflow"))
         slots = {}
         utc = timezone.utc
         for reviewer, hour in ((REVIEWER_1, 0), (REVIEWER_2, 14)):
             task = frappe.get_doc("Workflow Task", {
-                "reference_name": revision.name, "workflow_state": c.ACK_PENDING, "approver": reviewer,
+                "reference_name": source, "workflow_state": c.ACK_PENDING, "approver": reviewer,
             })
             action = notifications._workflow_action(task.name)
             slot = notifications._slot_for_action(action, workflow, datetime(2040, 1, 5, 16, tzinfo=utc))
@@ -651,7 +726,7 @@ class TestDocumentUseCases(FrappeTestCase):
 
         action, slot = slots[REVIEWER_1]
         second_task = frappe.db.get_value("Workflow Task", {
-            "reference_name": second.name, "workflow_state": c.ACK_PENDING, "approver": REVIEWER_1,
+            "reference_name": second_source, "workflow_state": c.ACK_PENDING, "approver": REVIEWER_1,
         })
         self.assertTrue(second_task)
         actions = [action, notifications._workflow_action(second_task)]
@@ -955,20 +1030,17 @@ class TestDocumentUseCases(FrappeTestCase):
                 frappe.clear_cache(user=reviewer)
 
     def _start_acknowledgment(self, revision):
-        result = self._vote(revision, AUTHOR, c.ACK_START)
-        if not result["transitioned"]:
-            error = frappe.db.get_value(
-                "Error Log", {"reference_doctype": c.REVISION, "reference_name": revision},
-                "error", order_by="creation desc",
-            )
-            self.fail(f"{result}\n{error or frappe.flags.workflow_finalization_errors}")
+        from dinext_dms.acknowledgment import start
 
-    def _vote(self, revision, user, action=c.APPROVE_ACTION, *, comment="Decision for acceptance"):
+        frappe.set_user(AUTHOR)
+        return start(revision, self.request_id())["name"]
+
+    def _vote(self, revision, user, action=c.APPROVE_ACTION, *, comment="Decision for acceptance", doctype=c.REVISION):
         frappe.set_user(user)
         name = frappe.db.get_value(
             "Workflow Task",
             {
-                "reference_doctype": c.REVISION,
+                "reference_doctype": doctype,
                 "reference_name": revision,
                 "approver": user,
                 "status": "Working",

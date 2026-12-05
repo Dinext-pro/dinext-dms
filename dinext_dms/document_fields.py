@@ -1,9 +1,11 @@
 """Apply the current Document metadata to a revision-scoped card."""
 
+from contextvars import ContextVar
 from datetime import date, time
 
 import frappe
 from frappe import _
+from frappe.custom.doctype.customize_form.customize_form import CustomizeForm
 from frappe.model import no_value_fields, table_fields
 from frappe.model.base_document import BaseDocument
 from frappe.model.naming import set_new_name
@@ -31,6 +33,8 @@ INTERNAL_FIELDS = {
 }
 UNSUPPORTED_TYPES = {"Password", "Attach", "Attach Image"}
 STANDALONE_DETAILS_FIELDS = {"party_type", "party_name", "tags"}
+SERVER_DEPENDENCIES = ("mandatory_depends_on", "read_only_depends_on")
+_CUSTOMIZING_METADATA = ContextVar("dinext_dms_customizing_metadata", default=None)
 
 
 def supported_field(df):
@@ -113,6 +117,76 @@ def validate_category(category, method=None):
         if cint(row.required) and (not _visible(df, row) or df.read_only or row.fieldname in READ_ONLY):
             frappe.throw(_("A required field must be visible and editable."))
         seen.add(row.fieldname)
+
+
+def validate_field_metadata(doc, method=None):
+    """Check server-backed dependencies when editing Document metadata."""
+    from dinext_dms.document_field_conditions import validate_dependency
+
+    metadata_type = doc.doctype
+    if metadata_type == "Property Setter":
+        if (
+            doc.doctype_or_field != "DocField" or doc.property not in SERVER_DEPENDENCIES
+            or not doc.field_name or not doc.value
+        ):
+            return
+        doctype = doc.doc_type
+    elif metadata_type == "Custom Field":
+        doctype = doc.dt
+    elif metadata_type == "Customize Form":
+        doctype = doc.doc_type
+    else:
+        doctype = doc.name
+    if not doctype or doctype == _CUSTOMIZING_METADATA.get():
+        return
+
+    parent = frappe.get_meta(c.DOCUMENT)
+    if doctype != c.DOCUMENT and not any(df.options == doctype and supported_field(df) for df in parent.get_table_fields()):
+        return
+    meta = parent if doctype == c.DOCUMENT else frappe.get_meta(doctype)
+    scope_fields = {df.fieldname for df in meta.fields}
+    previous = {df.fieldname: df for df in meta.fields}
+
+    if metadata_type == "Custom Field":
+        candidates = [doc]
+        scope_fields.add(doc.fieldname)
+        previous = {doc.fieldname: doc.get_doc_before_save()}
+    elif metadata_type == "Property Setter":
+        field = meta.get_field(doc.field_name)
+        if not field or not supported_field(field):
+            return
+        parent_fields = scope_fields if doctype == c.DOCUMENT else {df.fieldname for df in parent.fields}
+        validate_dependency(doc.value, scope_fields, parent_fields, field)
+        return
+    else:
+        candidates = doc.fields
+        if metadata_type == "Customize Form":
+            scope_fields = {df.fieldname for df in candidates}
+        else:
+            scope_fields.update(df.fieldname for df in candidates)
+
+    parent_fields = scope_fields if doctype == c.DOCUMENT else {df.fieldname for df in parent.fields}
+    for df in candidates:
+        if not supported_field(df):
+            continue
+        before = previous.get(df.fieldname)
+        for condition in SERVER_DEPENDENCIES:
+            expression = df.get(condition)
+            if expression and (not before or expression != before.get(condition)):
+                validate_dependency(expression, scope_fields, parent_fields, df)
+
+
+class DinextCustomizeForm(CustomizeForm):
+    @frappe.whitelist()
+    def save_customization(self):
+        # Frappe writes existing Custom Fields directly from Customize Form.
+        # Check the complete proposed schema before individual writes or schema changes.
+        validate_field_metadata(self)
+        token = _CUSTOMIZING_METADATA.set(self.doc_type)
+        try:
+            return super().save_customization()
+        finally:
+            _CUSTOMIZING_METADATA.reset(token)
 
 
 def _visible(df, rule=None):
@@ -484,7 +558,7 @@ def _validate_conditions(doc, parent, previous, changes, rules):
     executed = set()
     for df in doc.meta.fields:
         rule = rules.get(df.fieldname)
-        if rule and rule.get("visibility") == "Hide":
+        if not supported_field(df) or (rule and rule.get("visibility") == "Hide"):
             continue
         value = doc.get(df.fieldname)
         changed = df.fieldname in changes and not _unchanged(value, previous.get(df.fieldname) if previous else None)

@@ -1,45 +1,42 @@
-"""Use Document Management Settings with the OpenAI-compatible API of Yandex AI Studio."""
+"""OpenAI-compatible connections for Dinext document search, chat and tagging."""
 
 import json
-import os
 import re
+import shutil
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 import frappe
-import httpx
 from document_management.frappe_document_management.rag import providers
 from frappe import _
 from frappe.utils import cint, flt
 
 from dinext_dms.constants import SETTINGS
 
-ENDPOINT = "https://ai.api.cloud.yandex.net/v1"
 COMPATIBLE_PROVIDER = "OpenAI Compatible"
 API_KEY_FIELD = "openai_compatible_api_key"
-CONNECTION_FIELDS = (
-    "enable_semantic_search",
-    "chat_provider",
-    "embedding_provider",
-    "chat_endpoint",
-    "embedding_endpoint",
-    "rag_model",
-    "embedding_model",
-    API_KEY_FIELD,
-)
-
-CHAT_URI = re.compile(r"gpt://([a-z0-9-]{1,63})/[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]*)?")
-DOCUMENT_URI = re.compile(
-    r"emb://([a-z0-9-]{1,63})/(text-search|text-embeddings-v2)-doc(/[a-zA-Z0-9._-]*)?"
-)
+OPTIONS_FIELD = "custom_dinext_ai_options"
+ENDPOINT_FIELDS = ("chat_endpoint", "embedding_endpoint")
+OPTIONS_KEYS = {"query_embedding_model", "chat_headers", "embedding_headers", "chat_json_mode"}
+HEADER_NAME = re.compile(r"[!#$%&'*+.\-^_`|~0-9A-Za-z]+")
+RESERVED_HEADERS = {
+    "accept", "accept-encoding", "connection", "content-encoding", "content-length",
+    "content-type", "expect", "forwarded", "host", "location", "origin", "referer",
+    "te", "trailer", "transfer-encoding", "upgrade",
+}
+SECRET_HEADER = re.compile(r"auth|cookie|credential|password|secret|signature|token|(?:^|[-_])key(?:$|[-_])", re.I)
+BASE_PATH = re.compile(r"(?:/[-_.~A-Za-z0-9]+)*/?")
+DNS_NAME = re.compile(r"(?=.{1,253}\Z)[a-zA-Z0-9-]{1,63}(?:\.[a-zA-Z0-9-]{1,63})*")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Config:
-    folder: str
-    chat_model: str
-    document_model: str
-    query_model: str
+    endpoint: str = ""
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    api_key: str = field(default="", repr=False)
+    allow_internal: bool = False
     chunk_size: int = 140
     chunk_overlap: int = 25
     context_size: int = 8192
@@ -47,108 +44,236 @@ class Config:
     min_semantic_score: float = 0.25
     rate_limit: int = 10
     timeout: int = 60
-    api_key: str | None = field(default=None, repr=False)
 
 
-def _read_settings(settings):
-    if not cint(settings.get("enable_semantic_search")):
-        return None
-    if settings.chat_provider != COMPATIBLE_PROVIDER or settings.embedding_provider != COMPATIBLE_PROVIDER:
-        raise ValueError(_("Select OpenAI Compatible for both Yandex AI Studio providers."))
-    if any((settings.get(name) or "").strip().rstrip("/") != ENDPOINT
-           for name in ("chat_endpoint", "embedding_endpoint")):
-        raise ValueError(_("Set both Yandex AI Studio endpoints to {0}.").format(ENDPOINT))
+@dataclass(frozen=True, kw_only=True)
+class ChatConfig(Config):
+    chat_model: str
+    json_mode: str = "schema"
 
-    chat_model = (settings.get("rag_model") or "").strip()
-    document_model = (settings.get("embedding_model") or "").strip()
-    chat = CHAT_URI.fullmatch(chat_model)
-    document = DOCUMENT_URI.fullmatch(document_model)
-    if not chat or not document or chat[1] != document[1]:
-        raise ValueError(_("Enter Yandex chat and document embedding model URIs from the same cloud folder."))
-    folder, family, version = document.groups()
-    query_model = f"emb://{folder}/{family}-query{version or ''}"
 
-    stored_key = settings.get_password(API_KEY_FIELD, raise_exception=False) if settings.get(API_KEY_FIELD) else None
-    api_key = (
-        (stored_key or "").strip()
-        or os.environ.get("YANDEX_API_KEY")
-        or os.environ.get("YANDEX_IAM_TOKEN")
-    )
-    if not api_key:
-        raise ValueError(_("Enter a Yandex API key in Document Management Settings."))
+@dataclass(frozen=True, kw_only=True)
+class EmbeddingConfig(Config):
+    document_model: str
+    query_model: str
+
+
+def _parse_headers(raw):
+    if not isinstance(raw, dict):
+        raise ValueError(_("AI connection headers must be a JSON object with string values."))
+    headers = {}
+    for name, value in raw.items():
+        normalized = name.lower()
+        if (not HEADER_NAME.fullmatch(name) or len(name) > 128 or normalized in headers
+                or normalized in RESERVED_HEADERS or normalized.startswith(("proxy-", "x-forwarded-"))
+                or SECRET_HEADER.search(normalized)):
+            raise ValueError(_("Use only non-secret AI connection headers. Put the key in OpenAI Compatible API Key."))
+        if not isinstance(value, str) or len(value) > 1024 or not re.fullmatch(r"[ -~]*", value):
+            raise ValueError(_("AI connection header values must be single-line ASCII text."))
+        headers[normalized] = value.strip()
+    return tuple(sorted(headers.items()))
+
+
+def _options(settings):
+    try:
+        raw = json.loads(settings.get(OPTIONS_FIELD) or "{}")
+    except (RecursionError, TypeError, ValueError):
+        raise ValueError(_("Enter a JSON object in Dinext AI Connection Options.")) from None
+    if not isinstance(raw, dict) or raw.keys() - OPTIONS_KEYS:
+        raise ValueError(_("Use query_embedding_model, chat_headers, embedding_headers and chat_json_mode in Dinext AI Connection Options."))
+    query_model = raw.get("query_embedding_model", "")
+    json_mode = raw.get("chat_json_mode", "schema")
+    if not isinstance(query_model, str):
+        raise ValueError(_("The query embedding model must be a string."))
+    if json_mode not in ("schema", "text"):
+        raise ValueError(_("Set chat_json_mode to schema or text."))
+    return {
+        "query_embedding_model": query_model.strip(),
+        "chat_headers": _parse_headers(raw.get("chat_headers", {})),
+        "embedding_headers": _parse_headers(raw.get("embedding_headers", {})),
+        "chat_json_mode": json_mode,
+    }
+
+
+def _endpoint(raw, allow_internal):
+    error = _("Enter an HTTPS AI base URL without credentials, a query string or a fragment.")
+    if not isinstance(raw, str) or not raw.isascii() or re.search(r"[\x00-\x20\x7f\\?#]", raw):
+        raise ValueError(error)
+    try:
+        parsed = urlsplit(raw)
+        hostname = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        raise ValueError(error) from None
+    if (not hostname or parsed.username is not None or parsed.password is not None
+            or not BASE_PATH.fullmatch(parsed.path) or {".", ".."}.intersection(parsed.path.split("/"))
+            or parsed.netloc.endswith(":") or port == 0
+            or parsed.scheme not in {"http", "https"}):
+        raise ValueError(error)
+    try:
+        address = ip_address(hostname)
+    except ValueError:
+        if not DNS_NAME.fullmatch(hostname) or any(label.startswith("-") or label.endswith("-")
+                                                   for label in hostname.split(".")):
+            raise ValueError(error) from None
+        address = None
+    is_loopback = hostname == "localhost" or (address is not None and address.is_loopback)
+    if address is not None and (address.is_link_local or address.is_unspecified or address.is_multicast):
+        raise ValueError(_("AI endpoints cannot use link-local, unspecified or multicast addresses."))
+    if parsed.scheme == "http" and not (allow_internal and is_loopback):
+        raise ValueError(error)
+    if not allow_internal and (is_loopback or (address is not None and not address.is_global)):
+        raise ValueError(_("Enable Allow Internal AI Endpoints to use a private or local AI endpoint."))
+    return parsed._replace(netloc=parsed.netloc.lower(), path=parsed.path.rstrip("/")).geturl()
+
+
+def _settings_values(settings):
     chunk_size = max(100, cint(settings.get("rag_chunk_size"), default=Config.chunk_size))
     score = settings.get("rag_min_semantic_score")
-    return Config(
-        folder, chat_model, document_model, query_model,
-        chunk_size=chunk_size,
-        chunk_overlap=min(chunk_size - 1, max(0, cint(settings.get("rag_chunk_overlap"), default=Config.chunk_overlap))),
-        context_size=max(1024, cint(settings.get("rag_context_size"), default=Config.context_size)),
-        top_k=min(20, max(1, cint(settings.get("rag_top_k"), default=Config.top_k))),
-        min_semantic_score=Config.min_semantic_score if score in (None, "") else flt(score),
-        rate_limit=max(1, cint(settings.get("chat_rate_limit_per_minute"), default=Config.rate_limit)),
-        timeout=max(10, cint(settings.get("rag_timeout"), default=Config.timeout)),
-        api_key=api_key,
-    )
+    return {
+        "chunk_size": chunk_size,
+        "chunk_overlap": min(chunk_size - 1, max(0, cint(settings.get("rag_chunk_overlap"), default=Config.chunk_overlap))),
+        "context_size": max(1024, cint(settings.get("rag_context_size"), default=Config.context_size)),
+        "top_k": min(20, max(1, cint(settings.get("rag_top_k"), default=Config.top_k))),
+        "min_semantic_score": Config.min_semantic_score if score in (None, "") else flt(score),
+        "rate_limit": max(1, cint(settings.get("chat_rate_limit_per_minute"), default=Config.rate_limit)),
+        "timeout": max(10, cint(settings.get("rag_timeout"), default=Config.timeout)),
+    }
+
+
+def _connection(settings, kind, options):
+    if settings.get(f"{kind}_provider") != COMPATIBLE_PROVIDER:
+        raise ValueError(_("Select OpenAI Compatible for this Dinext AI connection."))
+    raw = (settings.get(f"{kind}_endpoint") or "").strip()
+    if not raw:
+        raise ValueError(_("Enter the base URL of this Dinext AI connection."))
+    allow_internal = bool(cint(settings.get("allow_internal_ai_endpoints")))
+    endpoint = _endpoint(raw, allow_internal)
+    api_key = settings.get_password(API_KEY_FIELD, raise_exception=False) if settings.get(API_KEY_FIELD) else ""
+    if not api_key or not api_key.strip():
+        raise ValueError(_("Enter the OpenAI Compatible API Key for Dinext AI."))
+    return {
+        "endpoint": endpoint, "headers": options[f"{kind}_headers"],
+        "api_key": api_key.strip(), "allow_internal": allow_internal, **_settings_values(settings),
+    }
+
+
+def _read_chat(settings):
+    options = _options(settings)
+    values = _connection(settings, "chat", options)
+    model = (settings.get("rag_model") or "").strip()
+    if not model:
+        raise ValueError(_("Enter the chat model for Dinext AI."))
+    return ChatConfig(chat_model=model, json_mode=options["chat_json_mode"], **values)
+
+
+def _read_embedding(settings):
+    if not cint(settings.get("enable_semantic_search")):
+        raise ValueError(_("Dinext semantic search is disabled."))
+    options = _options(settings)
+    values = _connection(settings, "embedding", options)
+    model = (settings.get("embedding_model") or "").strip()
+    if not model:
+        raise ValueError(_("Enter the document embedding model for Dinext AI."))
+    return EmbeddingConfig(document_model=model, query_model=options["query_embedding_model"] or model, **values)
 
 
 def validate_settings(settings, method=None):
-    if any(settings.has_value_changed(name) for name in CONNECTION_FIELDS):
-        try:
-            _read_settings(settings)
-        except ValueError as error:
-            frappe.throw(str(error))
-
-
-def rebuild_after_settings_change(settings, method=None):
-    fields = ("enable_semantic_search", "embedding_model", "embedding_provider", "embedding_endpoint",
-              "rag_chunk_size", "rag_chunk_overlap")
-    if not any(settings.has_value_changed(name) for name in fields):
-        return
     try:
-        config = _read_settings(settings)
-    except ValueError:
-        return
-    if config:
-        from dinext_dms.semantic import queue_rebuild
+        if settings.has_value_changed(OPTIONS_FIELD):
+            _options(settings)
+        allow_internal = bool(cint(settings.get("allow_internal_ai_endpoints")))
+        for name in ENDPOINT_FIELDS:
+            kind = name.removesuffix("_endpoint")
+            if (settings.get(f"{kind}_provider") == COMPATIBLE_PROVIDER
+                    and (settings.has_value_changed(name) or settings.has_value_changed(f"{kind}_provider")
+                         or settings.has_value_changed("allow_internal_ai_endpoints"))
+                    and (endpoint := (settings.get(name) or "").strip())):
+                _endpoint(endpoint, allow_internal)
+    except ValueError as error:
+        frappe.throw(str(error))
 
-        queue_rebuild()
 
-
-def _settings_config():
+def _configured(read, settings=None):
     try:
-        return _read_settings(frappe.get_cached_doc(SETTINGS))
+        return read(settings if settings is not None else frappe.get_cached_doc(SETTINGS))
     except ValueError:
         return None
 
 
+def rebuild_after_settings_change(settings, method=None):
+    from dinext_dms.semantic import _signature, queue_rebuild
+
+    current = _configured(_read_embedding, settings)
+    if current is None:
+        return
+    before = settings.get_doc_before_save()
+    previous = _configured(_read_embedding, before) if before else None
+    if previous is None or _signature(previous) != _signature(current):
+        queue_rebuild()
+
+
 def configured():
-    return _settings_config() is not None
+    return _configured(_read_embedding) is not None
+
+
+def chat_configured():
+    return _configured(_read_chat) is not None
 
 
 def get_config():
-    config = _settings_config()
+    config = _configured(_read_embedding)
     if not config:
-        frappe.throw(_("Configure Yandex Cloud AI Studio for document search and chat."))
+        frappe.throw(_("Configure the Dinext embedding connection in Document Management Settings."))
     return config
+
+
+def get_chat_config():
+    config = _configured(_read_chat)
+    if not config:
+        frappe.throw(_("Configure the Dinext chat connection in Document Management Settings."))
+    return config
+
+
+def _connection_error():
+    return _("The configured AI service could not complete the request.")
+
+
+def _validate_network_endpoint(config):
+    """Apply the installed provider's outbound network policy without an API request."""
+    try:
+        return providers._validated_endpoint(config.endpoint, allow_internal=config.allow_internal)
+    except ValueError:
+        raise ValueError(_("The configured AI endpoint is inaccessible or disallowed.")) from None
 
 
 @contextmanager
 def _client(config):
-    from openai import APIError, OpenAI
+    from openai import APIError, DefaultHttpxClient, OpenAI
 
-    if not config.api_key:
-        frappe.throw(_("Configure Yandex Cloud AI Studio for document search and chat."))
+    class ConfiguredClient(OpenAI):
+        @property
+        def default_headers(self):
+            # The SDK can read ambient OpenAI headers. Send only the site's values.
+            return {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "Authorization": f"Bearer {config.api_key}",
+                **dict(config.headers),
+            }
 
-    with httpx.Client(trust_env=False, follow_redirects=False, timeout=config.timeout) as transport:
-        try:
-            with OpenAI(
-                api_key=config.api_key, project=config.folder, base_url=ENDPOINT, max_retries=0,
-                default_headers={"x-data-logging-enabled": "false"}, timeout=config.timeout,
-                http_client=transport,
-            ) as client:
+    try:
+        endpoint = _validate_network_endpoint(config)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+
+    with DefaultHttpxClient(trust_env=False, follow_redirects=False, timeout=config.timeout) as transport:
+        with ConfiguredClient(api_key=config.api_key, organization="", project="", base_url=endpoint, max_retries=0,
+                    timeout=config.timeout, http_client=transport) as client:
+            try:
                 yield client
-        except (APIError, httpx.HTTPError):
-            raise RuntimeError(_("Yandex Cloud AI Studio could not complete the request.")) from None
+            except APIError:
+                raise RuntimeError(_connection_error()) from None
 
 
 def embed(texts, config, *, query=False, before_send=None):
@@ -159,29 +284,82 @@ def embed(texts, config, *, query=False, before_send=None):
             if before_send:
                 before_send()
             response = client.embeddings.create(input=" ".join(text.split()), encoding_format="float", model=model)
+            if not response.data or not response.data[0].embedding:
+                raise RuntimeError(_connection_error())
             vectors.append(response.data[0].embedding)
     return providers.normalize_embeddings(vectors)
 
 
-def complete(messages, config):
+def complete(messages, config, *, before_send=None):
     with _client(config) as client:
+        if before_send:
+            before_send()
         with client.chat.completions.create(model=config.chat_model, messages=messages, stream=True) as events:
             answer = "".join(event.choices[0].delta.content or "" for event in events if event.choices)
     if not answer.strip():
-        raise RuntimeError(_("Yandex Cloud AI Studio could not complete the request."))
+        raise RuntimeError(_connection_error())
     return answer
 
 
-def complete_json(messages, config, *, schema, max_tokens):
+def complete_json(messages, config, *, schema, max_tokens, before_send=None):
+    options = {}
+    if config.json_mode == "schema":
+        options["response_format"] = {"type": "json_schema", "json_schema": schema}
+    else:
+        messages = [
+            {"role": "system", "content": (
+                "Return only a JSON object that matches this schema. Do not wrap it in Markdown. "
+                + json.dumps(schema["schema"])
+            )},
+            *messages,
+        ]
     with _client(config) as client:
+        if before_send:
+            before_send()
         response = client.chat.completions.create(
-            model=config.chat_model,
-            messages=messages,
-            stream=False,
-            temperature=0,
-            max_tokens=max_tokens,
-            response_format={"type": "json_schema", "json_schema": schema},
+            model=config.chat_model, messages=messages, stream=False, temperature=0, max_tokens=max_tokens, **options,
         )
     if not response.choices or response.choices[0].finish_reason != "stop":
-        raise RuntimeError(_("Yandex Cloud AI Studio could not complete the request."))
-    return json.loads(response.choices[0].message.content or "")
+        raise RuntimeError(_connection_error())
+    try:
+        return json.loads(response.choices[0].message.content or "")
+    except ValueError:
+        raise RuntimeError(_connection_error()) from None
+
+
+@frappe.whitelist()
+def check_system_health() -> dict:
+    """Supply Dinext status to the Document Management System Health dialog."""
+    from document_management.frappe_document_management.doctype.document_management_settings.document_management_settings import (
+        _check_folder_ingestion_health,
+    )
+    from document_management.search import tantivy_backend
+
+    from dinext_dms.semantic import index_status
+
+    frappe.only_for("System Manager")
+    settings = frappe.get_cached_doc(SETTINGS)
+    endpoints = {}
+    embedding = None
+    for kind, read in (("chat", _read_chat), ("embedding", _read_embedding)):
+        info = {"provider": settings.get(f"{kind}_provider") or COMPATIBLE_PROVIDER, "ok": False}
+        try:
+            config = read(settings)
+        except ValueError as error:
+            info["detail"] = str(error)
+        else:
+            if kind == "embedding":
+                embedding = config
+            try:
+                info.update(ok=True, endpoint=_validate_network_endpoint(config))
+            except ValueError as error:
+                info["detail"] = str(error)
+        endpoints[kind] = info
+    return {
+        "binaries": {name: bool(shutil.which(name)) for name in ("ocrmypdf", "tesseract", "libreoffice", "pdftoppm")},
+        "tantivy_ready": tantivy_backend.index_exists(),
+        "rag_index": index_status(embedding),
+        "endpoints": endpoints,
+        "folder_ingestion": _check_folder_ingestion_health(settings),
+        "encryption_enabled": bool(cint(settings.get("enable_file_encryption"))),
+    }

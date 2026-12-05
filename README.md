@@ -55,11 +55,9 @@ The worker creates a working revision under the selected owner and moves the fil
 
 ## Semantic search and document chat
 
-Open **Document Management Settings** and enable **Enable Semantic Search (AI/FAISS)** for search and chat. Select **OpenAI Compatible** for **Chat Provider** and **Embedding Provider**. Enter `https://ai.api.cloud.yandex.net/v1` in **Chat Endpoint** and **Embedding Endpoint**.
+Use the **OpenAI Compatible** option in **Document Management Settings**. For chat and automatic tag classification, enter **Chat Endpoint** and **RAG Chat Model**. For vector search, enable **Enable Semantic Search (AI/FAISS)** and enter **Embedding Endpoint** and **Embedding Model**. Save the key in **OpenAI Compatible API Key**. Chat uses text search when vector search is off.
 
-Set **RAG Chat Model** to the full AI Studio URI, for example `gpt://<folder-id>/yandexgpt-5.1`. Set **Embedding Model** to `emb://<folder-id>/text-search-doc/latest` in the same folder. Dinext derives the corresponding query model. The service account needs the `ai.languageModels.user` role in that folder. Save its AI Studio API key in **OpenAI Compatible API Key**. [Yandex AI Studio authentication](https://aistudio.yandex.ru/en/docs/ai-studio/api-ref/authentication)
-
-Use the `yc.ai.foundationModels.execute` scope for the API key. With **OpenAI Compatible API Key** empty, Dinext checks `YANDEX_API_KEY`, then `YANDEX_IAM_TOKEN` in the web and worker environments.
+Use **Dinext AI Connection Options** for a different `query_embedding_model`, non-secret `chat_headers` and `embedding_headers`, or `chat_json_mode` set to `text` for a service that accepts JSON instructions in the prompt. Without a query override, both embedding operations use **Embedding Model**. For internal HTTPS endpoints, enable **Allow Internal AI Endpoints**. **Check System Health** reports the configured connections and the Dinext index.
 
 Use the standard context, chunking, retrieval, timeout and rate limit fields to tune search and chat. Newly published revisions enter the index automatically. For existing revisions or after changing the embedding model, chunk size or overlap, run `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. This sends text from effective DMS revisions to AI Studio.
 
@@ -67,7 +65,7 @@ Use the standard context, chunking, retrieval, timeout and rate limit fields to 
 
 Set **Matching Algorithm** on an active **Document Tag**. **None** leaves the tag for manual assignment. **Any word** and **All words** look for one or all of the space-separated substrings. **Exact match** looks for the complete phrase within the text. **Regular expression** applies the stored pattern. Text matching ignores case.
 
-For **Auto (Machine Learning)**, give the tag a name that describes a document topic or type, such as *Payment invoice*. The configured Yandex AI Studio chat model classifies a limited excerpt of OCR text by the names of active tags. Dinext uses the existing chat settings above.
+For **Auto (Machine Learning)**, give the tag a name that describes a document topic or type, such as *Payment invoice*. The configured chat model classifies a limited excerpt of OCR text by the names of active tags.
 
 Tags are added after OCR on the current document. For a Dinext revision, the job runs after both OCR and publication have completed. Existing tags are kept. Use **Reprocess OCR** on a published revision to apply new rules to that document.
 
@@ -115,7 +113,7 @@ Revision approval and acknowledgment use the Workflow assigned to the revision. 
 
 The first revision captures Document defaults, including zero and unchecked fields. For an imported or existing revision, saved values take precedence over current defaults. A hidden or read-only child column stays protected while the other permitted columns can be edited. Use Frappe field references and comparisons for conditional mandatory and read-only rules. A custom `fn:name` business rule also needs an enabled Document Event Server Script with the same name and the Before Save event for that DocType. It can validate the proposed `doc` against `doc.get_doc_before_save()`. Desk and the server both apply the category and field permissions. ZIP checks those permissions when creating and downloading an archive. Regenerate temporary archives prepared by earlier versions.
 
-Managed OCR uses the Document Management Settings mode, language, text threshold and archive-generation options. After changing the embedding model, the administrator can rebuild the index from **Document Management Settings → Maintenance**. The Yandex smoke test uses the configured OpenAI-compatible endpoints and synthetic text. Run it explicitly with `bench --site localhost execute dinext_dms.tests.yandex_smoke.run`.
+Managed OCR uses the Document Management Settings mode, language, text threshold and archive-generation options. After changing the embedding model, the administrator can rebuild the index from **Document Management Settings → Maintenance**. Run `bench --site localhost execute dinext_dms.tests.ai_smoke.run` to check the configured connections with synthetic text.
 
 The clean-install CI verifies the pinned dependencies, the original file and preview hashes, the assigned users, their decisions and comments after restore. It also resumes a pending approval. Browser tests run against both document providers. The concurrent checks use distinct database connections and an RQ worker for scheduled release. The public dependency list is in `apps.lock`.
 

@@ -8,7 +8,7 @@ const row = card + " .dms-related-row";
 const detailsTab = card + ' [role="tab"][data-fieldname="tab_details"]';
 const referenceButton = card + ' .sidebar-footer [data-action="reference"]';
 const viewMenu = '.page-head:visible .inner-group-button[data-label="View"]';
-const statusMethod = "**/api/method/dinext_dms.console.has_related_documents*";
+const formMethod = "**/api/method/frappe.desk.form.load.getdoc*";
 
 function form(doctype, name) {
 	return "/app/" + doctype.toLowerCase().replaceAll(" ", "-") + "/" + encodeURIComponent(name);
@@ -58,9 +58,11 @@ describe("Related records in the DMS console", () => {
 		cy.contains(row, project).should("not.exist");
 		cy.get(".doc-title").should("not.exist");
 
-		cy.intercept("GET", statusMethod).as("relatedStatus");
+		cy.intercept(formMethod).as("relatedForm");
 		visitDesk(form("Project", project));
-		cy.wait("@relatedStatus", { requestTimeout: 20000 }).its("response.body.message").should("eq", false);
+		cy.wait("@relatedForm").its("response.body.docinfo").should((info) => {
+			expect(info.dms_attachments?.has_related_documents).not.to.eq(true);
+		});
 		cy.get(viewMenu + " [data-label='Documents']").should("not.exist");
 	});
 
@@ -141,9 +143,9 @@ describe("Related records in the DMS console", () => {
 			const name = fixture.targets[doctype];
 			loginDeskSession("Administrator");
 			cy.viewport(1440, 900);
-			cy.intercept("GET", statusMethod).as("relatedStatus");
+			cy.intercept(formMethod).as("relatedForm");
 			visitDesk(form(doctype, name));
-			cy.wait("@relatedStatus", { requestTimeout: 20000 }).its("response.body.message").should("eq", true);
+			cy.wait("@relatedForm").its("response.body.docinfo.dms_attachments.has_related_documents").should("eq", true);
 			cy.window().then((win) => new Cypress.Promise((resolve) => win.frappe.after_ajax(resolve)));
 			cy.get(viewMenu + " [data-label='Documents']").should("exist");
 			cy.get(viewMenu + " > button").should("be.visible").click({ scrollBehavior: false });

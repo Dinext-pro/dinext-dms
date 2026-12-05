@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import frappe
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 from frappe.utils import cint
 from werkzeug.wrappers import Response
 
@@ -84,7 +85,7 @@ def ingest(
     reuse_revision = form_input.get("reuse_revision")
     document = form_input.get("document")
     if uploaded and not reuse_revision:
-        filename, content = uploaded.filename, uploaded.stream.read(c.MAX_FILE_SIZE + 1)
+        filename, content = uploaded.filename, uploaded.stream.read(get_max_file_size() + 1)
     elif not uploaded and reuse_revision and document:
         reused = frappe.get_doc(c.REVISION, reuse_revision)
         if reused.document != document:

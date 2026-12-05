@@ -224,7 +224,7 @@ class TestArchiveInspection(unittest.TestCase):
     def test_expiry_and_owner_are_checked_before_use(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             p, "_package_root", return_value=Path(directory)
-        ), patch.object(p, "_actor", return_value="reader"):
+        ), patch.object(p, "_actor", return_value="reader"), patch.object(frappe, "get_cached_value", return_value=24):
             with p._new_package("export") as (key, path, metadata):
                 path.write_bytes(b"ZIP")
             with patch.object(p, "_actor", return_value="other"):
@@ -246,6 +246,7 @@ class TestArchiveTransfer(FrappeTestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(p, "_package_root", return_value=Path(folder)))
         self.enterContext(patch("frappe.enqueue"))
+        self.enterContext(patch.object(p, "_import_session", return_value="synthetic-archive-session"))
 
     def test_folder_is_checked_again_on_zip_download_and_import_confirmation(self):
         from dinext_dms.folders import manage_folder

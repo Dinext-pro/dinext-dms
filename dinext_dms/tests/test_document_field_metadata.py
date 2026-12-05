@@ -115,7 +115,9 @@ class TestDocumentFieldMetadata(FrappeTestCase):
         original = "<p>Internal scope</p>"
         with (
             custom_metadata(c.DOCUMENT, [{"fieldname": "description", "default": original}]) as meta,
-            TemporaryDirectory() as directory, patch.object(portability, "_package_root", return_value=Path(directory)),
+            TemporaryDirectory() as directory,
+            patch.object(portability, "_package_root", return_value=Path(directory)),
+            patch.object(portability, "_import_session", return_value="synthetic-archive-session"),
         ):
             revision = ingest(filename="revision-default.txt", content=b"DMS metadata default test",
                               operation_id=frappe.generate_hash(length=24), title="DMS metadata default",
@@ -155,6 +157,51 @@ class TestDocumentFieldMetadata(FrappeTestCase):
             self.assertEqual(self.prepare(self.parent(), {"custom_stage": "Review", "custom_ref": "ready"})["custom_ref"],
                              "ready")
             self.assertNotIn("custom_ref", fields.creation_payload(ARCHIVE_CATEGORY, COMPANY)["required"])
+
+    def test_literal_membership_applies_to_create_edit_and_import(self):
+        definitions = [
+            {"fieldname": "custom_units", "fieldtype": "Int"},
+            {"fieldname": "custom_ref", "fieldtype": "Data",
+             "mandatory_depends_on": """eval:[1, "2", null, true].includes(doc.custom_units)"""},
+        ]
+        with custom_metadata(c.DOCUMENT, definitions):
+            for importing in (False, True):
+                with self.subTest(importing=importing), self.assertRaises(frappe.MandatoryError):
+                    self.prepare(self.parent(), {"custom_units": 1}, importing=importing)
+            self.assertEqual(self.prepare(self.parent(), {"custom_units": 2})["custom_units"], 2)
+            with self.assertRaises(frappe.MandatoryError):
+                fields.validate_values(self.parent(), {"custom_units": 1}, changes={"custom_units": 1},
+                                       previous={"custom_units": 2, "custom_ref": None})
+
+    def test_custom_field_save_rejects_unsupported_rule_with_translated_label(self):
+        frappe.set_user("Administrator")
+        with patch.object(frappe.local, "lang", "ru"), patch("frappe.translate.get_all_translations") as messages:
+            messages.return_value = {"Synthetic Ref": "Ссылка для проверки"}
+            condition = "eval:doc.category.includes('Archive')"
+            for target, invalid in ((c.DOCUMENT, True), ("Note", False)):
+                field = frappe.get_doc({"doctype": "Custom Field", "dt": target, "fieldtype": "Data",
+                                        "label": "Synthetic Ref", "fieldname": "custom_synthetic_ref",
+                                        "mandatory_depends_on": condition})
+                from dinext_dms.document_fields import validate_field_metadata
+
+                if invalid:
+                    with self.assertRaisesRegex(frappe.ValidationError, "Ссылка для проверки"):
+                        validate_field_metadata(field)
+                else:
+                    validate_field_metadata(field)
+
+    def test_customize_form_rejects_unsupported_conditions_before_updating_metadata(self):
+        frappe.set_user("Administrator")
+        fieldname = "description"
+        doctype = c.DOCUMENT
+        original = frappe.get_meta(doctype).get_field(fieldname).mandatory_depends_on
+        form = frappe.get_doc({"doctype": "Customize Form", "doc_type": doctype, "fields": [{
+            "fieldname": fieldname, "fieldtype": "Text Editor", "label": "Synthetic description",
+            "mandatory_depends_on": "eval:doc.category.toLowerCase()",
+        }]})
+        with self.assertRaisesRegex(frappe.ValidationError, "Synthetic description"):
+            form.save_customization()
+        self.assertEqual(frappe.get_meta(doctype).get_field(fieldname).mandatory_depends_on, original)
 
     def test_client_function_requires_an_explicit_standard_validator(self):
         definition = {"fieldname": "custom_guarded", "fieldtype": "Data",

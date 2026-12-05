@@ -78,6 +78,25 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, revision.document, "document_code"), revision.document)
         self.assertEqual(ingest(**values).name, revision.name)
         self.assertEqual(frappe.db.get_value(rule.doctype, rule.name, "counter"), 1)
+        frappe.set_user(READER)
+        with patch("dinext_dms.semantic.search") as model:
+            filters = {"folder_mode": True}
+            missing = console.semantic_documents(filters | {"query": "id:" + prefix + "9999"})
+            for identifier in (revision.document, revision.name):
+                self.assertEqual(console.semantic_documents(filters | {"query": "id:" + identifier}), missing)
+            self.assertEqual(missing, {"items": [], "next": None, "exact_match": True})
+            model.assert_not_called()
+        frappe.set_user(AUTHOR)
+        register_archive(revision.name, frappe.generate_hash(length=20))
+        with patch("dinext_dms.semantic.search") as model:
+            for phrase in (revision.document.lower(), "id:" + revision.document.upper(), "id:" + revision.name):
+                page = console.semantic_documents({"query": phrase})
+                self.assertTrue(page["exact_match"])
+                self.assertEqual([row["name"] for row in page["items"]], [revision.name])
+            unknown = console.semantic_documents({"query": "id:" + prefix + "9999"})
+            self.assertEqual(unknown["items"], [])
+            self.assertEqual(console.list_documents({"query": prefix})["items"][0]["name"], revision.name)
+            model.assert_not_called()
 
     def test_business_record_is_reused_only_during_one_catalog_call(self):
         project = seed_attachment_project("DMS Console scoped target " + frappe.generate_hash(length=10))

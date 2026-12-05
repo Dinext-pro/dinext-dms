@@ -5,6 +5,27 @@
 		new URLSearchParams(revision ? { document, revision } : { document });
 	const attachmentContext = (frm) => frm.get_docinfo().dms_attachments;
 	const recordContext = (frm) => ({ doctype: frm.doctype, name: frm.docname });
+	const relatedButtons = new WeakMap();
+
+	function syncRelatedDocuments(frm) {
+		const label = __("Documents");
+		const group = __("View");
+		const previous = relatedButtons.get(frm);
+		const ownsButton = previous && frm.custom_buttons[label] === previous.button;
+		if (ownsButton && previous.name !== frm.docname) frm.remove_custom_button(label, group);
+		if (frm.is_new() || !attachmentContext(frm)?.has_related_documents) {
+			if (ownsButton && previous.name === frm.docname) frm.remove_custom_button(label, group);
+			relatedButtons.delete(frm);
+			return;
+		}
+		if (frm.custom_buttons[label]) return;
+		const route = new URLSearchParams({ target_doctype: frm.doctype, target_name: frm.docname });
+		if (frm.doctype === "Company") route.set("target_relation", "1");
+		const button = frm.add_custom_button(label, () => {
+			frappe.router.push_state("/app/document-management-console?" + route);
+		}, group);
+		relatedButtons.set(frm, { button, name: frm.docname });
+	}
 
 	function displayRows(frm, files) {
 		const context = attachmentContext(frm);
@@ -130,6 +151,7 @@
 	}
 
 	$(() => {
+		$(document).on("form-refresh.dinext_dms", (_event, frm) => syncRelatedDocuments(frm));
 		const Base = frappe.ui.form.Attachments;
 		frappe.ui.form.Attachments = class extends Base {
 			make() {
@@ -139,6 +161,7 @@
 
 			refresh() {
 				super.refresh();
+				syncRelatedDocuments(this.frm);
 				const context = attachmentContext(this.frm);
 				this.dmsMenu.create.toggle(Boolean(context?.can_create));
 				this.dmsMenu.attach.toggle(Boolean(context?.can_attach));

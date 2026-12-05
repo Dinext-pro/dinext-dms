@@ -514,7 +514,7 @@
 		const busy = ref(false);
 		const trashMode = ref(false);
 		const semanticMode = ref(false);
-		const semanticAvailable = computed(() => filters.scope !== "working" && !filters.processing_errors
+		const semanticAvailable = computed(() => settings.value.semantic_available && filters.scope !== "working" && !filters.processing_errors
 			&& !filters.my_approvals && !trashMode.value);
 		const tools = frappe.dinext_dms.documentTools({
 			request, showDialog, settings: () => settings.value, documents: () => documents.value,
@@ -536,8 +536,8 @@
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
-		let pendingRevisionSearch = null;
-		let openedSearchRevision = null;
+		let pendingExactSearch = null;
+		let openedExactSearch = null;
 		let restoringFilters = false;
 
 		// Restore rejected native filter inputs before their handlers can fetch the list.
@@ -553,7 +553,7 @@
 			++listRequest;
 			resetPaging();
 			selectDocument(null);
-			if (query !== previous[0]) pendingRevisionSearch = query.trim().toLowerCase();
+			if (query !== previous[0]) pendingExactSearch = query.trim().toLowerCase();
 		}, { flush: "sync" });
 
 		function listFilters() {
@@ -588,7 +588,7 @@
 		}
 
 		function blockFilters(folderUnavailable = false) {
-			if (openedSearchRevision || folderUnavailable) selectDocument(null);
+			if (openedExactSearch || folderUnavailable) selectDocument(null);
 			folders.clear();
 			folders.unavailable.value = folderUnavailable;
 			++listRequest;
@@ -657,7 +657,7 @@
 				total_documents.value = filters.folder_mode && !trashMode.value
 					? documents.value.filter(row => !row.is_folder).length : documents.value.length;
 				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
-					updateSearchSelection(query, selectionAtStart);
+					updateSearchSelection(query, selectionAtStart, result.exact_match);
 				}
 			} catch {
 				if (requestId !== listRequest) return;
@@ -682,14 +682,14 @@
 			if (nextOffset.value != null) return fetchDocuments(nextOffset.value);
 		}
 
-		function updateSearchSelection(query, selectionAtStart) {
+		function updateSearchSelection(query, selectionAtStart, exactMatch) {
 			if (editSession.value) return;
-			const match = documents.value.length === 1 ? documents.value[0] : null;
-			if (openedSearchRevision && match?.revision !== openedSearchRevision) selectDocument(null);
-			if (pendingRevisionSearch && pendingRevisionSearch === query.toLowerCase()
-				&& match?.revision?.toLowerCase() === pendingRevisionSearch && selectionAtStart === detailRequest) {
+			const match = exactMatch && documents.value.length === 1 ? documents.value[0] : null;
+			const key = match ? JSON.stringify([match.name, match.revision]) : null;
+			if (openedExactSearch && key !== openedExactSearch) selectDocument(null);
+			if (match && pendingExactSearch === query.toLowerCase() && selectionAtStart === detailRequest) {
 				void selectDocument(match);
-				openedSearchRevision = match.revision;
+				openedExactSearch = key;
 			}
 		}
 
@@ -727,7 +727,7 @@
 		}
 
 		function relatedScope(records) {
-			return records.some(({ doctype }) => doctype !== "Company") ? "related" : "effective";
+			return records.some(({ doctype, exact }) => exact || doctype !== "Company") ? "related" : "effective";
 		}
 
 		function applyRelatedRecords(records) {
@@ -903,8 +903,8 @@
 		function showEdit() {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
-			pendingRevisionSearch = null;
-			openedSearchRevision = null;
+			pendingExactSearch = null;
+			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
 				workingRevision: detail.value?.working?.name,
@@ -1079,6 +1079,7 @@
 				if (records.length === 1) {
 					url.searchParams.set("target_doctype", records[0].doctype);
 					url.searchParams.set("target_name", records[0].name);
+					if (records[0].exact) url.searchParams.set("target_relation", "1");
 				} else if (records.length) {
 					url.searchParams.set("related_records", JSON.stringify(records));
 				}
@@ -1095,8 +1096,8 @@
 
 		function selectDocument(document, revisionName = document?.revision) {
 			if (!canLeaveEditor()) return;
-			pendingRevisionSearch = null;
-			openedSearchRevision = null;
+			pendingExactSearch = null;
+			openedExactSearch = null;
 			if (document?.is_folder) return openFolder(document.folder_id, true);
 			if (trashMode.value && document) return tools.trashActions(document);
 			setDocumentUrl(document?.name, revisionName);
@@ -1334,8 +1335,10 @@
 				}
 				return [{ doctype: "", name: "" }];
 			}
-			return params.has("target_doctype") || params.has("target_name")
-				? [{ doctype: params.get("target_doctype") || "", name: params.get("target_name") || "" }] : [];
+			if (!params.has("target_doctype") && !params.has("target_name")) return [];
+			const record = { doctype: params.get("target_doctype") || "", name: params.get("target_name") || "" };
+			if (params.get("target_relation") === "1") record.exact = true;
+			return [record];
 		}
 
 		async function loadSettings() {
@@ -1353,8 +1356,8 @@
 				setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
 				return;
 			}
-			pendingRevisionSearch = null;
-			openedSearchRevision = null;
+			pendingExactSearch = null;
+			openedExactSearch = null;
 			trashMode.value = false;
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
@@ -1457,7 +1460,7 @@
 			sort_disabled: computed(() => trashMode.value || Boolean(semanticMode.value && semanticAvailable.value && filters.search.trim())),
 			show_search_help: () => frappe.msgprint({
 				title: __("Search documents"),
-				message: __("Enter a full revision ID to open that revision.") + " " + __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
+				message: __("Enter a full document or revision ID to open it. Use id: for exact lookup.") + " " + __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
 			}),
 			select_document: selectDocument,
 			on_show: onShow,

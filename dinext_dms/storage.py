@@ -9,18 +9,20 @@ from tempfile import NamedTemporaryFile
 
 import frappe
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 from document_management.frappe_document_management.utils import file_crypto
 from document_management.frappe_document_management.utils.document_provider import provider_write
 
 from dinext_dms import constants as c
 
-_MAX_SIZES = {"original": c.MAX_FILE_SIZE, "preview": 100 * 1024 * 1024}
+_KINDS = ("original", "preview")
+MAX_PREVIEW_SIZE = 100 * 1024 * 1024
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _blob_path(version_name, kind, checksum):
     if (
-        kind not in _MAX_SIZES
+        kind not in _KINDS
         or not isinstance(version_name, str)
         or not version_name
         or not isinstance(checksum, str)
@@ -36,15 +38,23 @@ def _raw_checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def read_blob(version_name, kind, checksum):
-    content, _encrypted = read_verified_blob(version_name, kind, checksum)
+def read_blob(version_name, kind, checksum, *, expected_size=None):
+    content, _encrypted = read_verified_blob(version_name, kind, checksum, expected_size=expected_size)
     return content
 
 
-def read_verified_blob(version_name, kind, checksum):
-    """Return verified plaintext and whether its pinned file descriptor held ciphertext."""
+def read_verified_blob(version_name, kind, checksum, *, expected_size=None):
+    """Check sealed size and digest independently of the current upload limit."""
     path = _blob_path(version_name, kind, checksum)
-    limit = _MAX_SIZES[kind]
+    if kind == "original" and expected_size is None:
+        expected_size = frappe.db.get_value(
+            c.VERSION, {"name": version_name, "file_checksum": checksum}, "file_size"
+        )
+    limit = expected_size if expected_size is not None else (
+        get_max_file_size() if kind == "original" else MAX_PREVIEW_SIZE
+    )
+    if limit <= 0:
+        raise frappe.ValidationError(_("Document content failed its integrity check."))
     try:
         with path.open("rb") as stream:
             magic = stream.read(len(file_crypto.MAGIC))
@@ -65,13 +75,17 @@ def read_verified_blob(version_name, kind, checksum):
                 content = stream.read(limit + 1)
     except FileNotFoundError as exc:
         raise frappe.DoesNotExistError(_("Document content is unavailable.")) from exc
-    if len(content) > limit or hashlib.sha256(content).hexdigest() != checksum:
+    if (
+        len(content) > limit or (expected_size is not None and len(content) != expected_size)
+        or hashlib.sha256(content).hexdigest() != checksum
+    ):
         raise frappe.ValidationError(_("Document content failed its integrity check."))
     return content, encoded
 
 
 def write_blob(version_name, kind, content):
-    if kind not in _MAX_SIZES or not isinstance(content, bytes) or not 0 < len(content) <= _MAX_SIZES[kind]:
+    limit = get_max_file_size() if kind == "original" else MAX_PREVIEW_SIZE
+    if kind not in _KINDS or not isinstance(content, bytes) or not 0 < len(content) <= limit:
         raise frappe.ValidationError(_("Invalid document content size."))
     checksum = hashlib.sha256(content).hexdigest()
     path = _blob_path(version_name, kind, checksum)
@@ -88,7 +102,7 @@ def write_blob(version_name, kind, content):
         try:
             os.link(temporary_path, path)
         except FileExistsError:
-            read_blob(version_name, kind, checksum)
+            read_blob(version_name, kind, checksum, expected_size=len(content))
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

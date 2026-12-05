@@ -12,7 +12,7 @@ from dinext_dms import constants as c
 from dinext_dms import semantic
 from dinext_dms.access import roles
 from dinext_dms.catalog import parse_related_records, related_records_allowed
-from dinext_dms.rag_config import complete, get_config
+from dinext_dms.rag_config import complete, get_chat_config
 from dinext_dms.search_models import (
     AskQuestionFormInput,
     AskQuestionResponse,
@@ -102,7 +102,7 @@ def open_session(document: str | None = None, revision: str | None = None, filte
     """Open a conversation for a document revision or filtered catalog."""
     form_input: OpenChatFormInput = {"document": document, "revision": revision, "filters": filters}
     _user()
-    filters = semantic.parse_filters(form_input.get("filters"))
+    filters = semantic.parse_filters(form_input.get("filters"), include_query=True)
     physical = semantic.folder_scope(filters, remember=True)
     if physical == set() or not related_records_allowed(filters["related_records"], frappe.session.user):
         frappe.throw(_("Conversation is unavailable."), frappe.PermissionError)
@@ -191,7 +191,7 @@ def ask_question(session: str, query: str) -> AskQuestionResponse:
     query = (form_input["query"] or "").strip()
     if not query or len(query) > 4000:
         frappe.throw(_("Enter a question of up to 4000 characters."))
-    config = get_config()
+    config = get_chat_config()
     count = frappe.db.count(MESSAGE, {"owner": user, "role": "user", "creation": [">=", add_to_date(now_datetime(), minutes=-1)]})
     if count >= config.rate_limit:
         frappe.throw(_("Too many questions. Try again in a minute."))
@@ -260,7 +260,7 @@ def generate_answer(message, question_message, user):
             return
         frappe.db.set_value(MESSAGE, message, "status", "Processing")
         _fresh(user)
-        config = get_config()
+        config = get_chat_config()
         body = _read(question.payload)
         scope = _read(doc.scope_data)
         physical = semantic.folder_scope(scope["filters"])
@@ -273,20 +273,27 @@ def generate_answer(message, question_message, user):
         if scope["pinned"] and not pinned:
             _finish(message, "Cancelled")
             return
-        chunks = semantic.retrieve(query, scope["filters"], pinned=pinned, limit=limit,
-                                   question_sources=body["sources"])
+        if semantic.configured():
+            chunks = semantic.retrieve(query, scope["filters"], pinned=pinned, limit=limit,
+                                       question_sources=body["sources"])
+        else:
+            chunks = semantic.retrieve_text(query, scope["filters"], config, pinned=pinned, limit=limit)
         _fresh(user)
         history, previous_sources = _history(doc.name, question_message, semantic.folder_scope(scope["filters"]))
         sources = _sources([*body["sources"], *previous_sources, *chunks])
         # A question/title can quote a document, just like the answer.
         frappe.db.set_value(MESSAGE, question_message, "payload", _private({"text": query, "sources": sources}))
-        _fresh(user)
         references = [semantic.reference(chunk) for chunk in chunks]
-        physical = semantic.folder_scope(scope["filters"])
-        if (not _session_view(_owned(doc.name), physical) or not all(semantic.readable(source, physical) for source in sources)
-                or frappe.db.get_value(MESSAGE, message, "status") != "Processing"):
-            _finish(message, "Cancelled")
-            return
+
+        def authorize_generation():
+            _fresh(user)
+            current_folders = semantic.folder_scope(scope["filters"])
+            if (not _session_view(_owned(doc.name), current_folders)
+                    or not all(semantic.readable(source, current_folders) for source in sources)
+                    or frappe.db.get_value(MESSAGE, message, "status") != "Processing"):
+                raise frappe.PermissionError
+
+        authorize_generation()
         if chunks:
             evidence = "\n\n".join(
                 f"[SOURCE {n}] {chunk['title']} ({chunk['revision']})\n{chunk['content']}"
@@ -294,7 +301,7 @@ def generate_answer(message, question_message, user):
             )
             messages = [{"role": "system", "content": service.SYSTEM_PROMPT}, *service._history_messages(history),
                         {"role": "user", "content": f"Evidence:\n{evidence}\n\nQuestion:\n{query}\nAnswer in the user's language."}]
-            answer = complete(messages, config)
+            answer = complete(messages, config, before_send=authorize_generation)
             citations = [references[i - 1] for i in service._cited_reference_indexes(answer, len(references))]
         else:
             answer = _("The available documents contain no evidence for this question.")
@@ -305,6 +312,10 @@ def generate_answer(message, question_message, user):
             _finish(message, "Completed", {"text": answer, "sources": sources, "references": citations})
         else:
             _finish(message, "Cancelled")
+    except frappe.PermissionError:
+        frappe.db.rollback()
+        frappe.clear_last_message()
+        _finish(message, "Cancelled")
     except Exception as exc:
         frappe.db.rollback()
         # Provider exceptions may contain prompt text. Keep the public error content-free.

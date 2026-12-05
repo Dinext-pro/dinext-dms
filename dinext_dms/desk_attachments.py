@@ -13,6 +13,7 @@ from document_management.frappe_document_management.utils.file_crypto import doc
 from dinext_dms import catalog, console, constants as c
 from dinext_dms.access import (
     can_create_document,
+    can_use_documents,
     catalog_target_reads,
     check_target,
     company_allowed,
@@ -23,7 +24,7 @@ from dinext_dms.access import (
     target_permission,
 )
 from dinext_dms.attachment_sources import attached_document, find_registration, local_attachment
-from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
+from dinext_dms.link_rules import can_link_target, check_link_target
 from dinext_dms.models import (
     DeskAttachmentContext,
     DeskAttachmentFormInput,
@@ -45,16 +46,27 @@ def validate_file_context(file, method=None):
     destination = (file.attached_to_doctype, file.attached_to_name)
     if not previous or not all(destination) or destination == (previous.attached_to_doctype, previous.attached_to_name):
         return
-    if not link_doctypes_allowed(file.attached_to_doctype) and next(_file_documents(previous), None):
+    documents = {document for document, _ in _file_documents(previous)}
+    if not documents:
+        return
+    user = frappe.session.user
+    target = check_link_target(*destination, user=user)
+    if not target:
+        frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
+    company = target_company(target)
+    if company and frappe.db.exists(c.DOCUMENT, {
+        "name": ("in", tuple(documents)), c.OWNER_FIELD: c.PROVIDER, c.COMPANY: ("!=", company),
+    }):
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
 
 
-def _native_links(target, user):
-    for name in frappe.get_all(
-        c.DOCUMENT, filters={"party_type": target.doctype, "party_name": target.name,
-                             c.OWNER_FIELD: ("is", "not set"), "is_deleted": 0}, pluck="name",
-    ):
-        yield name, None
+def native_document_links(target, user, *, include_standalone=True):
+    if include_standalone:
+        for name in frappe.get_all(
+            c.DOCUMENT, filters={"party_type": target.doctype, "party_name": target.name,
+                                 c.OWNER_FIELD: ("is", "not set"), "is_deleted": 0}, pluck="name",
+        ):
+            yield name, None
 
     fields = [
         field for field in target.meta.fields
@@ -210,31 +222,39 @@ def _selected(target, files, user, *, include_detached=False):
         row.document for row in references if row.relation == c.DETACHED_ATTACHMENT
     }
     entries, replacements, parents, projected = {}, {}, {}, {}
+    has_related_documents = False
 
-    def add(document, revision):
-        if document in detached:
+    def add(document, revision, *, related=False):
+        nonlocal has_related_documents
+        if not related and document in detached:
             return None
         if document not in parents:
             parents[document] = _get_parent(document)
         key = document, revision
         if key not in projected:
             projected[key] = _project(parents[document], revision, user)
-        if item := projected[key]:
+        if not (item := projected[key]):
+            return None
+        if related and item["managed"]:
+            parent = parents[document]
+            selected = revision or parent.get(c.EFFECTIVE) or parent.get(c.WORKING)
+            has_related_documents |= item["revision"] == selected
+        if document not in detached:
             entries.setdefault(document, item)
             return item
         return None
 
     for row in references:
         if row.relation != c.DETACHED_ATTACHMENT:
-            add(row.document, row.revision)
+            add(row.document, row.revision, related=True)
     for document in catalog.primary_documents(target):
-        add(document, None)
-    for document, revision in _native_links(target, user):
-        add(document, revision)
+        add(document, None, related=True)
+    for document, revision in native_document_links(target, user):
+        add(document, revision, related=True)
     for file, document, revision in file_context_links(target, files, user):
-        if item := add(document, revision):
+        if item := add(document, revision, related=True):
             replacements.setdefault(file, {"document": item["document"], "revision": item["revision"]})
-    return entries, replacements, parents
+    return entries, replacements, parents, has_related_documents
 
 
 @catalog_target_reads()
@@ -242,7 +262,8 @@ def context(doctype, name, files) -> DeskAttachmentContext | None:
     user = frappe.session.user
     if not document_role_permission(user, "read") or not (target := check_target(doctype, name, user=user)):
         return None
-    entries, replacements, parents = _selected(target, files, user)
+    entries, replacements, parents, has_related_documents = _selected(target, files, user)
+    has_related_documents = has_related_documents and can_use_documents(user)
     items = list(entries.values())
     detachable = bool(items) and _can_detach_target(target, user)
     for item in items:
@@ -252,9 +273,9 @@ def context(doctype, name, files) -> DeskAttachmentContext | None:
     can_attach = bool(can_add and document_role_permission(user, "write"))
     company = target_company(target)
     can_create = bool(can_add and can_create_document(user) and (not company or company_allowed(company, user)))
-    if items or can_attach or can_create:
+    if items or can_attach or can_create or has_related_documents:
         return {"items": items, "files": replacements, "can_attach": can_attach, "can_create": can_create,
-                "company": company}
+                "company": company if can_create else None, "has_related_documents": has_related_documents}
     return None
 
 
@@ -289,7 +310,7 @@ def _change_context(doctype, name, document):
 
 def _already_linked(target, document, user):
     files = get_attachments(target.doctype, target.name)
-    entries, _, _ = _selected(target, files, user, include_detached=True)
+    entries, _, _, _ = _selected(target, files, user, include_detached=True)
     return document in entries
 
 
@@ -298,16 +319,20 @@ def attach(doctype: str, name: str, document: str) -> None:
     """Attach a readable document to the specified business record."""
     form_input: DeskAttachmentFormInput = {"doctype": doctype, "name": name, "document": document}
     target, parent, user = _change_context(**form_input)
-    if not target_permission(target, user, "write") or not can_link_target(target, user):
+    if not target_permission(target, user, "write"):
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
-    if not _already_linked(target, document, user):
+    linked = _already_linked(target, document, user)
+    markers = frappe.get_all(c.REFERENCE, filters={
+        **catalog.target_identity(target), "document": document, "relation": c.DETACHED_ATTACHMENT,
+    }, pluck="name")
+    if (not linked or markers) and not can_link_target(target, user, company=parent.get(c.COMPANY)):
+        frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
+    if not linked:
         if parent.get(c.OWNER_FIELD) == c.PROVIDER:
             catalog.link(document, doctype, name)
         else:
             catalog.insert_reference(document, target)
-    for marker in frappe.get_all(c.REFERENCE, filters={
-        **catalog.target_identity(target), "document": document, "relation": c.DETACHED_ATTACHMENT,
-    }, pluck="name"):
+    for marker in markers:
         frappe.delete_doc(c.REFERENCE, marker, ignore_permissions=True)
 
 

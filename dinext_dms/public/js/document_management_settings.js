@@ -11,6 +11,9 @@ function localizeSystemHealth() {
         ["ocr", __("OCR")],
     ]);
     const content = dialog.msg_area.get(0);
+    for (const heading of content.querySelectorAll("h5")) {
+        if (heading.textContent === __("AI Endpoints")) heading.textContent = __("Dinext AI Connections");
+    }
     for (const cell of content.querySelectorAll("td:first-child")) {
         const match = cell.textContent.match(/^([a-z]+) \((.*)\)$/);
         if (!match || !endpointLabels.has(match[1])) continue;
@@ -21,6 +24,11 @@ function localizeSystemHealth() {
         }
     }
     for (const paragraph of content.querySelectorAll("p")) {
+        const label = paragraph.firstChild;
+        const stockIndexLabel = __("RAG Index");
+        if (label?.nodeType === Node.TEXT_NODE && label.data.startsWith(stockIndexLabel + ":")) {
+            label.data = label.data.replace(stockIndexLabel, __("Dinext Semantic Index"));
+        }
         const detail = paragraph.lastChild;
         const match = detail?.nodeType === Node.TEXT_NODE && detail.data.match(/^\s*(\d+) chunks\s*$/);
         if (match) detail.data = " " + __("{0} chunks", [match[1]]);
@@ -37,6 +45,19 @@ frappe.ui.form.on("Document Management Settings", {
         }));
     },
     async refresh(frm) {
+        frm.set_df_property("provider_guide_section", "label", __("Document Management Provider Overview"));
+        frm.set_df_property("chat_provider", "description", __(
+            "Select OpenAI Compatible for Dinext document chat and automatic tag classification. The other options are standalone Document Management providers."
+        ));
+        frm.set_df_property("embedding_provider", "description", __(
+            "Select OpenAI Compatible for Dinext semantic search. The other options are standalone Document Management providers."
+        ));
+        frm.set_df_property("chat_endpoint", "description", __("Base URL of the OpenAI-compatible Dinext chat service."));
+        frm.set_df_property("embedding_endpoint", "description", __("Base URL of the OpenAI-compatible Dinext embedding service."));
+        frm.set_df_property("openai_compatible_api_key", "description", __("Encrypted key for the configured Dinext AI connections."));
+        frm.set_df_property("enable_rag_reranker", "description", __("Used by standalone Document Management search."));
+        frm.set_df_property("rag_reranker_model", "description", __("Used by standalone Document Management search."));
+        frm.set_df_property("enable_semantic_search", "description", __("Enable vector search in Dinext. Document chat can use text search when vector search is disabled."));
         if (frappe.user.has_role("System Manager") && frm.doc.enable_semantic_search) {
             frm.add_custom_button(__("Rebuild Dinext Document Index"), async () => {
                 await frappe.call({ method: "dinext_dms.semantic.enqueue_rebuild_index", type: "POST" });
