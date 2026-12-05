@@ -83,7 +83,9 @@ describe("Document metadata and category overrides", () => {
 			fieldtype: "Data",
 			mandatory_depends_on: "eval:doc.category.includes('Archive')",
 		}));
-		cy.contains(".page-head:visible .primary-action", /^Save$/).click();
+		cy.intercept("POST", "**/api/method/frappe.desk.form.save.savedocs").as("saveCustomField");
+		cy.window().then((win) => { win.cur_frm.save(); });
+		cy.wait("@saveCustomField").its("response.statusCode").should("eq", 417);
 		cy.contains(".msgprint", "Unsupported field condition for Synthetic DMS condition").should("be.visible");
 		cy.window().its("cur_frm.doc.__islocal").should("be.ok");
 	});
