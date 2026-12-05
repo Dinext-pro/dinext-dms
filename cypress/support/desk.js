@@ -87,17 +87,39 @@ export function expandDesktopSearch() {
 	return cy.get(".paperless-toolbar").should("have.attr", "data-dms-search-open", "true");
 }
 
+export function searchDeskDocuments(query) {
+	const alias = Cypress._.uniqueId("documentSearch");
+	cy.intercept("GET", "**/api/method/dinext_dms.console.list_documents*", (request) => {
+		if (JSON.parse(request.query.filters).query === query && Number(request.query.start) === 0) {
+			request.alias = alias;
+		}
+	});
+	expandDesktopSearch();
+	cy.get(".paperless-toolbar .search-box input").clear().type(query).blur();
+	return cy.wait("@" + alias, { log: false }).its("response.statusCode").should("eq", 200);
+}
+
 export const uploadModal = ".modal.show:visible:has(.file-uploader)";
 
+function readyUpload() {
+	// The visible class is set before Bootstrap emits shown.bs.modal.
+	cy.window({ log: false }).should(win => {
+		const dialog = win.cur_dialog;
+		const ready = Boolean(dialog?.display && dialog.$wrapper.is(uploadModal));
+		expect(ready, "native Upload dialog finished opening").to.equal(true);
+	});
+	return cy.get(uploadModal);
+}
+
 export function confirmUpload(label = "Upload") {
-	cy.get(uploadModal).find(".file-preview-container > :first-child").should("be.visible");
+	readyUpload().find(".file-preview-container > :first-child").should("be.visible");
 	cy.get(uploadModal).contains(".modal-footer button.btn-primary", label).click();
 	return cy.get(".modal:has(.file-uploader)").should("not.exist");
 }
 
 export function selectUploadFiles(files, { dragDrop = false, confirm = "Upload" } = {}) {
 	const source = dragDrop ? ".file-upload-area" : 'input[type="file"]';
-	cy.get(uploadModal).find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
+	readyUpload().find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
 	return confirmUpload(confirm);
 }
 

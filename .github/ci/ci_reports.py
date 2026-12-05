@@ -89,6 +89,19 @@ def diagnosis(problem, path):
     # recognized operation names and coordinates in a known repository source file.
     info = ["Test " + {"skipped": "skipped", "error": "error", "failure": "failed"}[problem.tag]]
     raw = (problem.get("message") or "") + "\n" + (problem.text or "")
+    reasons = (
+        ("covered by another element", "target covered"),
+        ("this element is not visible", "target hidden"),
+        ("element was detached", "target detached"),
+        ("Expected to find element", "selector missing"),
+        ("No request ever occurred", "request did not start"),
+        ("No response ever occurred", "response did not arrive"),
+    )
+    raw_lower = raw.casefold()
+    for pattern, reason in reasons:
+        if pattern.casefold() in raw_lower:
+            info.append(reason)
+            break
     operation = re.search(r"\bcy\.(" + "|".join(OPERATIONS) + r")\b", raw)
     if operation:
         info.append("cy." + operation[1])
