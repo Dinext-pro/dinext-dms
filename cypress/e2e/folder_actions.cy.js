@@ -165,7 +165,10 @@ describe("Folder and document actions in the native DMS console", () => {
 		cy.get(modal + ' [data-fieldname="company"] select').select(f.company);
 		selectDeskLink(modal + ' [data-fieldname="primary_doctype"]', "Project");
 		selectDeskLink(modal + ' [data-fieldname="primary_name"]', f.project);
-		cy.get(modal + ' [data-fieldname="choose_original"] button').click();
+		cy.window().should((win) => {
+			expect(win.cur_dialog?.get_value("primary_name")).to.eq(f.project);
+		});
+		cy.get(modal + ' [data-fieldname="choose_original"] button').should("be.enabled").click();
 		selectUploadFiles({ contents: Cypress.Buffer.from("Synthetic folder acceptance"), fileName: "filed.txt", mimeType: "text/plain" });
 		cy.intercept("POST", "**/api/method/dinext_dms.api.ingest").as("ingested");
 		submit();
