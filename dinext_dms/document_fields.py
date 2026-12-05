@@ -739,7 +739,7 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
 def edit_managed(document, revision_name, changes, expected, *, operation_id, legacy=False) -> EditDocumentResponse:
     from document_management.frappe_document_management.utils.document_provider import provider_write
     from dinext_dms.ingestion import _plain_text, ingest
-    from dinext_dms.revisions import allow_revision_write, read_original, revision_fields, save_current_fields, write_snapshot
+    from dinext_dms.revisions import allow_revision_write, revision_fields, save_current_fields, write_snapshot
     from dinext_dms.lifecycle import document_dates
 
     frappe.db.get_value("User", frappe.session.user, "name", for_update=True)
@@ -795,9 +795,8 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
                 parent.folder = revision.folder
                 frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
     elif identity_changed or revised.keys() - current_fields:
-        filename, body = read_original(revision)
         revision = ingest(
-            filename=filename, content=body, operation_id=operation_id, title=title, document_number=number,
+            existing_original=revision, operation_id=operation_id, title=title, document_number=number,
             document=parent.name, field_values={key: submitted[key] for key in revised}, carry_ocr=True,
         )
         parent.reload()

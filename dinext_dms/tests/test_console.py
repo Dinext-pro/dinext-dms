@@ -85,6 +85,10 @@ class TestConsole(FrappeTestCase):
             for identifier in (revision.document, revision.name):
                 self.assertEqual(console.semantic_documents(filters | {"query": "id:" + identifier}), missing)
             self.assertEqual(missing, {"items": [], "next": None, "exact_match": True})
+            missing_without_prefix = console.list_documents(filters | {"query": prefix + "9999"})
+            for identifier in (revision.document, revision.name):
+                self.assertEqual(console.list_documents(filters | {"query": identifier}), missing_without_prefix)
+            self.assertNotIn("exact_match", missing_without_prefix)
             model.assert_not_called()
         frappe.set_user(AUTHOR)
         register_archive(revision.name, frappe.generate_hash(length=20))

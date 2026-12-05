@@ -274,8 +274,9 @@ def context(doctype, name, files) -> DeskAttachmentContext | None:
     company = target_company(target)
     can_create = bool(can_add and can_create_document(user) and (not company or company_allowed(company, user)))
     if items or can_attach or can_create or has_related_documents:
+        readable_company = target_company(target, disclose_to=user) if can_create and company else None
         return {"items": items, "files": replacements, "can_attach": can_attach, "can_create": can_create,
-                "company": company if can_create else None, "has_related_documents": has_related_documents}
+                "company": company if company == readable_company else None, "has_related_documents": has_related_documents}
     return None
 
 

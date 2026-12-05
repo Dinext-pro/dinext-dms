@@ -3,6 +3,7 @@
 import json
 import re
 import shutil
+import socket
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from ipaddress import ip_address
@@ -239,12 +240,32 @@ def _connection_error():
     return _("The configured AI service could not complete the request.")
 
 
-def _validate_network_endpoint(config):
-    """Apply the installed provider's outbound network policy without an API request."""
+def _endpoint_unavailable():
+    return _("The configured AI endpoint is inaccessible or disallowed.")
+
+
+def _authorized_peer(config):
+    """Resolve the endpoint once and return an address permitted for the connection."""
+    endpoint = urlsplit(config.endpoint)
+    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
+    error = _endpoint_unavailable()
     try:
-        return providers._validated_endpoint(config.endpoint, allow_internal=config.allow_internal)
-    except ValueError:
-        raise ValueError(_("The configured AI endpoint is inaccessible or disallowed.")) from None
+        addresses = tuple(dict.fromkeys(
+            ip_address(info[4][0]) for info in socket.getaddrinfo(endpoint.hostname, port, type=socket.SOCK_STREAM)
+        ))
+    except (OSError, ValueError):
+        raise ValueError(error) from None
+    if not addresses:
+        raise ValueError(error)
+    for address in addresses:
+        ip = getattr(address, "ipv4_mapped", None) or address
+        if (
+            ip.is_link_local or ip.is_unspecified or ip.is_multicast
+            or (not config.allow_internal and (not ip.is_global or ip.is_reserved))
+            or (endpoint.scheme == "http" and not ip.is_loopback)
+        ):
+            raise ValueError(error)
+    return str(addresses[0])
 
 
 @contextmanager
@@ -263,12 +284,19 @@ def _client(config):
             }
 
     try:
-        endpoint = _validate_network_endpoint(config)
+        peer = _authorized_peer(config)
     except ValueError as error:
         raise RuntimeError(str(error)) from None
 
-    with DefaultHttpxClient(trust_env=False, follow_redirects=False, timeout=config.timeout) as transport:
-        with ConfiguredClient(api_key=config.api_key, organization="", project="", base_url=endpoint, max_retries=0,
+    def connect_to_peer(request):
+        # Connect to the checked address, keeping the original Host header and TLS server name.
+        request.extensions["sni_hostname"] = request.url.host
+        request.url = request.url.copy_with(host=peer)
+
+    with DefaultHttpxClient(
+        trust_env=False, follow_redirects=False, timeout=config.timeout, event_hooks={"request": [connect_to_peer]},
+    ) as transport:
+        with ConfiguredClient(api_key=config.api_key, organization="", project="", base_url=config.endpoint, max_retries=0,
                     timeout=config.timeout, http_client=transport) as client:
             try:
                 yield client
@@ -351,9 +379,10 @@ def check_system_health() -> dict:
             if kind == "embedding":
                 embedding = config
             try:
-                info.update(ok=True, endpoint=_validate_network_endpoint(config))
-            except ValueError as error:
-                info["detail"] = str(error)
+                _authorized_peer(config)
+                info.update(ok=True, endpoint=config.endpoint)
+            except ValueError:
+                info["detail"] = _endpoint_unavailable()
         endpoints[kind] = info
     return {
         "binaries": {name: bool(shutil.which(name)) for name in ("ocrmypdf", "tesseract", "libreoffice", "pdftoppm")},

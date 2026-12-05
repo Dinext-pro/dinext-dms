@@ -630,9 +630,10 @@ def list_documents(
     needle = "" if exact_revision else str(query or "").strip()[:180]
     if exact_document is None and needle:
         explicit, text = split_identifier_query(needle)
-        exact_document = identifier_name(c.DOCUMENT, text)
-        if explicit and not exact_document:
-            return {"items": [], "next": None}
+        if explicit:
+            exact_document = identifier_name(c.DOCUMENT, text)
+            if not exact_document:
+                return {"items": [], "next": None}
     if exact_document:
         needle = ""
         if document_names is not None and exact_document not in document_names:

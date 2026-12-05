@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import frappe
 from frappe import _, permissions
+from frappe.model import get_permitted_fields
 from frappe.permissions import get_user_permissions
 from frappe.utils import cint
 
@@ -13,7 +14,7 @@ from document_management.frappe_document_management.utils.document_access import
 
 from dinext_dms import constants as c
 from dinext_dms.attachment_sources import origin_allowed
-from dinext_dms.target_records import target_creation, target_meta
+from dinext_dms.target_records import company_links, target_creation, target_meta
 
 _CHECKING_TARGETS = ContextVar("dinext_dms_checking_targets", default=())
 _CATALOG_TARGET_LOADER = ContextVar("dinext_dms_catalog_target_loader", default=None)
@@ -122,47 +123,66 @@ def target_permission(target, user, permission):
         return bool(frappe.has_permission(target.doctype, permission, doc=target, user=user))
 
 
-def target_company(target):
+def target_company(target, *, disclose_to=None):
     from dinext_dms.link_rules import rule_for
 
     rule = rule_for(target.doctype)
-    return target_company_mapping(target, rule.get("company_field_path") if rule else None)[0]
+    return target_company_mapping(target, rule.get("company_field_path") if rule else None, disclose_to=disclose_to)[0]
 
 
-def target_company_mapping(target, explicit=None):
+def target_company_mapping(target, explicit=None, *, disclose_to=None):
     """Return the company and whether new links require a configured field path."""
     from dinext_dms.link_rules import company_field_path
 
     if target.doctype == "Company":
         return target.name, False
     if target.doctype == c.DOCUMENT and target.get(c.OWNER_FIELD) == c.PROVIDER:
-        return target.get(c.COMPANY), False
+        return _company_at(target, (target.meta.get_field(c.COMPANY),), disclose_to=disclose_to), False
 
     meta = target.meta
     if explicit and (fields := company_field_path(meta, explicit)):
-        return _company_at(target, fields), False
+        return _company_at(target, fields, disclose_to=disclose_to), False
 
-    direct = [df for df in meta.fields if df.fieldtype == "Link" and df.options == "Company" and not df.is_virtual]
-    projects = [df for df in meta.fields if df.fieldtype == "Link" and df.options == "Project" and not df.is_virtual]
-    if len(direct) == 1 and not explicit and (company := target.get(direct[0].fieldname)):
-        return company, False
-    if not explicit and len(direct) <= 1 and len(projects) <= 1:
-        fields = company_field_path(meta, f"{projects[0].fieldname}.company") if projects else None
-        return (_company_at(target, fields) if fields else None), False
+    direct = company_links(meta)
+    if not explicit and len(direct) <= 1:
+        if direct and (company := _company_at(target, direct, disclose_to=disclose_to)):
+            return company, False
+        companies = {
+            company
+            for field in meta.get_link_fields()
+            if field.options != "Company" and not field.is_virtual and target.get(field.fieldname)
+            for linked in company_links(target_meta(field.options))
+            if (company := _company_at(target, (field, linked), disclose_to=disclose_to))
+        }
+        if len(companies) <= 1:
+            return next(iter(companies), None), False
 
-    # Retain the previous company constraint for records linked before a mapping was required.
+    # Existing records may predate Company Field Path. Keep their former access check.
     for path in ("company", "project.company"):
-        if (fields := company_field_path(meta, path)) and (company := _company_at(target, fields)):
-            return company, True
+        if (fields := company_field_path(meta, path)):
+            if company := _company_at(target, fields, disclose_to=disclose_to):
+                return company, True
     return None, True
 
 
-def _company_at(target, fields):
+def _company_at(target, fields, *, disclose_to=None):
     first, *rest = fields
+    if not first:
+        return None
+    if disclose_to and first.fieldname not in get_permitted_fields(target.doctype, user=disclose_to, permission_type="read"):
+        return None
     name = target.get(first.fieldname)
     if not rest or not name:
         return name or None
-    return frappe.db.get_value(first.options, name, rest[0].fieldname)
+    company = rest[0].fieldname
+    if disclose_to:
+        linked = check_target(first.options, name, user=disclose_to)
+        if not linked or company not in get_permitted_fields(linked.doctype, user=disclose_to, permission_type="read"):
+            return None
+        return linked.get(company)
+    if frappe.get_meta(first.options).issingle:
+        return frappe.db.get_single_value(first.options, company)
+    return frappe.db.get_value(first.options, name, company)
 
 
 def document_role_permission(user, right, document=None):

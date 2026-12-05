@@ -55,11 +55,11 @@ The worker creates a working revision under the selected owner and moves the fil
 
 ## Semantic search and document chat
 
-Use the **OpenAI Compatible** option in **Document Management Settings**. For chat and automatic tag classification, enter **Chat Endpoint** and **RAG Chat Model**. For vector search, enable **Enable Semantic Search (AI/FAISS)** and enter **Embedding Endpoint** and **Embedding Model**. Save the key in **OpenAI Compatible API Key**. Chat uses text search when vector search is off.
+Use the **OpenAI Compatible** option in **Document Management Settings**. For chat and automatic tag classification, enter **Chat Endpoint** and **RAG Chat Model**. For vector search, enable **Enable Semantic Search (AI/FAISS)** and enter **Embedding Endpoint** and **Embedding Model**. Save the key in **OpenAI Compatible API Key**. Chat uses text search when vector search is off or finds no relevant indexed text.
 
 Use **Dinext AI Connection Options** for a different `query_embedding_model`, non-secret `chat_headers` and `embedding_headers`, or `chat_json_mode` set to `text` for a service that accepts JSON instructions in the prompt. Without a query override, both embedding operations use **Embedding Model**. For internal HTTPS endpoints, enable **Allow Internal AI Endpoints**. **Check System Health** reports the configured connections and the Dinext index.
 
-Use the standard context, chunking, retrieval, timeout and rate limit fields to tune search and chat. Newly published revisions enter the index automatically. For existing revisions or after changing the embedding model, chunk size or overlap, run `bench --site "$site" execute dinext_dms.semantic.rebuild_index`. This sends text from effective DMS revisions to AI Studio.
+Use the standard context, chunking, retrieval, timeout and rate limit fields to tune search and chat. Newly published revisions enter the index automatically. After updating an existing site, enter any connection options the provider requires, then use **Rebuild Dinext Document Index**. The rebuild sends text from effective DMS revisions to the configured embedding service.
 
 ## Automatic document tags
 
@@ -109,9 +109,9 @@ The command installs successor definitions for future approvals and preserves th
 
 ## Customer configuration and release verification
 
-Revision approval and acknowledgment use the Workflow assigned to the revision. Configure the acknowledgment route with its acknowledgment state field. Change participant roles, steps, outcomes and comments in Workflow. The start action also requires permission to edit the document. Notifications link to the assigned revision and check the recipient's access again.
+Use Workflow to configure revision approval and the route on **Dinext Document Acknowledgment**. Change participant roles, steps and required comments in the standard form. Starting acknowledgment requires permission to edit the document. Tasks and digests keep the link to the original revision after replacement and check the recipient's current access. In-progress acknowledgments stored on revisions continue through their original routes.
 
-The first revision captures Document defaults, including zero and unchecked fields. For an imported or existing revision, saved values take precedence over current defaults. A hidden or read-only child column stays protected while the other permitted columns can be edited. Use Frappe field references and comparisons for conditional mandatory and read-only rules. A custom `fn:name` business rule also needs an enabled Document Event Server Script with the same name and the Before Save event for that DocType. It can validate the proposed `doc` against `doc.get_doc_before_save()`. Desk and the server both apply the category and field permissions. ZIP checks those permissions when creating and downloading an archive. Regenerate temporary archives prepared by earlier versions.
+The first revision captures Document defaults, including zero and unchecked fields. For an imported or existing revision, saved values take precedence over current defaults. A hidden or read-only child column stays protected while the other permitted columns can be edited. Use Frappe field references, comparisons and membership in a literal list for conditional mandatory and read-only rules. A custom `fn:name` business rule also needs an enabled Document Event Server Script with the same name and the Before Save event for that DocType. It can validate the proposed `doc` against `doc.get_doc_before_save()`. Desk and the server both apply the category and field permissions. ZIP checks those permissions when creating and downloading an archive. Regenerate temporary archives prepared by earlier versions.
 
 Managed OCR uses the Document Management Settings mode, language, text threshold and archive-generation options. After changing the embedding model, the administrator can rebuild the index from **Document Management Settings → Maintenance**. Run `bench --site localhost execute dinext_dms.tests.ai_smoke.run` to check the configured connections with synthetic text.
 

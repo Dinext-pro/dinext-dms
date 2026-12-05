@@ -273,10 +273,11 @@ def generate_answer(message, question_message, user):
         if scope["pinned"] and not pinned:
             _finish(message, "Cancelled")
             return
+        chunks = []
         if semantic.configured():
             chunks = semantic.retrieve(query, scope["filters"], pinned=pinned, limit=limit,
                                        question_sources=body["sources"])
-        else:
+        if not chunks:
             chunks = semantic.retrieve_text(query, scope["filters"], config, pinned=pinned, limit=limit)
         _fresh(user)
         history, previous_sources = _history(doc.name, question_message, semantic.folder_scope(scope["filters"]))

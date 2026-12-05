@@ -67,7 +67,7 @@ def _max_extracted_size():
 
 def _import_session():
     sid = frappe.session.get("sid")
-    if not sid or sid == "Guest":
+    if not sid or sid in ("Guest", frappe.session.user):
         _denied()
     return fingerprint(sid)
 
@@ -297,7 +297,7 @@ def _export_projection(parent, revision):
 
 
 def _export_versions(zf, rows, previews):
-    limit = _max_extracted_size()
+    limit = archive.MAX_UNCOMPRESSED_SIZE
     documents = {}
     pins = []
     seen = set()

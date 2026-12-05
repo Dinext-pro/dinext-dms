@@ -91,6 +91,7 @@ class TestArchiveInspection(unittest.TestCase):
                 "expiry_date": parent.expiry_date.isoformat(), "review_date": parent.review_date.isoformat(),
             }}),
             patch.object(p, "read_original", return_value=("notice.txt", b"data")),
+            patch.object(p, "get_max_extract_size", return_value=len(b"data")),
             ZipFile(stream, "w") as zf,
         ):
             p._export_versions(zf, [{"document": parent.name, "revision": rev.name}], previews=False)

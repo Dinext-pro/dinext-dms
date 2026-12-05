@@ -64,21 +64,27 @@ class TestDocumentChat(FrappeTestCase):
         chat.generate_answer(turn["message"], turn["user_message"], frappe.session.user)
         return turn["message"]
 
-    def test_chat_uses_only_readable_text_when_semantic_search_is_disabled(self):
+    def test_chat_uses_only_readable_text_when_no_semantic_chunks_are_available(self):
         allowed = self.published("The synthetic zircon ledger contains teal.")
         hidden = self.published("The synthetic zircon ledger contains a withheld teal marker.")
         outside = self.published("The synthetic zircon ledger contains a green marker.")
         self.embed.reset_mock()
         frappe.db.set_value(c.DOCUMENT, hidden.document, "only_me", 1)
         frappe.set_user(READER)
-        with patch.object(semantic, "configured", return_value=False):
-            session = chat.open_session(filters={**self.filters, "query": "teal"})["session"]
-            answer = chat.get_message(self.turn(session, "What does the zircon ledger contain?"))
-        self.assertEqual([ref["revision"] for ref in answer["references"]], [allowed.name])
-        prompt = json.dumps(self.complete.call_args.args[0])
-        self.assertIn("contains teal", prompt)
-        self.assertNotIn("withheld teal marker", prompt)
-        self.assertNotIn(outside.name, prompt)
+        new_index = replace(self.embedding_config, endpoint="https://new-vectors.invalid/v1")
+        for semantic_enabled in (False, True):
+            with (
+                self.subTest(semantic_enabled=semantic_enabled),
+                patch.object(semantic, "configured", return_value=semantic_enabled),
+                patch.object(semantic, "get_config", return_value=new_index),
+            ):
+                session = chat.open_session(filters={**self.filters, "query": "teal"})["session"]
+                answer = chat.get_message(self.turn(session, "What does the zircon ledger contain?"))
+            self.assertEqual([ref["revision"] for ref in answer["references"]], [allowed.name])
+            prompt = json.dumps(self.complete.call_args.args[0])
+            self.assertIn("contains teal", prompt)
+            self.assertNotIn("withheld teal marker", prompt)
+            self.assertNotIn(outside.name, prompt)
         self.embed.assert_not_called()
 
     def test_endpoint_rotation_excludes_old_vectors_until_revision_is_rebuilt(self):

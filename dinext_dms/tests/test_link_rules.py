@@ -140,6 +140,28 @@ class TestLinkRules(FrappeTestCase):
             with self.assertRaises(frappe.ValidationError):
                 link_rules.validate_settings(self.settings)
 
+    def test_company_is_inferred_through_a_custom_link_outside_project(self):
+        from dinext_dms.access import target_company
+        from dinext_dms.tests.test_document_field_metadata import custom_metadata
+
+        title = "DMS Company via Department " + frappe.generate_hash(length=8)
+        department = frappe.get_doc({
+            "doctype": "Department", "department_name": title, "company": COMPANY,
+        }).insert()
+        with custom_metadata("Note", [{
+            "fieldname": "custom_business_unit", "fieldtype": "Link", "options": department.doctype,
+        }]):
+            target = frappe.get_doc("Note", self.target.name)
+            target.custom_business_unit = department.name
+            self.assertEqual(target_company(target), COMPANY)
+            self.assertTrue(link_rules.can_link_target(target, "Administrator", company=COMPANY))
+            self.assertFalse(link_rules.can_link_target(target, "Administrator", company="Another company"))
+            with (
+                patch("dinext_dms.access.get_permitted_fields", return_value=["custom_business_unit"]),
+                patch("dinext_dms.access.check_target", return_value=None),
+            ):
+                self.assertIsNone(target_company(target, disclose_to=AUTHOR))
+
     def test_form_docinfo_keeps_a_readable_link_after_type_is_removed(self):
         from dinext_dms.document_desk import get_docinfo
 

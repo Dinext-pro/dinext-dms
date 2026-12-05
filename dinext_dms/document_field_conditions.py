@@ -32,10 +32,6 @@ def _number(value):
 
 
 def _binary(op, left, right):
-    if op == "&&":
-        return right if _truth(left) else left
-    if op == "||":
-        return left if _truth(left) else right
     if isinstance(left, (dict, list, tuple)) or isinstance(right, (dict, list, tuple)):
         raise ValueError
     if op in _COMPARE:
@@ -146,7 +142,12 @@ def _evaluate(source, doc, parent):
         if op == "includes":
             member = _field(rest[0], doc, parent)
             return any(_same_type(item, member) and item == member for item in value)
-        return _binary(op, evaluate(value), evaluate(rest[0]))
+        left = evaluate(value)
+        if op == "&&":
+            return evaluate(rest[0]) if _truth(left) else left
+        if op == "||":
+            return left if _truth(left) else evaluate(rest[0])
+        return _binary(op, left, evaluate(rest[0]))
 
     return _truth(evaluate(_parse(source)))
 

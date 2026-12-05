@@ -66,14 +66,14 @@ class TestConfigurableFiles(TestCase):
             TemporaryDirectory() as directory,
             patch.object(portability, "_package_root", return_value=Path(directory)),
             patch.object(portability, "_actor", return_value="desk-user"),
-            patch.object(frappe, "session", frappe._dict(sid="session-one")),
+            patch.object(frappe, "session", frappe._dict(sid="session-one", user="desk-user")),
             patch.object(portability, "get_expiry_in_seconds", return_value=60),
             patch.object(frappe, "throw", raise_error),
         ):
             with portability._new_package("import") as (key, path, _meta):
                 self.assertTrue(path.exists())
             self.assertEqual(portability._get_package(key, "import")[0], path)
-            for sid in ("session-two", "Guest", None):
+            for sid in ("session-two", "desk-user", "Guest", None):
                 with self.subTest(sid=sid), patch.dict(frappe.session, sid=sid):
                     with self.assertRaises(frappe.PermissionError):
                         portability._get_package(key, "import")

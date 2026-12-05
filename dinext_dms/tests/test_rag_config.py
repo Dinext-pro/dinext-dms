@@ -12,6 +12,28 @@ from openai import DefaultHttpxClient
 from dinext_dms import console, rag_config, semantic
 
 
+class TestAIEndpointNetworkPolicy(TestCase):
+    def test_all_addresses_are_checked_and_only_checked_addresses_are_used(self):
+        def resolve(*addresses):
+            return [(0, 0, 0, "", (address, 443)) for address in addresses]
+
+        public = rag_config.Config(endpoint="https://provider.invalid/v1")
+        internal = rag_config.Config(endpoint="https://provider.invalid/v1", allow_internal=True)
+        with patch.object(rag_config.socket, "getaddrinfo", return_value=resolve("8.8.4.4", "9.9.9.9")) as dns:
+            self.assertEqual(rag_config._authorized_peer(public), "8.8.4.4")
+            dns.assert_called_once_with("provider.invalid", 443, type=rag_config.socket.SOCK_STREAM)
+        with patch.object(rag_config.socket, "getaddrinfo", return_value=resolve("8.8.4.4", "10.0.0.1")):
+            with self.assertRaises(ValueError):
+                rag_config._authorized_peer(public)
+            self.assertEqual(rag_config._authorized_peer(internal), "8.8.4.4")
+        for address in ("169.254.169.254", "::", "::ffff:169.254.1.1", "ff02::1"):
+            with self.subTest(address=address), patch.object(
+                rag_config.socket, "getaddrinfo", return_value=resolve(address)
+            ):
+                with self.assertRaises(ValueError):
+                    rag_config._authorized_peer(internal)
+
+
 class TestAIConnections(TestCase):
     def setUp(self):
         self.settings = frappe._dict(
@@ -33,7 +55,9 @@ class TestAIConnections(TestCase):
         self.enterContext(patch.object(frappe, "get_cached_doc", return_value=self.settings))
         self.enterContext(patch.object(rag_config, "_", side_effect=lambda message: message))
         self.enterContext(patch.object(semantic, "_", side_effect=lambda message: message))
-        self.enterContext(patch.object(rag_config.providers, "_validated_endpoint", side_effect=lambda value, **_: value))
+        self.enterContext(patch.object(rag_config, "_authorized_peer", side_effect=lambda cfg: (
+            "8.8.4.4" if cfg.endpoint.startswith("https://answers.invalid") else "9.9.9.9"
+        )))
         self.enterContext(patch.dict(os.environ, {
             "OPENAI_BASE_URL": "https://ambient.invalid/v1",
             "OPENAI_API_KEY": "ambient-key",
@@ -43,6 +67,7 @@ class TestAIConnections(TestCase):
             "HTTPS_PROXY": "http://ambient.invalid",
         }, clear=True))
         self.calls = []
+        self.peers = []
         self.redirect = False
 
         # Use the transport types chosen by the installed SDK (httpx with v2, httpx2 with v3).
@@ -61,7 +86,9 @@ class TestAIConnections(TestCase):
         self.http = http
 
     def capture(self, request):
-        self.calls.append((str(request.url), dict(request.headers), json.loads(request.content)))
+        hostname = request.headers["host"]
+        self.peers.append((request.url.host, request.extensions.get("sni_hostname")))
+        self.calls.append((str(request.url.copy_with(host=hostname)), dict(request.headers), json.loads(request.content)))
         if self.redirect:
             return self.http.Response(307, headers={"location": "https://redirect.invalid/v1"})
         if request.url.path.endswith("/embeddings"):
@@ -82,6 +109,7 @@ class TestAIConnections(TestCase):
         rag_config.embed(["question"], rag_config.get_config(), query=True)
         result = rag_config.complete([{"role": "user", "content": "Synthetic"}], rag_config.get_chat_config())
         self.assertEqual(result, "Synthetic")
+        self.assertEqual(self.peers, [("9.9.9.9", "vectors.invalid")] * 3 + [("8.8.4.4", "answers.invalid")])
         self.assertEqual([url for url, _, _ in self.calls], [
             "https://vectors.invalid/api/embeddings", "https://vectors.invalid/api/embeddings",
             "https://vectors.invalid/api/embeddings", "https://answers.invalid/service/v1/chat/completions",
@@ -217,7 +245,7 @@ class TestAIConnections(TestCase):
         self.settings.enable_semantic_search = 0
         with patch.object(frappe, "only_for"), \
              patch("document_management.search.tantivy_backend.index_exists", return_value=True), \
-             patch.object(rag_config.providers, "_validated_endpoint", side_effect=ValueError("synthetic internal address")):
+             patch.object(rag_config, "_authorized_peer", side_effect=ValueError("synthetic internal address")):
             status = rag_config.check_system_health()
         self.assertFalse(status["endpoints"]["chat"]["ok"])
         self.assertNotIn("synthetic internal address", json.dumps(status))

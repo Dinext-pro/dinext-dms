@@ -15,7 +15,7 @@ from dinext_dms.access import require_document, require_revision, target_company
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.processing import enqueue_processing
-from dinext_dms.revisions import allow_revision_write, snapshot
+from dinext_dms.revisions import allow_revision_write, read_original, snapshot
 from dinext_dms.storage import append_version
 from dinext_dms.target_records import target_creation
 
@@ -132,8 +132,8 @@ def resolve_destination(
 
 def ingest(
     *,
-    filename,
-    content,
+    filename=None,
+    content=None,
     operation_id,
     title,
     document_number=None,
@@ -149,6 +149,7 @@ def ingest(
     field_values=None,
     carry_ocr=False,
     ocr_source_revision=None,
+    existing_original=None,
 ):
     from dinext_dms.document_fields import inserted_snapshot, prepare_ingest
 
@@ -156,7 +157,13 @@ def ingest(
     if field_values is not None:
         field_values = frappe.parse_json(field_values)
     key = validated_operation("ingest", operation_id)
-    filename = validate_upload(filename, content)
+    if existing_original is not None:
+        if existing_original.document != document:
+            frappe.throw(_("The original does not match this revision."))
+        require_revision(existing_original)
+        filename, content = read_original(existing_original)
+    else:
+        filename = validate_upload(filename, content)
     title = _plain_text(title, "Title", required=True)
     number = _plain_text(document_number, "Document Number")
     original_hash = hashlib.sha256(content).hexdigest()

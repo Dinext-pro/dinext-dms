@@ -297,19 +297,20 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
             response["folder_unavailable"] = True
         return response
     explicit, query = catalog.split_identifier_query(selected["query"])
-    document_name = catalog.identifier_name(c.DOCUMENT, query)
-    revision_name = None if document_name else catalog.identifier_name(c.REVISION, query)
-    if document_name or revision_name or explicit:
-        revision = None
-        if revision_name:
-            candidate = read_catalog_record(c.REVISION, revision_name)
-            if revision_allowed(candidate, frappe.session.user):
-                revision = candidate
-        if not document_name and not revision:
-            return {"items": [], "next": None, "exact_match": True}
-        return _catalog_page(
-            selected, tag_options, start, revision, cursor=cursor, browser=browser, exact_document=document_name or ""
+    if document_name := catalog.identifier_name(c.DOCUMENT, query):
+        page = _catalog_page(
+            selected, tag_options, start, None, cursor=cursor, browser=browser, exact_document=document_name,
         )
+        if page["items"]:
+            return page
+    if revision_name := catalog.identifier_name(c.REVISION, query):
+        revision = read_catalog_record(c.REVISION, revision_name)
+        if revision_allowed(revision, frappe.session.user):
+            page = _catalog_page(selected, tag_options, start, revision, cursor=cursor, browser=browser)
+            if page["items"]:
+                return page
+    if explicit:
+        return {"items": [], "next": None, "exact_match": True}
 
     # Unqualified numbers and codes can still match a registration number locally.
     code = any(char.isdigit() for char in query) and not any(char.isspace() for char in query)
