@@ -11,6 +11,7 @@ from document_management.frappe_document_management.page.document_management_con
 )
 
 from dinext_dms import approvals, constants as c
+from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import (
@@ -47,8 +48,15 @@ def seed_layout_fixtures(project):
         operation_id=frappe.generate_hash(), **source,
     )
     submit_revision(text.name, frappe.generate_hash())
+    tags = []
+    for label, color in (("A", "#744d70"), ("B", "#5e64ff"), ("C", "#e2e8f0")):
+        tag = frappe.get_doc({
+            "doctype": "Document Tag", "tag_name": f"Contrast {label} {token}", "color": color,
+        }).insert(ignore_permissions=True)
+        tags.append(tag.name)
+    update_tags(text.document, add=tags)
     return {
-        "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name},
+        "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name, "tags": tags},
         "dmsSearchToolbar": {"document": effective.document, "title": pdf_title},
         "dmsSidebarHeader": {"effective": effective.name, "working": working.name},
     }

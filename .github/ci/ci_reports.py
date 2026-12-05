@@ -24,6 +24,7 @@ REQUIRED_CASE_SUITES = {
 BROWSER = {
     "Installed Document providers": "installed_providers",
     **REQUIRED_CASE_SUITES,
+    "Document tags in the DMS console": "grid_thumbnails",
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
