@@ -195,3 +195,69 @@ describe("Adaptive Grid View layout", () => {
 		}
 	});
 });
+
+describe("Document tags in the DMS console", () => {
+	const badges = ".keyword-badge.tag-colored";
+	const side = ".managed-sidebar";
+
+	function luminance(context, color) {
+		context.fillStyle = color;
+		context.fillRect(0, 0, 1, 1);
+		const pixels = context.getImageData(0, 0, 1, 1).data;
+		const [red, green, blue] = [...pixels].slice(0, 3).map(byte => {
+			const channel = byte / 255;
+			return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+		});
+		return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+	}
+
+	function checkBadges(selection, names, surface) {
+		selection.find(badges).should($badges => {
+			expect($badges.toArray().map(badge => badge.textContent.trim())).to.have.members(names);
+			for (const badge of $badges) {
+				const win = badge.ownerDocument.defaultView;
+				const canvas = badge.ownerDocument.createElement("canvas");
+				canvas.width = canvas.height = 1;
+				const context = canvas.getContext("2d");
+				const style = win.getComputedStyle(badge);
+				expect(badge.getAnimations().some(animation => animation.playState === "running")).to.equal(false);
+				const text = luminance(context, style.color);
+				const background = luminance(context, style.backgroundColor);
+				const ratio = (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+				expect(ratio, surface + " · " + badge.textContent.trim()).to.be.at.least(4.5);
+			}
+		});
+	}
+
+	function setTheme(theme) {
+		cy.window().then(win => win.frappe.ui.set_theme(theme));
+		cy.get("html").should("have.attr", "data-theme", theme);
+	}
+
+	it("keeps tag text readable in the sidebar and all list layouts in both themes", () => {
+		cy.viewport(1440, 900);
+		openGrid(fixture.text);
+		setTheme("light");
+		cy.contains(".paperless-card", fixture.text).click();
+		cy.get(side + ' [role="tab"][data-fieldname="tab_details"]').click();
+		cy.get(side + " .dms-sidebar-tags").scrollIntoView();
+		for (const theme of ["light", "dark"]) {
+			setTheme(theme);
+			checkBadges(cy.get(side + " .dms-sidebar-tags"), fixture.tags, theme + " sidebar");
+		}
+		cy.get(side + " .btn-close-sidebar").click();
+
+		for (const [layout, row, names] of [
+			["Grid View", ".paperless-card", fixture.tags.slice(0, 2)],
+			["List Cards", ".paperless-large-card", fixture.tags],
+			["Table View", ".paperless-list tbody tr", fixture.tags],
+		]) {
+			expandDesktopSearch();
+			cy.get('.view-toggles button[title="' + layout + '"]').click();
+			for (const theme of ["light", "dark"]) {
+				setTheme(theme);
+				checkBadges(cy.contains(row, fixture.text), names, theme + " " + layout);
+			}
+		}
+	});
+});

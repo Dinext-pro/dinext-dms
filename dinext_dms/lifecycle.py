@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 import frappe
 from erpnext import get_default_company
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
@@ -77,7 +78,7 @@ def ingest_folder_file(path, category, source=None):
 
     path = Path(path).absolute()
     with input_stream(path, source) as stream:
-        content = stream.read(c.MAX_FILE_SIZE + 1)
+        content = stream.read(get_max_file_size() + 1)
     revision = ingest(
         filename=path.name,
         content=content,

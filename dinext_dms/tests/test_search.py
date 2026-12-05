@@ -57,12 +57,13 @@ class TestEffectiveSearch(TestCase):
     def test_id_fragments_are_literal_without_ocr(self):
         record = self.revisions["REV-1"]
         record.document = "DOC-2026-0451"
+        record.document_number = record.document
         for query in ("c-2026-0451", "026-0451", "0451"):
             with self.subTest(query=query):
                 self.assertEqual(self.search.revision_search_excerpt(
                     self.search.TextQuery(query), record, include_content=False,
                 ), record.document)
-        for query in ("026-0452", "-2026"):
+        for query in ("doc-2026-0452", "026-0452", "0452", "-2026"):
             with self.subTest(query=query):
                 self.assertIsNone(self.search.revision_search_excerpt(
                     self.search.TextQuery(query), record, include_content=False,

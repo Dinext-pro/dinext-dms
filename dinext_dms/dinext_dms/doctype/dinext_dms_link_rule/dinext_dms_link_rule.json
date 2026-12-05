@@ -8,7 +8,8 @@
  "field_order": [
   "target_doctype",
   "required_permission",
-  "block_if_submitted"
+  "block_if_submitted",
+  "company_field_path"
  ],
  "fields": [
   {
@@ -33,6 +34,12 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Block if Submitted"
+  },
+  {
+   "description": "Enter a Link to Company, or a two-part path such as project.company.",
+   "fieldname": "company_field_path",
+   "fieldtype": "Data",
+   "label": "Company Field Path"
   }
  ],
  "grid_page_length": 50,

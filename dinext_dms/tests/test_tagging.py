@@ -18,9 +18,9 @@ class TestAutomaticTags(FrappeTestCase):
         seed(with_workflow=False)
         self.run_id = frappe.generate_hash(length=12)
         self.enterContext(patch.object(frappe, "enqueue"))
-        self.enterContext(patch.object(rag_config, "configured", return_value=True))
-        self.enterContext(patch.object(rag_config, "get_config", return_value=rag_config.Config(
-            "synthetic", "gpt://synthetic/chat", "emb://synthetic/doc", "emb://synthetic/query",
+        self.enterContext(patch.object(rag_config, "chat_configured", return_value=True))
+        self.enterContext(patch.object(rag_config, "get_chat_config", return_value=rag_config.ChatConfig(
+            chat_model="synthetic-chat",
         )))
         self.complete = self.enterContext(patch.object(rag_config, "complete_json", side_effect=self.classify))
 
@@ -49,7 +49,8 @@ class TestAutomaticTags(FrappeTestCase):
     def assigned(self, document):
         return {row.tag for row in frappe.get_doc(c.DOCUMENT, document).get(c.TAGS_FIELD)}
 
-    def classify(self, messages, config, *, schema, max_tokens):
+    def classify(self, messages, config, *, schema, max_tokens, before_send):
+        before_send()
         request = json.loads(messages[1]["content"])
         return {key: name == self.invoices and "payment" in request["document"].lower()
                 for key, name in request["tags"].items()}
@@ -90,6 +91,7 @@ class TestAutomaticTags(FrappeTestCase):
         self.complete.assert_not_called()
 
         def publish_successor(*args, **kwargs):
+            kwargs["before_send"]()
             self.submit(draft)
             return {key: True for key in kwargs["schema"]["schema"]["required"]}
 

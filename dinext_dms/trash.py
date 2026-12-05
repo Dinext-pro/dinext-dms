@@ -41,6 +41,11 @@ def _workflow_sources(document, revisions):
     yield {"reference_doctype": c.DOCUMENT, "reference_name": document}
     if revisions:
         yield {"reference_doctype": c.REVISION, "reference_name": ("in", [row.name for row in revisions])}
+    from dinext_dms.acknowledgment import DOCTYPE
+
+    acknowledgments = frappe.get_all(DOCTYPE, filters={"document": document}, pluck="name")
+    if acknowledgments:
+        yield {"reference_doctype": DOCTYPE, "reference_name": ("in", acknowledgments)}
 
 
 def _workflow_task(document, revisions, *, active=False):

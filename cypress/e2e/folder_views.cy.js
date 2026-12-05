@@ -44,6 +44,12 @@ describe("Folder views and delegated access in the native DMS console", () => {
 			expect(Boolean(savedFolder), "saved folder listed under its parent").to.equal(true);
 			expect(Boolean(savedFolder.can_write), "effective editor can edit the saved folder").to.equal(true);
 		});
+		cy.window().then(win => win.history.back());
+		cy.get(trail + ' [aria-current="page"]').should("have.text", title);
+		cy.get(select + " option:selected").should("have.text", view);
+		cy.window().then(win => win.history.forward());
+		cy.get(trail + ' [aria-current="page"]').should("have.text", f.parent_label);
+		cy.get(select + " option:selected").should("have.text", view);
 		openMenu(title);
 		action("edit").should("be.visible").click({ scrollBehavior: false });
 		checkField("is_dms").should("be.checked").uncheck();

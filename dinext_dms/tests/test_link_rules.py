@@ -104,6 +104,88 @@ class TestLinkRules(FrappeTestCase):
         self.assertIn(("Note",), search_types("DocType", "Note", "name", 0, 10))
         self.assertTrue(api.link(revision.document, "Note", self.target.name, revision=revision.name))
 
+    def test_custom_company_link_and_ambiguous_rule_control_new_associations(self):
+        from dinext_dms.access import target_company
+        from dinext_dms.tests.test_document_field_metadata import custom_metadata
+
+        def field(name, doctype="Company"):
+            return {"fieldname": name, "fieldtype": "Link", "options": doctype}
+
+        with custom_metadata("Note", [field("custom_legal_entity")]):
+            target = frappe.get_doc("Note", self.target.name)
+            target.custom_legal_entity = COMPANY
+            self.assertEqual(target_company(target), COMPANY)
+
+        with custom_metadata("Note", [field("custom_legal_entity"), field("custom_billing_entity")]):
+            target = frappe.get_doc("Note", self.target.name)
+            target.custom_legal_entity = COMPANY
+            self.assertFalse(link_rules.can_link_target(target, "Administrator"))
+            rule = self.settings.append(c.LINK_RULES, {"target_doctype": "Note", "required_permission": "Read",
+                                                      "company_field_path": "custom_legal_entity"})
+            link_rules.validate_settings(self.settings)
+            self.assertTrue(link_rules.can_link_target(target, "Administrator"))
+            self.assertEqual(target_company(target), COMPANY)
+
+        with custom_metadata("Note", [field("custom_project", "Project")]):
+            project = frappe.get_doc({
+                "doctype": "Project", "project_name": "DMS synthetic mapping " + frappe.generate_hash(length=9),
+                "company": COMPANY,
+            }).insert()
+            target = frappe.get_doc("Note", self.target.name)
+            target.custom_project = project.name
+            rule.company_field_path = "custom_project.company"
+            link_rules.validate_settings(self.settings)
+            self.assertEqual(target_company(target), COMPANY)
+            rule.company_field_path = "custom_project.project_name"
+            with self.assertRaises(frappe.ValidationError):
+                link_rules.validate_settings(self.settings)
+
+    def test_company_is_inferred_through_a_custom_link_outside_project(self):
+        from dinext_dms.access import target_company
+        from dinext_dms.tests.test_document_field_metadata import custom_metadata
+
+        title = "DMS Company via Department " + frappe.generate_hash(length=8)
+        department = frappe.get_doc({
+            "doctype": "Department", "department_name": title, "company": COMPANY,
+        }).insert()
+        with custom_metadata("Note", [{
+            "fieldname": "custom_business_unit", "fieldtype": "Link", "options": department.doctype,
+        }]):
+            target = frappe.get_doc("Note", self.target.name)
+            target.custom_business_unit = department.name
+            self.assertEqual(target_company(target), COMPANY)
+            self.assertTrue(link_rules.can_link_target(target, "Administrator", company=COMPANY))
+            self.assertFalse(link_rules.can_link_target(target, "Administrator", company="Another company"))
+            with (
+                patch("dinext_dms.access.get_permitted_fields", return_value=["custom_business_unit"]),
+                patch("dinext_dms.access.check_target", return_value=None),
+            ):
+                self.assertIsNone(target_company(target, disclose_to=AUTHOR))
+
+    def test_form_docinfo_keeps_a_readable_link_after_type_is_removed(self):
+        from dinext_dms.document_desk import get_docinfo
+
+        frappe.set_user(AUTHOR)
+        revision = self._ingest()
+        existing = api.link(revision.document, "Note", self.target.name)
+        self.settings.set(c.LINK_DOCTYPES, [{"document_type": "Project"}])
+
+        get_docinfo(doctype="Note", name=self.target.name)
+        self.assertTrue(frappe.response.docinfo.dms_attachments["has_related_documents"])
+        api.unlink(revision.document, existing["name"])
+        get_docinfo(doctype="Note", name=self.target.name)
+        self.assertFalse((frappe.response.docinfo.get("dms_attachments") or {}).get("has_related_documents"))
+
+    def test_company_form_filter_returns_only_documents_linked_to_the_company_record(self):
+        from dinext_dms.catalog import list_documents, parse_related_records
+
+        linked = self._ingest(primary_doctype="Company", primary_name=COMPANY)
+        unlinked = self._ingest()
+        records = parse_related_records({"related_records": [{"doctype": "Company", "name": COMPANY, "exact": True}]})
+        results = list_documents(scope="related", related_records=records)["items"]
+        self.assertIn(linked.document, {row["document"] for row in results})
+        self.assertNotIn(unlinked.document, {row["document"] for row in results})
+
     def test_an_installed_custom_type_can_be_allowed(self):
         name = "DMS Link Target " + frappe.generate_hash(length=9)
         frappe.get_doc({

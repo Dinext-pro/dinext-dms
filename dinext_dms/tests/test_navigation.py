@@ -53,7 +53,7 @@ class TestNavigation(FrappeTestCase):
         from dinext_dms.document_fields import CURRENT_REVISION, FIELD_VERSION_RULES
         from dinext_dms.navigation import ATTACHMENT_PAGE, SETTINGS_WORKSPACE
         from dinext_dms.setup import configure
-        from dinext_dms.workflow_setup import DEFAULT_ACKNOWLEDGMENT
+        from dinext_dms.workflow_setup import INDEPENDENT_ACKNOWLEDGMENT
 
         frappe.set_user("Administrator")
         frappe.db.set_value("Workspace", "Documents", "title", "Our library")
@@ -69,7 +69,7 @@ class TestNavigation(FrappeTestCase):
         })
         shortcut = {"parent": workspace.name, "link_to": ATTACHMENT_PAGE}
         frappe.db.delete("Workspace Shortcut", shortcut)
-        frappe.db.set_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "is_active", 0)
+        frappe.db.set_value("Workflow", INDEPENDENT_ACKNOWLEDGMENT, "is_active", 0)
         state = next(row for row in frappe.get_meta(c.DOCUMENT, cached=False).states
                      if row.title == c.EFFECTIVE_STATUS)
         frappe.db.set_value("DocType State", state.name, "color", "Blue")
@@ -91,7 +91,7 @@ class TestNavigation(FrappeTestCase):
                 self.assertEqual(workspace.parent_page, "Accounting")
                 self.assertFalse(frappe.db.exists("Workspace Shortcut", shortcut))
                 self.assertEqual(frappe.parse_json(workspace.content), content)
-                self.assertEqual(frappe.db.get_value("Workflow", DEFAULT_ACKNOWLEDGMENT, "is_active"), 0)
+                self.assertEqual(frappe.db.get_value("Workflow", INDEPENDENT_ACKNOWLEDGMENT, "is_active"), 0)
                 self.assertEqual(
                     [row.color for row in frappe.get_meta(c.DOCUMENT, cached=False).states
                      if row.title == c.EFFECTIVE_STATUS], ["Blue"],

@@ -119,6 +119,24 @@ describe("DMS links without business form changes", () => {
 		cy.intercept("POST", "**/api/method/dinext_dms.api.link").as("reference");
 		cy.contains(".modal:visible button", /^Add Reference$/).click();
 		cy.wait("@reference").its("response.statusCode").should("eq", 200);
+
+		setTypes(["Project"]);
+		visitDesk("/app/note/" + encodeURIComponent(fixture.note));
+		const view = '.page-head:visible .inner-group-button[data-label="View"]';
+		cy.get(view + " > button").should("be.visible").click({ scrollBehavior: false });
+		cy.get(view + " [data-label='Documents']").should("be.visible").click({ scrollBehavior: false });
+		cy.location("pathname").should("eq", "/app/document-management-console");
+		cy.location("search").should((search) => {
+			const params = new URLSearchParams(search);
+			expect(params.get("target_doctype")).to.eq("Note");
+			expect(params.get("target_name")).to.eq(fixture.note);
+		});
+		cy.request({
+			url: "/api/method/dinext_dms.api.get_document",
+			qs: { document: fixture.document },
+		}).its("body.message").then(({ effective, working }) => {
+			cy.contains(".doc-title", (effective || working).title).should("be.visible");
+		});
 	});
 
 	it("shows the rules table in Document Management Settings", () => {
@@ -126,6 +144,9 @@ describe("DMS links without business form changes", () => {
 		const table = "[data-fieldname='custom_dinext_link_rules']";
 		cy.get(table).should("be.visible").and("contain.text", "Required Permission");
 		cy.get(table).should("contain.text", "Block if Submitted");
-		cy.get(table).contains("button", "Add Row").should("be.visible");
+		cy.get(table).contains("button", "Add Row").click();
+		cy.get(table).find(".grid-body .grid-row .btn-open-row").last().click();
+		cy.get(table).find(".grid-row-open [data-fieldname='company_field_path']").should("be.visible")
+			.and("contain.text", "Company Field Path");
 	});
 });

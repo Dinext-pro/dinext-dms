@@ -56,6 +56,10 @@ def vote_context():
 
 
 def lock_dependencies(doctype, name):
+    from dinext_dms import acknowledgment
+
+    if doctype == acknowledgment.DOCTYPE:
+        return acknowledgment.lock_dependencies(name)
     if doctype == c.REVISION:
         parent = frappe.db.get_value(c.REVISION, name, "document")
         if parent:
@@ -209,9 +213,10 @@ def validate_outcome_route(route):
         frappe.throw(_("Workflow {0} needs a reachable final state with the Approved outcome.").format(route.name))
 
 
-def _start_actions(route, probe):
-    probe.workflow_state = route.states[0].state
-    return [row for row in route.transitions if row.state == probe.workflow_state
+def _start_actions(route, probe, *, state_field="workflow_state"):
+    state = route.states[0].state
+    probe.set(state_field, state)
+    return [row for row in route.transitions if row.state == state
             and _matches_transition(row, probe, frappe.session.user)]
 
 
@@ -303,7 +308,7 @@ def _open_workflow_tasks(source, context, *, user=None, task_name=None):
     if not context.get("workflow"):
         return []
     filters = {
-        "reference_doctype": c.REVISION, "reference_name": source.name,
+        "reference_doctype": source.doctype, "reference_name": source.name,
         "status": "Working", "round_status": "Open", "workflow": context["workflow"],
         "workflow_state": context["state"], "source_created_at": source.creation,
     }
@@ -424,12 +429,18 @@ def _acknowledgment_rows(source, route, user, assigned, *, parent=None, include_
 def acknowledgment_actions(source, user, *, parent=None, task_name=None, include_start=False):
     """Intersect the current user's open Common assignments with the pinned route and live DMS access."""
     from dinext_common.workflow_approval.scenarios.service import get_context
+    from dinext_dms import acknowledgment
 
     context = get_context(source)
     if context["state_field"] != c.ACK_STATE or not context["workflow"]:
         return []
     route = frappe.get_cached_doc("Workflow", context["workflow"])
-    if not acknowledgment_workflow(route):
+    independent = acknowledgment.workflow_matches(route)
+    if not independent and not acknowledgment_workflow(route):
+        return []
+    if route.states and context["state"] == route.states[0].state and (
+        not include_start or (not independent and context["process_status"] != "Running")
+    ):
         return []
     tasks = _open_workflow_tasks(source, context, user=user, task_name=task_name)
     if not tasks:
@@ -439,6 +450,8 @@ def acknowledgment_actions(source, user, *, parent=None, task_name=None, include
         filters={"parenttype": "Workflow Task", "parentfield": "available_workflow_transitions", "parent": ("in", tasks)},
         pluck="transition_uuid",
     ))
+    if independent:
+        return acknowledgment.assigned_actions(source, route, user, assigned)
     return _acknowledgment_rows(source, route, user, assigned, parent=parent, include_start=include_start)
 
 
@@ -463,17 +476,27 @@ def validate_acknowledgment_choice(task, source, transition):
     # Common's pre-vote domain hook receives only the destination. Two distinct actions can share it.
     # At this hook Common still holds the source lock and rolls back a rejected personal decision.
     from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError
+    from dinext_dms import acknowledgment
 
-    if source.doctype != c.REVISION or source.docstatus != 1:
+    if source.doctype == acknowledgment.DOCTYPE:
+        route = frappe.get_cached_doc("Workflow", task.workflow)
+        allowed = acknowledgment.assigned_actions(source, route, task.approver, {transition.transition_uuid})
+    elif source.doctype == c.REVISION and source.docstatus == 1:
+        route = frappe.get_cached_doc("Workflow", task.workflow)
+        if not acknowledgment_workflow(route):
+            return
+        allowed = _acknowledgment_rows(source, route, task.approver, {transition.transition_uuid}, include_start=True)
+    else:
         return
-    route = frappe.get_cached_doc("Workflow", task.workflow)
-    if acknowledgment_workflow(route) and not _acknowledgment_rows(
-        source, route, task.approver, {transition.transition_uuid}, include_start=True,
-    ):
+    if not allowed:
         raise WorkflowDomainRollbackError(_("This acknowledgment action is not available."))
 
 
 def email_context(task, source):
+    from dinext_dms import acknowledgment
+
+    if source.doctype == acknowledgment.DOCTYPE:
+        return {"document_link": acknowledgment.console_link(source), "revision_number": source.revision_number}
     if source.doctype != c.REVISION:
         return {}
     return {
@@ -483,7 +506,11 @@ def email_context(task, source):
 
 
 def acknowledgment_email_permission(task, source, recipient):
-    if source.doctype != c.REVISION or not acknowledgment_workflow(frappe.get_cached_doc("Workflow", task.workflow)):
+    from dinext_dms import acknowledgment
+
+    if source.doctype != acknowledgment.DOCTYPE and (
+        source.doctype != c.REVISION or not acknowledgment_workflow(frappe.get_cached_doc("Workflow", task.workflow))
+    ):
         return None
     return bool(
         task.approver == recipient and task.reference_doctype == source.doctype and task.reference_name == source.name
@@ -494,16 +521,25 @@ def acknowledgment_email_permission(task, source, recipient):
 def acknowledgment_digest_item(task, source, recipient):
     if not acknowledgment_email_permission(task, source, recipient):
         return {}
+    from dinext_dms import acknowledgment
+
     query = urlencode({"document": source.document, "revision": source.name})
     return {
         "title": source.title,
         "document_number": source.document_number or "",
         "revision_number": source.revision_number,
-        "link": get_url(f"/app/document-management-console?{query}"),
+        "link": (
+            acknowledgment.console_link(source) if source.doctype == acknowledgment.DOCTYPE
+            else get_url(f"/app/document-management-console?{query}")
+        ),
     }
 
 
 def retain_history(doc, method=None):
+    from dinext_dms import acknowledgment
+
+    if doc.reference_doctype == acknowledgment.DOCTYPE and frappe.db.exists(acknowledgment.DOCTYPE, doc.reference_name):
+        frappe.throw(_("Keep Workflow history with the document acknowledgment."), frappe.PermissionError)
     if doc.reference_doctype == c.REVISION and frappe.db.get_value(
         c.REVISION, doc.reference_name, "sealed_at"
     ):

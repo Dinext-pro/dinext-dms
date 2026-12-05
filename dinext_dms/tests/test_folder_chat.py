@@ -7,6 +7,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from dinext_dms import chat, constants as c, semantic
 from dinext_dms.folders import manage_folder
+from dinext_dms.rag_config import ChatConfig
 from dinext_dms.tests.fixtures import READER, seed
 from dinext_dms.tests.test_native_features import make_revision, register
 
@@ -57,6 +58,18 @@ class TestFolderChat(FrappeTestCase):
         frappe.set_user(READER)
         with self.assertRaises(frappe.PermissionError):
             chat.get_session(session)
+
+    def test_text_retrieval_within_a_folder_excludes_matching_documents_outside_it(self):
+        matching = []
+        for folder in (self.child, ""):
+            revision = make_revision(field_values={"folder": folder}, content=b"Unique synthetic cobalt ledger")
+            frappe.db.set_value(c.VERSION, revision.source_version_id, "ocr_content", "Unique synthetic cobalt ledger")
+            register(revision)
+            matching.append(revision.name)
+        frappe.set_user(READER)
+        filters = semantic.parse_filters(self.filters)
+        chunks = semantic.retrieve_text("where is the cobalt ledger", filters, ChatConfig(chat_model="synthetic"))
+        self.assertEqual({chunk["revision"] for chunk in chunks}, {matching[0]})
 
     def test_direct_search_checks_the_current_folder_after_ranking(self):
         revision = make_revision(field_values={"folder": self.child})

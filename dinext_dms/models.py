@@ -297,6 +297,7 @@ class RequestReviewFormInput(SubmitRevisionFormInput):
 class TargetRecord(TypedDict):
     doctype: str
     name: str
+    exact: NotRequired[bool]
 
 
 class RelatedDocumentsFormInput(TypedDict):
@@ -334,6 +335,7 @@ class DeskAttachmentContext(TypedDict):
     can_attach: bool
     can_create: bool
     company: str | None
+    has_related_documents: bool
 
 
 class TargetPickerFilters(TypedDict, total=False):

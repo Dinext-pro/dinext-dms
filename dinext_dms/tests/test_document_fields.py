@@ -31,10 +31,12 @@ class TestDocumentFields(FrappeTestCase):
         self.assertNotIn("ocr_content", original["new_revision_fields"])
         self.assertIn("review_date", original["editable"])
         self.assertNotIn("review_date", original["new_revision_fields"])
-        updated = console.edit_document(document, self.v1.name, {
-            "description": "<p>Working revision description</p>", "ocr_content": "Corrected working text",
-        }, expected=original["stamp"])
+        with patch("dinext_dms.ingestion.get_max_file_size", return_value=1):
+            updated = console.edit_document(document, self.v1.name, {
+                "description": "<p>Working revision description</p>", "ocr_content": "Corrected working text",
+            }, expected=original["stamp"])
         self.assertNotEqual(updated["revision"], self.v1.name)
+        self.assertEqual(frappe.db.get_value(c.REVISION, updated["revision"], "source_version_id"), self.v1.source_version_id)
         working = console.get_revision_fields(document, updated["revision"])
         self.assertEqual(working["new_revision_fields"], [])
         self.assertEqual(console.get_revision_fields(document, self.v1.name)["new_revision_fields"], [])

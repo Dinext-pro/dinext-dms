@@ -563,6 +563,13 @@
     gap: var(--margin-xs);
 }
 
+[data-theme="light"] .paperless-app .keyword-badge.tag-colored {
+    color: var(--pc-text);
+    background: var(--pc-bg-card);
+    background: color-mix(in srgb, var(--tag-color) 18%, var(--pc-bg-card));
+    border-color: var(--tag-color);
+}
+
 .dms-reference-entry {
     gap: var(--margin-xs);
     margin-block: var(--margin-xs);

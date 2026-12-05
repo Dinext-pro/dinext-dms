@@ -9,6 +9,7 @@ from urllib.parse import quote
 import frappe
 from dinext_dms import is_enabled
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 from frappe.core.doctype.file.file import has_permission
 from frappe.utils.file_manager import get_content_hash
 from pypika.enums import Order
@@ -242,7 +243,7 @@ def candidates(source_doctype, filters=None, start=0) -> AttachmentCandidatesRes
 
             fmt = PurePath(file.file_name).suffix.lower()[1:]
             mapping = find_registration(file)
-            supported = fmt in _FORMATS and (file.file_size is None or 0 < file.file_size <= c.MAX_FILE_SIZE)
+            supported = fmt in _FORMATS and (file.file_size is None or 0 < file.file_size <= get_max_file_size())
             items.append(
                 {
                     "file": name,

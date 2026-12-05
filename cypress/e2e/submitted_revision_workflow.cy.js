@@ -18,6 +18,15 @@ function open(user, document, revision) {
 	cy.get(picker).should("have.value", revision);
 }
 
+function startAcknowledgment() {
+	cy.intercept("POST", "**/api/method/dinext_dms.acknowledgment.start").as("startAcknowledgment");
+	cy.get('.paperless-sidebar button[data-action="acknowledgment"]').should("be.visible").click();
+	return cy.wait("@startAcknowledgment").then(({ response }) => {
+		expect(response.statusCode).to.equal(200);
+		return response.body.message.name;
+	});
+}
+
 function action(label) {
 	button(label).click();
 	cy.wait("@vote").then(({ response }) => {
@@ -42,7 +51,7 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 			expect(response.body.message.state).to.equal("Submitted");
 		});
 		cy.get(`${picker} option:checked`).should("contain.text", "Submitted").and("contain.text", "Effective Revision");
-		action("Request Document Acknowledgment");
+		startAcknowledgment();
 		open(reviewers[0], directDocument, directRevision);
 		action("Acknowledge Document Revision");
 		open(reviewers[1], directDocument, directRevision);
@@ -88,20 +97,25 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		});
 	});
 
-	it("starts acknowledgment manually and chooses an assigned historical revision", () => {
-		const { document, v1, v2, title } = fixture();
+	it("keeps acknowledgment actionable on a superseded revision", () => {
+		const { ackDocument: document, ackV1: v1, ackV2: v2, ackTitle: title } = fixture();
 		open(reviewers[0], document, v1);
 		button("Acknowledge Document Revision").should("not.exist");
 		open(editor, document, v1);
-		action("Request Document Acknowledgment");
+		startAcknowledgment().as("originalAcknowledgment");
+		for (const reviewer of reviewers) {
+			open(reviewer, document, v2);
+			action("Approve");
+		}
+		cy.get(`${picker} option:checked`).should("contain.text", "Effective Revision");
 		open(editor, document, v2);
-		action("Request Document Acknowledgment");
+		startAcknowledgment();
 
 		loginDeskSession(reviewers[0]);
 		visitDesk(path);
 		cy.get('.paperless-toolbar button[aria-label="My Tasks"]').click();
 		cy.window().then((win) => win.frappe.call("dinext_dms.console.save_saved_view", {
-			view_name: `Legacy tasks ${v1}`,
+			view_name: `Acknowledgment tasks ${v1}`,
 			filters: JSON.stringify({ my_approvals: true, query: title }),
 		})).its("message.name").then((name) => {
 			visitDesk(path);
@@ -112,7 +126,14 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		cy.get(".modal:visible [data-fieldname='revision'] select").select(v1);
 		cy.contains(".modal:visible button", /^Open$/).click();
 		cy.get(picker).should("have.value", v1);
+		cy.get(`${picker} option:checked`).should("contain.text", "Superseded");
 		cy.location("search").should("include", `revision=${v1}`);
+		cy.get("@originalAcknowledgment").then((source) => {
+			visitDesk(`/app/dinext-document-acknowledgment/${source}`);
+		});
+		cy.location("pathname").should("eq", path);
+		cy.location("search").should("include", `revision=${v1}`);
+		cy.get(picker).should("have.value", v1);
 		action("Acknowledge Document Revision");
 		open(reviewers[1], document, v1);
 		action("Acknowledge Document Revision");

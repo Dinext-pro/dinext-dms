@@ -514,7 +514,7 @@
 		const busy = ref(false);
 		const trashMode = ref(false);
 		const semanticMode = ref(false);
-		const semanticAvailable = computed(() => filters.scope !== "working" && !filters.processing_errors
+		const semanticAvailable = computed(() => settings.value.semantic_available && filters.scope !== "working" && !filters.processing_errors
 			&& !filters.my_approvals && !trashMode.value);
 		const tools = frappe.dinext_dms.documentTools({
 			request, showDialog, settings: () => settings.value, documents: () => documents.value,
@@ -529,6 +529,7 @@
 			frappe.session.user, frappe.boot.user?.impersonated_by || null,
 		]);
 		let firstShow = true;
+		let displayedHistoryEntry;
 		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
@@ -536,8 +537,8 @@
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
-		let pendingRevisionSearch = null;
-		let openedSearchRevision = null;
+		let pendingExactSearch = null;
+		let openedExactSearch = null;
 		let restoringFilters = false;
 
 		// Restore rejected native filter inputs before their handlers can fetch the list.
@@ -553,7 +554,7 @@
 			++listRequest;
 			resetPaging();
 			selectDocument(null);
-			if (query !== previous[0]) pendingRevisionSearch = query.trim().toLowerCase();
+			if (query !== previous[0]) pendingExactSearch = query.trim().toLowerCase();
 		}, { flush: "sync" });
 
 		function listFilters() {
@@ -588,7 +589,7 @@
 		}
 
 		function blockFilters(folderUnavailable = false) {
-			if (openedSearchRevision || folderUnavailable) selectDocument(null);
+			if (openedExactSearch || folderUnavailable) selectDocument(null);
 			folders.clear();
 			folders.unavailable.value = folderUnavailable;
 			++listRequest;
@@ -657,7 +658,7 @@
 				total_documents.value = filters.folder_mode && !trashMode.value
 					? documents.value.filter(row => !row.is_folder).length : documents.value.length;
 				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
-					updateSearchSelection(query, selectionAtStart);
+					updateSearchSelection(query, selectionAtStart, result.exact_match);
 				}
 			} catch {
 				if (requestId !== listRequest) return;
@@ -682,19 +683,21 @@
 			if (nextOffset.value != null) return fetchDocuments(nextOffset.value);
 		}
 
-		function updateSearchSelection(query, selectionAtStart) {
+		function updateSearchSelection(query, selectionAtStart, exactMatch) {
 			if (editSession.value) return;
-			const match = documents.value.length === 1 ? documents.value[0] : null;
-			if (openedSearchRevision && match?.revision !== openedSearchRevision) selectDocument(null);
-			if (pendingRevisionSearch && pendingRevisionSearch === query.toLowerCase()
-				&& match?.revision?.toLowerCase() === pendingRevisionSearch && selectionAtStart === detailRequest) {
-				void selectDocument(match);
-				openedSearchRevision = match.revision;
+			const match = exactMatch && documents.value.length === 1 ? documents.value[0] : null;
+			const key = match ? JSON.stringify([match.name, match.revision]) : null;
+			if (openedExactSearch && key !== openedExactSearch) selectDocument(null);
+			if (match && pendingExactSearch === query.toLowerCase() && selectionAtStart === detailRequest) {
+				void selectDocument(match, match.revision, true);
+				openedExactSearch = key;
 			}
 		}
 
 		function openFolder(name, fromResult = false) {
 			if (!canLeaveEditor()) return;
+			const navigate = !filters.folder_mode || filters.folder !== name || Boolean(selected_doc.value);
+			if (navigate) saveHistoryEntry();
 			if (folders.unavailable.value) {
 				rememberView("");
 				viewName.value = "";
@@ -707,27 +710,29 @@
 				filters.search = "";
 				restoringFilters = false;
 			}
-			return changeFilters();
+			return changeFilters(navigate);
 		}
 
 		function toggleFolders() {
 			if (!canLeaveEditor()) return;
 			if (!filters.folder_mode) return openFolder("");
+			saveHistoryEntry();
 			folders.unavailable.value = false;
 			filters.folder_mode = false;
 			filters.folder = "";
-			return changeFilters();
+			return changeFilters(true);
 		}
 
-		function changeFilters() {
+		function changeFilters(navigate = false) {
 			if (folders.unavailable.value) return;
+			if (navigate) setDocumentUrl(null, null, null, true);
 			selectDocument(null);
 			blocked.value = false;
 			return fetchDocuments();
 		}
 
 		function relatedScope(records) {
-			return records.some(({ doctype }) => doctype !== "Company") ? "related" : "effective";
+			return records.some(({ doctype, exact }) => exact || doctype !== "Company") ? "related" : "effective";
 		}
 
 		function applyRelatedRecords(records) {
@@ -903,8 +908,8 @@
 		function showEdit() {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
-			pendingRevisionSearch = null;
-			openedSearchRevision = null;
+			pendingExactSearch = null;
+			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
 				workingRevision: detail.value?.working?.name,
@@ -1072,13 +1077,41 @@
 			}
 		}
 
-		function setDocumentUrl(name, revisionName, page) {
+		function consoleHistoryEntry() {
+			const entry = window.history.state?.dinextDmsConsole;
+			return entry?.session === lastViewCookie ? entry : null;
+		}
+
+		function saveHistoryEntry(path = window.location.href, push = false) {
+			const current = consoleHistoryEntry();
+			const entry = {
+				session: lastViewCookie,
+				sequence: current?.sequence ?? frappe.utils.get_random(16),
+				position: (current?.position ?? 0) + Number(push),
+				view: {
+					name: viewName.value,
+					filters: JSON.parse(JSON.stringify({
+						...activeFilters(),
+						sidebar_width: preferredSidebarWidth.value,
+					})),
+				},
+				semantic: semanticMode.value,
+			};
+			window.history[push ? "pushState" : "replaceState"](
+				{ ...window.history.state, dinextDmsConsole: entry }, "", path,
+			);
+			displayedHistoryEntry = entry;
+		}
+
+		function setDocumentUrl(name, revisionName, page, push = false) {
+			if (window.location.pathname !== documentUrl()) return;
 			const url = new URL(documentUrl(name, revisionName, page), window.location.origin);
 			if (!viewName.value) {
 				const records = filters.related_records;
 				if (records.length === 1) {
 					url.searchParams.set("target_doctype", records[0].doctype);
 					url.searchParams.set("target_name", records[0].name);
+					if (records[0].exact) url.searchParams.set("target_relation", "1");
 				} else if (records.length) {
 					url.searchParams.set("related_records", JSON.stringify(records));
 				}
@@ -1088,25 +1121,31 @@
 				if (filters.folder_mode && filters.folder) url.searchParams.set("folder", filters.folder);
 			}
 			const path = url.pathname + url.search;
-			if (window.location.pathname + window.location.search !== path) {
-				window.history.replaceState(window.history.state, "", path);
-			}
+			if (push || window.location.pathname + window.location.search !== path) saveHistoryEntry(path, push);
 		}
 
-		function selectDocument(document, revisionName = document?.revision) {
+		function selectDocument(document, revisionName = document?.revision, navigate = false) {
 			if (!canLeaveEditor()) return;
-			pendingRevisionSearch = null;
-			openedSearchRevision = null;
+			pendingExactSearch = null;
+			openedExactSearch = null;
 			if (document?.is_folder) return openFolder(document.folder_id, true);
 			if (trashMode.value && document) return tools.trashActions(document);
-			setDocumentUrl(document?.name, revisionName);
-			return loadDocument(document?.name, revisionName, document?.document_name);
+			const name = document?.name;
+			let push = false;
+			if (navigate) {
+				const address = new URLSearchParams(window.location.search);
+				const currentName = address.get("document") || address.get("Doc") || address.get("doc");
+				push = (name || null) !== currentName || Boolean(revisionName && revisionName !== address.get("revision"));
+				if (push) saveHistoryEntry();
+			}
+			setDocumentUrl(name, revisionName, undefined, push);
+			return loadDocument(name, revisionName, document?.document_name);
 		}
 
 		function selectAssignedRevision(document) {
 			if (!canLeaveEditor()) return;
 			const assigned = document.action_revisions;
-			const open = name => selectDocument(document, name);
+			const open = name => selectDocument(document, name, true);
 			if (assigned.length <= 1) return open(document.action_revision);
 			frappe.prompt([{
 				label: __("Revision"),
@@ -1334,8 +1373,10 @@
 				}
 				return [{ doctype: "", name: "" }];
 			}
-			return params.has("target_doctype") || params.has("target_name")
-				? [{ doctype: params.get("target_doctype") || "", name: params.get("target_name") || "" }] : [];
+			if (!params.has("target_doctype") && !params.has("target_name")) return [];
+			const record = { doctype: params.get("target_doctype") || "", name: params.get("target_name") || "" };
+			if (params.get("target_relation") === "1") record.exact = true;
+			return [record];
 		}
 
 		async function loadSettings() {
@@ -1349,19 +1390,32 @@
 		}
 
 		async function onShow() {
+			const entry = consoleHistoryEntry();
 			if (!canLeaveEditor()) {
-				setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
+				if (entry && displayedHistoryEntry?.sequence === entry.sequence) {
+					const offset = displayedHistoryEntry.position - entry.position;
+					if (offset) window.history.go(offset);
+				} else {
+					setDocumentUrl(editSession.value.document, editSession.value.revision, selected_doc.value?.search_page);
+				}
 				return;
 			}
-			pendingRevisionSearch = null;
-			openedSearchRevision = null;
+			displayedHistoryEntry = entry;
+			pendingExactSearch = null;
+			openedExactSearch = null;
 			trashMode.value = false;
 			const params = new URLSearchParams(window.location.search);
 			const name = params.get("document") || params.get("Doc") || params.get("doc");
 			const revisionName = params.get("revision");
 			const records = relatedRecordsFromUrl(params);
 			const filterLink = records.length || ["scope", "processing_errors", "query", "folder_mode", "folder"].some((key) => params.has(key));
-			if (filterLink) {
+			const restoreHistory = entry && (
+				!firstShow || performance.getEntriesByType("navigation")[0]?.type === "back_forward"
+			);
+			if (restoreHistory) {
+				setView(entry.view);
+				semanticMode.value = entry.semantic;
+			} else if (filterLink) {
 				const scope = params.get("scope") || relatedScope(records);
 				viewName.value = "";
 				restoringFilters = true;
@@ -1379,7 +1433,7 @@
 			const show = ++showRequest;
 			const configured = loadSettings();
 			const loadedViews = fetchViews();
-			if (firstShow && !filterLink && !params.has("create")) {
+			if (firstShow && !restoreHistory && !filterLink && !params.has("create")) {
 				const remembered = frappe.get_cookie(lastViewCookie);
 				if (remembered) {
 					const listVersion = listRequest;
@@ -1457,9 +1511,9 @@
 			sort_disabled: computed(() => trashMode.value || Boolean(semanticMode.value && semanticAvailable.value && filters.search.trim())),
 			show_search_help: () => frappe.msgprint({
 				title: __("Search documents"),
-				message: __("Enter a full revision ID to open that revision.") + " " + __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
+				message: __("Enter a full document or revision ID to open it. Use id: for exact lookup.") + " " + __('Use quotes for an exact phrase and a minus sign to exclude a word, for example "work plan" -archive.'),
 			}),
-			select_document: selectDocument,
+			select_document: document => selectDocument(document, document?.revision, true),
 			on_show: onShow,
 			hide_empty_state: computed(() => !!listError.value),
 			sidebar_class: "managed-sidebar",

@@ -1,12 +1,11 @@
 """Permission-filtered document and business record views."""
 
-import re
 
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce, Lower
 
-from dinext_dms import constants as c
+from dinext_dms import acknowledgment, constants as c
 from dinext_dms.access import (
     category_allowed,
     can_create_document,
@@ -21,7 +20,6 @@ from dinext_dms.access import (
     require_revision,
     revision_allowed,
     roles,
-    target_company,
 )
 from dinext_dms.approvals import draft_lifecycle_actions
 from dinext_dms.console_models import CatalogOptionsResponse, ManagedDocumentResponse, RevisionCatalogResponse
@@ -31,7 +29,6 @@ from dinext_dms.models import RevisionSummary, TargetRecord
 from dinext_dms.revisions import can_discard_revision, display_state, was_published
 from dinext_dms.target_records import target_creation
 
-DOCUMENT_ID = re.compile(r"DOC-[0-9]{4}-[0-9]{4,}", re.IGNORECASE | re.ASCII)
 SCOPES = {"effective", "working", "archive", "processing_errors", "related"}
 
 PAGE_SIZE = 25
@@ -60,9 +57,20 @@ def revision_view(revision) -> RevisionSummary:
         "publication_status": revision.get("publication_status"),
         "effective_date": revision.get("effective_date"),
         "superseded_by": revision.get("superseded_by"),
-        "acknowledgment_state": revision.get(c.ACK_STATE),
+        "acknowledgment_state": (
+            frappe.db.get_value(acknowledgment.DOCTYPE, {"revision": revision.name}, c.ACK_STATE)
+            or revision.get(c.ACK_STATE)
+        ),
         "sealed_at": revision.sealed_at,
     }
+
+
+def readable_revisions(parent, user):
+    names = frappe.get_all(c.REVISION, filters={"document": parent.name}, pluck="name", order_by="revision_number desc")
+    for name in names:
+        item = read_catalog_record(c.REVISION, name)
+        if revision_allowed(item, user, parent=parent):
+            yield item
 
 
 def detail(name) -> ManagedDocumentResponse:
@@ -72,17 +80,13 @@ def detail(name) -> ManagedDocumentResponse:
     history = []
     working = None
     effective = None
-    for row in frappe.get_all(
-        c.REVISION, filters={"document": name}, pluck="name", order_by="revision_number desc"
-    ):
-        item = read_catalog_record(c.REVISION, row)
-        if not revision_allowed(item, user, parent=parent):
-            continue
+    for item in readable_revisions(parent, user):
         summary = revision_view(item)
         history.append(summary)
-        if row == parent.get(c.EFFECTIVE):
+        if item.name == parent.get(c.EFFECTIVE):
             effective = summary
-        if row == parent.get(c.WORKING):
+            summary.update(acknowledgment.start_options(parent, item))
+        if item.name == parent.get(c.WORKING):
             working = summary
             summary.update(draft_lifecycle_actions(parent, item))
             summary["can_discard"] = can_discard_revision(item) and document_allowed(parent, user, "edit")
@@ -138,7 +142,7 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
     require_document(parent, "edit")
     target = check_target(target_doctype, target_name, user=frappe.session.user)
-    if not target or target_company(target) not in (None, parent.get(c.COMPANY)):
+    if not target:
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
     if relation not in {"Related", "Evidence"} or (relation == "Evidence" and not revision):
         frappe.throw(_("Evidence must refer to a specific revision."))
@@ -151,20 +155,20 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         require_revision(pinned, parent=parent)
         if relation == "Evidence" and not was_published(pinned):
             frappe.throw(_("Evidence must refer to a published revision."))
-    return insert_reference(document, target, revision, relation, check_rule=True)
+    return insert_reference(document, target, revision, relation, check_rule=True, company=parent.get(c.COMPANY))
 
 
 def target_identity(target):
     return {"target_doctype": target.doctype, "target_name": target.name, "target_creation": target_creation(target)}
 
 
-def insert_reference(document, target, revision=None, relation="Related", *, check_rule=False):
+def insert_reference(document, target, revision=None, relation="Related", *, check_rule=False, company=None):
     identity = target_identity(target)
     key = fingerprint([document, target.doctype, target.name, str(identity["target_creation"]), revision, relation])
     if previous := frappe.db.get_value(c.REFERENCE, {"reference_key": key}, "name"):
         return previous
     if check_rule and not check_link_target(
-        target.doctype, target.name, user=frappe.session.user, creation=identity["target_creation"],
+        target.doctype, target.name, user=frappe.session.user, creation=identity["target_creation"], company=company,
     ):
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
     return frappe.get_doc({
@@ -229,7 +233,7 @@ def primary_documents(target):
 def matching_references(doctype, name):
     from frappe.desk.form.load import get_attachments
 
-    from dinext_dms.desk_attachments import file_context_links
+    from dinext_dms.desk_attachments import file_context_links, native_document_links
 
     user = frappe.session.user
     target = check_target(doctype, name, user=user)
@@ -246,6 +250,8 @@ def matching_references(doctype, name):
         add(row.document, row.revision)
     for document in primary_documents(target):
         add(document, None)
+    for document, revision in native_document_links(target, user, include_standalone=False):
+        add(document, revision)
     for _file, document, revision in file_context_links(target, get_attachments(doctype, name), user):
         add(document, revision)
     return references
@@ -271,13 +277,16 @@ def parse_related_records(filters) -> list[TargetRecord]:
         doctype, name = row.get("doctype"), row.get("name")
         if any(not isinstance(value, str) or not value or len(value) > 140 for value in (doctype, name)):
             frappe.throw(_("Invalid document filters."))
-        records[doctype, name] = {"doctype": doctype, "name": name}
+        exact = row.get("exact", False)
+        if not isinstance(exact, bool):
+            frappe.throw(_("Invalid document filters."))
+        records[doctype, name] = {"doctype": doctype, "name": name, **({"exact": True} if exact else {})}
     return list(records.values())
 
 
 def related_records_allowed(records, user):
     return all(
-        company_allowed(row["name"], user) if row["doctype"] == "Company"
+        company_allowed(row["name"], user) if row["doctype"] == "Company" and not row.get("exact")
         else check_target(row["doctype"], row["name"], user=user) is not None
         for row in records
     )
@@ -298,7 +307,7 @@ def related_constraints(records):
     groups = {}
     for row in records:
         doctype, name = row["doctype"], row["name"]
-        if doctype == "Company":
+        if doctype == "Company" and not row.get("exact"):
             if not company_allowed(name, frappe.session.user):
                 frappe.throw(_("You do not have access to this context."), frappe.PermissionError)
             companies.append(name)
@@ -329,6 +338,14 @@ def personal_revision_transitions(reference_names):
     for start in range(0, len(names), MAX_BULK_DOCUMENTS):
         batch = names[start:start + MAX_BULK_DOCUMENTS]
         transitions.update(get_my_source_transitions(c.REVISION, batch))
+        notices = {
+            row.name: row.revision for row in frappe.get_all(
+                acknowledgment.DOCTYPE, filters={"revision": ("in", batch)}, fields=["name", "revision"],
+            )
+        }
+        if notices:
+            for source, actions in get_my_source_transitions(acknowledgment.DOCTYPE, list(notices)).items():
+                transitions.setdefault(notices[source], []).extend(actions)
     return transitions
 
 
@@ -339,10 +356,10 @@ def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=Fa
     workflow = target.get("workflow") or transition.get("workflow")
     if workflow:
         route = frappe.get_cached_doc("Workflow", workflow)
-        if acknowledgment_workflow(route):
+        if acknowledgment_workflow(route) or acknowledgment.workflow_matches(route):
             if not target.get("name") or not target.get("task_name"):
                 return False
-            source = read_catalog_record(c.REVISION, target["name"])
+            source = read_catalog_record(route.document_type, target["name"])
             return any(
                 row.custom_transition_uuid == transition.get("transition_uuid")
                 for row in acknowledgment_actions(source, frappe.session.user, task_name=target["task_name"],
@@ -370,14 +387,30 @@ def _personal_approval_revisions(reference_names=None):
 
     user_roles = roles(frappe.session.user)
     if reference_names is None:
-        tasks = get_personal_queue({"reference_doctype": c.REVISION}, include_transitions=True)
-        assignments = ((task.reference_name, [dict(row, workflow=task.workflow) for row in task.available_transitions])
-                       for task in tasks)
+        revisions = get_personal_queue({"reference_doctype": c.REVISION}, include_transitions=True)
+        acknowledgments = get_personal_queue({"reference_doctype": acknowledgment.DOCTYPE}, include_transitions=True)
+        notices = _acknowledgment_revisions([task.reference_name for task in acknowledgments])
+        tasks = [
+            *((task.reference_name, task) for task in revisions),
+            *((notices[task.reference_name], task) for task in acknowledgments if task.reference_name in notices),
+        ]
+        assignments = ((name, [dict(row, workflow=task.workflow) for row in task.available_transitions])
+                       for name, task in tasks)
     else:
         assignments = personal_revision_transitions(sorted(reference_names)).items()
     return {
         name for name, actions in assignments
         if any(can_take_sidebar_action(action, user_roles) for action in actions)
+    }
+
+
+def _acknowledgment_revisions(names):
+    if not names:
+        return {}
+    return {
+        row.name: row.revision for row in frappe.get_all(
+            acknowledgment.DOCTYPE, filters={"name": ("in", names)}, fields=["name", "revision"],
+        )
     }
 
 
@@ -389,18 +422,23 @@ def _matching_approval_revisions(query):
     # source permission and available transitions before anything enters the list.
     user = frappe.session.user
     tasks = frappe.get_all(
-        "Workflow Task", filters={"reference_doctype": c.REVISION, "approver": user,
-                                  "status": "Working", "round_status": "Open"},
-        pluck="reference_name",
+        "Workflow Task", filters={"reference_doctype": ("in", (c.REVISION, acknowledgment.DOCTYPE)),
+                                  "approver": user, "status": "Working", "round_status": "Open"},
+        fields=["reference_doctype", "reference_name"],
     )
-    task_revisions = {name for name in tasks if name}
+    notices = _acknowledgment_revisions([
+        task.reference_name for task in tasks if task.reference_doctype == acknowledgment.DOCTYPE
+    ])
+    assignments = [
+        task.reference_name if task.reference_doctype == c.REVISION else notices.get(task.reference_name)
+        for task in tasks
+    ]
+    task_revisions = {name for name in assignments if name}
     if not task_revisions:
         return set()
-    filters = {"name": ("in", sorted(task_revisions))}
-    if DOCUMENT_ID.fullmatch(query):
-        filters["document"] = query.upper()
-    revisions = frappe.get_all(c.REVISION, filters=filters, fields=["name", "document"])
-    if "document" not in filters:
+    revisions = frappe.get_all(c.REVISION, filters={"name": ("in", sorted(task_revisions))},
+                                fields=["name", "document"])
+    if revisions:
         matcher = TextQuery(query)
         include_content = can_read_ocr(user)
         matches = set()
@@ -414,7 +452,7 @@ def _matching_approval_revisions(query):
         documents = {row.document for row in revisions if row.name in matches}
         revisions = [row for row in revisions if row.document in documents]
     names = {row.name for row in revisions}
-    if sum(name in names for name in tasks) > len(names):
+    if sum(name in names for name in assignments) > len(names):
         # The scoped API resolves single-task sources. Concurrent processes
         # still use the queue's individual task transitions.
         return None
@@ -428,13 +466,19 @@ def add_page_actions(items, parents):
     user = frappe.session.user
     task = frappe.qb.DocType("Workflow Task")
     revision = frappe.qb.DocType(c.REVISION)
-    open_tasks = frappe.qb.from_(task).select(task.reference_name).where(
-        (task.reference_doctype == c.REVISION) & (task.approver == user)
-        & (task.status == "Working") & (task.round_status == "Open")
+    notice = frappe.qb.DocType(acknowledgment.DOCTYPE)
+    assigned = (task.approver == user) & (task.status == "Working") & (task.round_status == "Open")
+    open_revision_tasks = frappe.qb.from_(task).select(task.reference_name).where(
+        (task.reference_doctype == c.REVISION) & assigned
+    )
+    open_acknowledgment_revisions = (
+        frappe.qb.from_(notice).join(task).on(task.reference_name == notice.name).select(notice.revision)
+        .where((task.reference_doctype == acknowledgment.DOCTYPE) & assigned)
     )
     candidates = (
         frappe.qb.from_(revision).select(revision.name, revision.document, revision.revision_number)
-        .where(revision.document.isin(list(parents)) & revision.name.isin(open_tasks))
+        .where(revision.document.isin(list(parents)))
+        .where(revision.name.isin(open_revision_tasks) | revision.name.isin(open_acknowledgment_revisions))
         .orderby(revision.revision_number, order=frappe.qb.desc).orderby(revision.name).run(as_dict=True)
     )
     assigned = _personal_approval_revisions({row.name for row in candidates})
@@ -515,6 +559,28 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
     return candidates.run()
 
 
+def split_identifier_query(query):
+    explicit = query[:3].casefold() == "id:"
+    return explicit, query[3:].strip() if explicit else query
+
+
+def identifier_record(doctype, query):
+    name = frappe.db.get_value(doctype, query, "name") if query else None
+    if name and name.casefold() == query.casefold():
+        try:
+            return read_catalog_record(doctype, name)
+        except frappe.DoesNotExistError:
+            frappe.clear_last_message()
+    return None
+
+
+def readable_document_identifier(query, user):
+    if document := identifier_record(c.DOCUMENT, query):
+        if document_allowed(document, user) and next(readable_revisions(document, user), None):
+            return document.name
+    return None
+
+
 def matches_tags(document, selected_tags):
     return not selected_tags or any(row.tag in selected_tags for row in document.get(c.TAGS_FIELD) or ())
 
@@ -537,6 +603,7 @@ def list_documents(
     categories=(),
     tags=(),
     exact_revision=None,
+    exact_document=None,
     page_size=None,
     scan_start=None,
     physical_folders=None,
@@ -574,12 +641,23 @@ def list_documents(
     if document_names is not None and not document_names:
         return {"items": [], "next": None}
     needle = "" if exact_revision else str(query or "").strip()[:180]
+    if exact_document is None and needle:
+        explicit, text = split_identifier_query(needle)
+        exact_document = readable_document_identifier(text, user)
+        if explicit and not exact_document:
+            return {"items": [], "next": None}
+    if exact_document:
+        needle = ""
+        if document_names is not None and exact_document not in document_names:
+            return {"items": [], "next": None}
     pending = None
     assigned_by_document = {}
     if my_approvals:
         scope_names = None
         if exact_revision:
             scope_names = {exact_revision.name}
+        elif exact_document:
+            scope_names = set(frappe.get_all(c.REVISION, filters={"document": exact_document}, pluck="name"))
         elif needle:
             scope_names = _matching_approval_revisions(needle)
         pending = _personal_approval_revisions(scope_names)
@@ -594,12 +672,10 @@ def list_documents(
         if not document_names:
             return {"items": [], "next": None}
 
-    if DOCUMENT_ID.fullmatch(needle):
-        name = needle.upper()
-        if document_names is not None and name not in document_names:
+    if exact_document:
+        if document_names is not None and exact_document not in document_names:
             return {"items": [], "next": None}
-        filters["name"] = name
-        needle = ""
+        filters["name"] = exact_document
     elif document_names is not None:
         filters["name"] = ("in", sorted(document_names))
 

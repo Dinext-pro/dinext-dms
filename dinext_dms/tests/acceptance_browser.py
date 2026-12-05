@@ -11,11 +11,12 @@ from document_management.frappe_document_management.page.document_management_con
 )
 
 from dinext_dms import approvals, constants as c
+from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
-    acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment,
+    acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
     seed_document_metadata_scenarios, seed_workflow_diagram_scenario,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
@@ -47,8 +48,15 @@ def seed_layout_fixtures(project):
         operation_id=frappe.generate_hash(), **source,
     )
     submit_revision(text.name, frappe.generate_hash())
+    tags = []
+    for label, color in (("A", "#744d70"), ("B", "#5e64ff"), ("C", "#e2e8f0")):
+        tag = frappe.get_doc({
+            "doctype": "Document Tag", "tag_name": f"Contrast {label} {token}", "color": color,
+        }).insert(ignore_permissions=True)
+        tags.append(tag.name)
+    update_tags(text.document, add=tags)
     return {
-        "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name},
+        "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name, "tags": tags},
         "dmsSearchToolbar": {"document": effective.document, "title": pdf_title},
         "dmsSidebarHeader": {"effective": effective.name, "working": working.name},
     }
@@ -109,7 +117,8 @@ def main():
         layout = seed_layout_fixtures(project)
         frappe.set_user("Administrator")
         frappe.db.commit()
-        acknowledgment = seed_configured_acknowledgment()
+        acknowledgment = seed_configured_acknowledgment(publish_successor=True)
+        custom_form = seed_custom_form_target(layout["dmsSearchToolbar"]["document"])
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
         frappe.set_user("Administrator")
@@ -121,6 +130,7 @@ def main():
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
         data.update(layout)
+        data["dmsCustomTarget"] = custom_form
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
                     dmsProviders={"native": {"document": native["docname"], "title": native_title},

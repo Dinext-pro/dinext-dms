@@ -5,6 +5,7 @@ from pathlib import Path
 
 import frappe
 from frappe import _
+from frappe.core.api.file import get_max_file_size
 from frappe.core.doctype.file.file import has_permission
 
 from dinext_dms import constants as c
@@ -47,7 +48,7 @@ def read_local_attachment(file):
     if not path.is_relative_to(root) or not path.is_file():
         raise frappe.ValidationError(_("The original must be a local attachment."))
     with path.open("rb") as source:
-        return source.read(c.MAX_FILE_SIZE + 1)
+        return source.read(get_max_file_size() + 1)
 
 
 def source_key(file):

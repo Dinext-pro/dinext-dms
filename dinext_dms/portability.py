@@ -13,7 +13,11 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 import frappe
 from frappe import _
+from frappe.core.api.file import get_max_extract_size, get_max_file_size
+from frappe.sessions import get_expiry_in_seconds
+from frappe.utils import cint
 from werkzeug.wrappers import Response
+from werkzeug.wsgi import FileWrapper
 
 from document_management.frappe_document_management.utils import archive_portability as archive
 from dinext_dms import constants as c
@@ -22,12 +26,9 @@ from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ingest, resolve_destination, validate_upload, validated_operation
 from dinext_dms.lifecycle import document_dates
 from dinext_dms.revisions import read_original
-from dinext_dms.storage import read_blob, version_for
+from dinext_dms.storage import MAX_PREVIEW_SIZE, read_blob, version_for
 
 
-_MAX_TOTAL = 128 * 1024 * 1024
-_MAX_VERSIONS = 100
-_LIFETIME = 3600
 _KEY = re.compile(r"[0-9a-f]{32}")
 
 
@@ -56,6 +57,33 @@ def _package_root():
     return Path(frappe.get_site_path("private", "dinext_dms_packages"))
 
 
+def max_import_size():
+    return min(get_max_file_size(), archive.MAX_ARCHIVE_SIZE)
+
+
+def _max_extracted_size():
+    return min(get_max_extract_size(), archive.MAX_UNCOMPRESSED_SIZE)
+
+
+def _import_session():
+    sid = frappe.session.get("sid")
+    if not sid or sid in ("Guest", frappe.session.user):
+        _denied()
+    return fingerprint(sid)
+
+
+def _package_expiry(path, meta):
+    if meta["kind"] == "export":
+        hours = cint(frappe.get_cached_value(c.SETTINGS, c.SETTINGS, "export_retention_hours"))
+        if hours <= 0:
+            return None
+        created = meta.get("created_at")
+        if type(created) is not int:
+            created = int(path.stat().st_mtime)
+        return created + hours * 3600
+    return meta["expires_at"]
+
+
 @contextmanager
 def _new_package(kind):
     root = _package_root()
@@ -63,7 +91,10 @@ def _new_package(kind):
     key = uuid4().hex
     path = root / (key + ".zip")
     sidecar = path.with_suffix(".json")
-    meta = {"kind": kind, "owner": _actor(), "expires_at": int(time.time()) + _LIFETIME}
+    meta = {"kind": kind, "owner": _actor(), "created_at": int(time.time())}
+    if kind == "import":
+        meta["session"] = _import_session()
+        meta["expires_at"] = meta["created_at"] + get_expiry_in_seconds()
     try:
         path.touch(mode=0o600, exist_ok=False)
         yield key, path, meta
@@ -83,36 +114,46 @@ def _get_package(key, kind):
         meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         _denied()
-    if meta["owner"] != _actor() or meta["kind"] != kind or time.time() >= meta["expires_at"] or not path.is_file():
+    if not isinstance(meta, dict) or meta.get("owner") != _actor() or meta.get("kind") != kind or not path.is_file():
+        _denied()
+    try:
+        expires = _package_expiry(path, meta)
+    except (FileNotFoundError, KeyError):
+        _denied()
+    if not (kind == "export" and expires is None) and (type(expires) is not int or time.time() >= expires):
+        _denied()
+    if kind == "import" and meta.get("session") != _import_session():
         _denied()
     return path, meta
 
 
 def cleanup_expired_packages():
     root = _package_root()
-    cutoff = time.time() - _LIFETIME
+    now = time.time()
+    cutoff = now - get_expiry_in_seconds()
     for path in root.glob("*.zip"):
         if not _KEY.fullmatch(path.stem):
             continue
         try:
-            expires = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["expires_at"]
-        except (FileNotFoundError, ValueError, KeyError):
+            meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            expires = _package_expiry(path, meta)
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
             if not path.exists() or path.stat().st_mtime > cutoff:
                 continue
         else:
-            if expires > time.time():
+            if (meta["kind"] == "export" and expires is None) or (type(expires) is int and expires > now):
                 continue
         path.with_suffix(".json").unlink(missing_ok=True)
         path.unlink(missing_ok=True)
 
 
-def _list(value):
+def _list(value, limit=archive.MAX_ARCHIVE_MEMBERS):
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             _invalid()
-    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_VERSIONS:
+    if not isinstance(value, list) or not 1 <= len(value) <= limit:
         _invalid()
     return value
 
@@ -139,18 +180,18 @@ def _unique(value):
 def _inspect(zf):
     """Expose only importable metadata and verify even the unselected members."""
     infos = zf.infolist()
-    if len(infos) > 2 * _MAX_VERSIONS + 1 or sum(i.file_size for i in infos) > _MAX_TOTAL:
+    if len(infos) > archive.MAX_ARCHIVE_MEMBERS or sum(i.file_size for i in infos) > _max_extracted_size():
         _invalid()
     if any(i.compress_type not in (0, ZIP_DEFLATED) or (i.external_attr >> 28) == 10 for i in infos):
         _invalid()
     if len({_unique(i.filename) for i in infos}) != len(infos):
         _invalid()
     manifest = archive.read_archive_manifest(zf)
-    documents = _list(manifest.get("documents"))
+    documents = _list(manifest.get("documents"), archive.MAX_DOCUMENTS)
     paths = {"manifest.json"}
     result = []
     source_names = set()
-    total_versions = 0
+    upload_limit = get_max_file_size()
     for entry in documents:
         if not isinstance(entry, dict) or not isinstance(entry.get("metadata"), dict):
             _invalid()
@@ -164,8 +205,7 @@ def _inspect(zf):
         versions = []
         numbers = set()
         for item in _list(entry.get("versions")):
-            total_versions += 1
-            if total_versions > _MAX_VERSIONS or not isinstance(item, dict):
+            if not isinstance(item, dict):
                 _invalid()
             number = item.get("version_number")
             if type(number) is int:
@@ -182,7 +222,7 @@ def _inspect(zf):
                     _invalid()
                 filename = _component(member.get("filename"), 180)
                 expected = f"documents/{source}/{number}/{kind}/{filename}"
-                limit = c.MAX_FILE_SIZE if kind == "original" else 100 * 1024 * 1024
+                limit = upload_limit if kind == "original" else MAX_PREVIEW_SIZE
                 if (
                     expected != member.get("path") or expected in paths
                     or type(member.get("size")) is not int or not 0 < member["size"] <= limit
@@ -217,8 +257,9 @@ def _open_archive(path):
         raise frappe.ValidationError(_("The document archive is damaged or unsupported.")) from error
 
 
-def _expires(meta):
-    return datetime.fromtimestamp(meta["expires_at"], timezone.utc).isoformat()
+def _expires(path, meta):
+    expires = _package_expiry(path, meta)
+    return datetime.fromtimestamp(expires, timezone.utc).isoformat() if expires is not None else None
 
 
 @frappe.whitelist(methods=["POST"])
@@ -227,17 +268,18 @@ def preview_import():
     upload = frappe.request.files.get("file")
     if upload is None:
         _invalid()
+    limit = max_import_size()
     with _new_package("import") as (key, path, meta):
         size = 0
         with path.open("wb") as target:
             while chunk := upload.stream.read(1024 * 1024):
                 size += len(chunk)
-                if size > c.MAX_ZIP_SIZE:
+                if size > limit:
                     _invalid()
                 target.write(chunk)
         with _open_archive(path) as zf:
             documents = _inspect(zf)
-    return {"package_id": key, "expires_at": _expires(meta), "documents": documents}
+    return {"package_id": key, "expires_at": _expires(path, meta), "documents": documents}
 
 
 def _export_source(document, revision=None):
@@ -267,6 +309,7 @@ def _export_projection(parent, revision):
 
 
 def _export_versions(zf, rows, previews):
+    limit = archive.MAX_UNCOMPRESSED_SIZE
     documents = {}
     pins = []
     seen = set()
@@ -290,7 +333,7 @@ def _export_versions(zf, rows, previews):
         filename = _component(filename, 180)
         version = {"version_number": number, "release_date": str(revision.sealed_at)[:10], "title": revision.title}
         size += len(content)
-        if size > _MAX_TOTAL:
+        if size > limit:
             _invalid()
         if projection["fields"]:
             version["document_fields"] = projection["fields"]
@@ -305,7 +348,7 @@ def _export_versions(zf, rows, previews):
                 preview = None
             if preview:
                 size += len(preview)
-                if size > _MAX_TOTAL or not preview.startswith(b"%PDF-"):
+                if size > limit or not preview.startswith(b"%PDF-"):
                     _invalid()
                 version["preview"] = archive.write_archive_member(
                     zf, source, number, "preview", Path(filename).stem + ".pdf", preview
@@ -321,7 +364,9 @@ def _export_versions(zf, rows, previews):
         "documents": list(documents.values()),
     }
     data = json.dumps(manifest, ensure_ascii=False).encode()
-    if size + len(data) > _MAX_TOTAL:
+    if size + len(data) > limit or len(zf.filelist) + 1 > archive.MAX_ARCHIVE_MEMBERS:
+        _invalid()
+    if len(documents) > archive.MAX_DOCUMENTS:
         _invalid()
     zf.writestr("manifest.json", data)
     return pins
@@ -336,9 +381,9 @@ def export_package(selection, include_previews=0):
         with ZipFile(path, "w", ZIP_DEFLATED) as zf:
             meta["field_projection_version"] = 2
             meta["revisions"] = _export_versions(zf, rows, include_previews in (1, "1"))
-        if path.stat().st_size > c.MAX_ZIP_SIZE:
+        if path.stat().st_size > archive.MAX_ARCHIVE_SIZE:
             frappe.throw(_("The generated document archive is too large."))
-    return {"package_id": key, "expires_at": _expires(meta),
+    return {"package_id": key, "expires_at": _expires(path, meta),
             "download_url": "/api/method/dinext_dms.portability.download_package?package_id=" + key}
 
 
@@ -361,7 +406,7 @@ def download_package(package_id):
             or fingerprint(_export_projection(parent, record)) != fields_fingerprint
         ):
             _denied()
-    response = Response(path.read_bytes(), content_type="application/zip")
+    response = Response(FileWrapper(path.open("rb")), content_type="application/zip")
     response.headers["Content-Disposition"] = 'attachment; filename="document-archive.zip"'
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"

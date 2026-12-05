@@ -14,10 +14,12 @@ after_migrate = "dinext_dms.setup.configure"
 
 has_permission = {
     "Dinext Document Revision": "dinext_dms.access.revision_permission",
+    "Dinext Document Acknowledgment": "dinext_dms.acknowledgment.has_permission",
     "Document Share Link": "dinext_dms.sharing.share_link_permission",
 }
 permission_query_conditions = {
     "Dinext Document Revision": "dinext_dms.access.revision_query",
+    "Dinext Document Acknowledgment": "dinext_dms.acknowledgment.permission_query",
     "Document Share Link": "dinext_dms.sharing.share_link_query",
     "User Group Member": "dinext_dms.approver_selection.member_query",
 }
@@ -33,6 +35,7 @@ document_management_disable_standalone_ai = True
 document_management_excluded_index_doctypes = [
     "Dinext Document", "Dinext Document Revision", "Dinext Document Version", "Dinext Document Tag",
     "Dinext Document Reference", "Dinext Chat Session", "Dinext Chat Message", "Dinext DMS Link Rule",
+    "Dinext Document Acknowledgment",
 ]
 document_management_archive_checks = ["dinext_dms.integrity.check_managed_archive"]
 document_management_folder_ingestion = "dinext_dms.lifecycle.ingest_folder_file"
@@ -44,6 +47,7 @@ workflow_approval_domain_handlers = {
         "validate_vote": "dinext_dms.approvals.validate_vote",
         "vote_context": "dinext_dms.approvals.vote_context",
     },
+    "Dinext Document Acknowledgment": {"validate_vote": "dinext_dms.acknowledgment.validate_vote"},
 }
 workflow_approval_fingerprint_excluded_fields = [
     {
@@ -59,6 +63,7 @@ workflow_approval_fingerprint_excluded_fields = [
 ]
 workflow_approval_vote_completed = ["dinext_dms.approvals.validate_acknowledgment_choice"]
 workflow_approval_email_context = ["dinext_dms.approvals.email_context"]
+workflow_approval_email_dependencies = ["dinext_dms.acknowledgment.email_dependencies"]
 workflow_approval_email_permission = ["dinext_dms.approvals.acknowledgment_email_permission"]
 workflow_approval_scoped_digest_item = ["dinext_dms.approvals.acknowledgment_digest_item"]
 doc_events = {
@@ -77,6 +82,8 @@ doc_events["Document Management Settings"] = {
         "dinext_dms.document_fields.validate_version_settings",
     ],
 }
+for _metadata_doctype in ("Custom Field", "Property Setter", "DocType"):
+    doc_events[_metadata_doctype] = {"validate": "dinext_dms.document_fields.validate_field_metadata"}
 doc_events["Document"] = {
     "validate": ["dinext_dms.link_rules.validate_native_context", "dinext_dms.folders.guard_document_folder"],
     "before_change": "dinext_dms.folders.guard_document_folder",
@@ -109,9 +116,9 @@ for _version_type in ("Document Version", "Dinext Document Version"):
 doctype_js = {
     "Document Category": "public/js/document_category.js",
     "Document Management Settings": "public/js/document_management_settings.js",
-    **dict.fromkeys(("Project", "Project Portfolio", "Task", "Issue"), "public/js/related_documents.js"),
 }
 doctype_list_js = {"Document": "public/js/document_list.js"}
+override_doctype_class = {"Customize Form": "dinext_dms.document_fields.DinextCustomizeForm"}
 
 page_js = {
     "document-management-console": "public/js/document_console.js",
@@ -126,6 +133,8 @@ app_include_js = [
 app_include_css = ["/assets/dinext_dms/css/desk_attachments.css"]
 override_whitelisted_methods = {
     "frappe.desk.form.load.getdoctype": "dinext_dms.document_desk.getdoctype",
+    "document_management.frappe_document_management.doctype.document_management_settings.document_management_settings.check_system_health":
+        "dinext_dms.rag_config.check_system_health",
     "frappe.desk.form.load.getdoc": "dinext_dms.document_desk.getdoc",
     "frappe.desk.form.load.get_docinfo": "dinext_dms.document_desk.get_docinfo",
     "document_management.frappe_document_management.utils.file_crypto.enqueue_encrypt_existing_documents":

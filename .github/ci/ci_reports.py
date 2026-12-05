@@ -24,10 +24,13 @@ REQUIRED_CASE_SUITES = {
 BROWSER = {
     "Installed Document providers": "installed_providers",
     **REQUIRED_CASE_SUITES,
+    "Document tags in the DMS console": "grid_thumbnails",
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
     "Managed document search index": "semantic_rebuild",
+    "Dinext AI diagnostics": "ai_system_health",
+    "Related documents on a custom form": "custom_form_documents",
     "Document metadata and category overrides": "document_metadata_layout",
     "DMS Russian localization": "localization",
     "Assigned approvers for managed Document revisions": "assigned_approvers",

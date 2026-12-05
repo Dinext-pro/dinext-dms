@@ -340,13 +340,7 @@ PDF preview,Просмотр PDF
 Could not load the PDF preview.,Не удалось загрузить PDF для просмотра.
 Loading document...,Загрузка документа…
 Download,Скачать
-Yandex Cloud AI Studio could not complete the request.,Yandex Cloud AI Studio не смог обработать запрос.
 Wait for the response before renaming the conversation.,Дождитесь ответа перед переименованием разговора.
-Configure Yandex Cloud AI Studio for document search and chat.,Настройте Yandex Cloud AI Studio для поиска и чата по документам.
-Enter a Yandex API key in Document Management Settings.,Укажите API-ключ Яндекса в настройках управления документами.
-Select OpenAI Compatible for both Yandex AI Studio providers.,Выберите OpenAI Compatible для провайдеров чата и эмбеддингов.
-Set both Yandex AI Studio endpoints to {0}.,Укажите {0} как адрес API чата и эмбеддингов.
-Enter Yandex chat and document embedding model URIs from the same cloud folder.,Укажите URI моделей чата и эмбеддингов документов из одного каталога Яндекс.Облака.
 Document Link Rules,Правила привязки
 Required Permission,Требуемые полномочия
 Block if Submitted,"Блокировать, если документ проведён"
@@ -1002,3 +996,56 @@ Uploaded new version,Новая версия загружена
 Deleted At,Дата удаления
 Deleted By,Кем удалён
 Versions,Версии
+"Dinext AI Connection Options","Дополнительные параметры ИИ"
+"Dinext AI Connections","Подключения ИИ Dinext"
+"Dinext Semantic Index","Семантический индекс Dinext"
+"Document Management Provider Overview","Обзор подключений Document Management"
+"Select OpenAI Compatible for Dinext document chat and automatic tag classification. The other options are standalone Document Management providers.","Выберите OpenAI Compatible для чата с документами Dinext и автоматической классификации тегов. Остальные варианты относятся к автономному Document Management."
+"Select OpenAI Compatible for Dinext semantic search. The other options are standalone Document Management providers.","Выберите OpenAI Compatible для семантического поиска Dinext. Остальные варианты относятся к автономному Document Management."
+"Base URL of the OpenAI-compatible Dinext chat service.","Базовый URL OpenAI-совместимого сервиса чата Dinext."
+"Base URL of the OpenAI-compatible Dinext embedding service.","Базовый URL OpenAI-совместимого сервиса эмбеддингов Dinext."
+"Encrypted key for the configured Dinext AI connections.","Зашифрованный ключ для подключений ИИ Dinext."
+"Used by standalone Document Management search.","Используется в поиске автономного Document Management."
+"Enable vector search in Dinext. Document chat can use text search when vector search is disabled.","Включить векторный поиск Dinext. Если он выключен, чат с документами использует текстовый поиск."
+"AI connection headers must be a JSON object with string values.","Задайте заголовки подключения ИИ в виде JSON-объекта со строковыми значениями."
+"Use only non-secret AI connection headers. Put the key in OpenAI Compatible API Key.","Укажите только заголовки без секретов. Сохраните ключ в поле «API-ключ OpenAI Compatible»."
+"AI connection header values must be single-line ASCII text.","Значения заголовков подключения ИИ должны быть однострочным текстом ASCII."
+"Enter a JSON object in Dinext AI Connection Options.","Введите JSON-объект в поле «Дополнительные параметры ИИ»."
+"Use query_embedding_model, chat_headers, embedding_headers and chat_json_mode in Dinext AI Connection Options.","В дополнительных параметрах ИИ доступны query_embedding_model, chat_headers, embedding_headers и chat_json_mode."
+"The query embedding model must be a string.","Укажите модель эмбеддингов запросов строкой."
+"Set chat_json_mode to schema or text.","Укажите schema или text в chat_json_mode."
+"Enter an HTTPS AI base URL without credentials, a query string or a fragment.","Введите базовый HTTPS-адрес сервиса ИИ без учётных данных, параметров запроса и фрагмента."
+"AI endpoints cannot use link-local, unspecified or multicast addresses.","Для сервисов ИИ запрещены локальные адреса канала, неопределённые и многоадресные IP-адреса."
+"Enable Allow Internal AI Endpoints to use a private or local AI endpoint.","Включите «Разрешить внутренние адреса ИИ» для подключения к частному или локальному адресу."
+"Select OpenAI Compatible for this Dinext AI connection.","Выберите OpenAI Compatible для этого подключения ИИ Dinext."
+"Enter the base URL of this Dinext AI connection.","Введите базовый URL этого подключения ИИ Dinext."
+"Enter the OpenAI Compatible API Key for Dinext AI.","Введите API-ключ OpenAI Compatible для ИИ Dinext."
+"Enter the chat model for Dinext AI.","Укажите модель чата для ИИ Dinext."
+"Dinext semantic search is disabled.","Семантический поиск Dinext выключен."
+"Enter the document embedding model for Dinext AI.","Укажите модель эмбеддингов документов для ИИ Dinext."
+"Configure the Dinext embedding connection in Document Management Settings.","Настройте подключение для эмбеддингов Dinext в настройках управления документами."
+"Configure the Dinext chat connection in Document Management Settings.","Настройте подключение чата Dinext в настройках управления документами."
+"The configured AI service could not complete the request.","Настроенный сервис ИИ не смог обработать запрос."
+"The configured AI endpoint is inaccessible or disallowed.","Адрес настроенного сервиса ИИ недоступен или запрещён."
+"Dinext semantic search is disabled or unconfigured.","Семантический поиск Dinext выключен или не настроен."
+"The Dinext semantic index could not be read.","Не удалось прочитать семантический индекс Dinext."
+"Company Field Path","Путь к полю компании"
+"Enter a Link to Company, or a two-part path such as project.company.","Укажите поле ссылки на компанию или путь из двух частей, например project.company."
+"Set a company field path only on a rule for a specific DocType.","Укажите путь к полю компании в правиле для конкретного типа записи."
+"Company field path for {0} must end in a Link to Company and may follow one Link.","Путь к полю компании для типа записи «{0}» должен вести к ссылке на компанию и может проходить через одну промежуточную ссылку."
+"Unsupported field condition for {0}. Use a field reference, a comparison, membership in a literal list, or a named server validator.","Условие поля «{0}» не поддерживается. Используйте ссылку на поле, сравнение, проверку вхождения в список значений или именованный серверный валидатор."
+"Dinext Document Acknowledgment","Ознакомление с редакцией"
+"Dinext Document Acknowledgment Workflow","Маршрут ознакомления с редакцией"
+"Acknowledgment Operation Key","Ключ операции ознакомления"
+"Enter a full document or revision ID to open it. Use id: for exact lookup.","Введите полный ID документа или редакции, чтобы открыть карточку. Для точного поиска используйте id:."
+"The original must be between 1 byte and {0} bytes.","Размер оригинала должен быть от 1 до {0} байт."
+"Configure a Workflow for document acknowledgment.","Настройте маршрут ознакомления с документом."
+"Acknowledgment Workflow states must keep Doc Status 0 and leave record fields unchanged.","В состояниях маршрута ознакомления укажите Doc Status 0 и оставьте поле обновления пустым."
+"Only the effective submitted revision can be sent for acknowledgment.","На ознакомление можно отправить только действующую проведённую редакцию."
+"Acknowledgment has already started for this revision.","Ознакомление с этой редакцией уже запущено."
+"The acknowledgment route has changed. Reload the document before continuing.","Маршрут ознакомления изменился. Заново откройте карточку документа."
+"Select an available starting action for this acknowledgment route.","Выберите действие запуска ознакомления."
+"Start acknowledgment from the Documents page.","Запускайте ознакомление из консоли документов."
+"Document acknowledgments are kept with their history.","Запись ознакомления хранится вместе с историей."
+"An acknowledgment identifier cannot be changed.","Идентификатор ознакомления нельзя изменить."
+"Keep Workflow history with the document acknowledgment.","История маршрута хранится вместе с записью ознакомления."

@@ -12,6 +12,14 @@ def target_meta(doctype):
     return None
 
 
+def company_links(meta):
+    """Find real Link fields that identify a company."""
+    return tuple(
+        field for field in meta.get_link_fields()
+        if field.options == "Company" and not field.is_virtual
+    ) if meta else ()
+
+
 def target_creation(target):
     if target.meta.issingle:
         return target.meta.creation

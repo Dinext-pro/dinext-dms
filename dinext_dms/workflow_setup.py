@@ -4,10 +4,12 @@ import frappe
 from frappe import _
 
 from dinext_dms import constants as c
+from dinext_dms.acknowledgment import DOCTYPE as ACKNOWLEDGMENT
 
 DEFAULT_APPROVAL = "Dinext Document Revision Approval"
 ASSIGNED_APPROVAL = "Dinext Document Revision Assigned Approvers"
 DEFAULT_ACKNOWLEDGMENT = "Dinext Document Revision Acknowledgment"
+INDEPENDENT_ACKNOWLEDGMENT = "Dinext Document Acknowledgment Workflow"
 
 
 def configure_approval_route():
@@ -53,9 +55,9 @@ def _configure_assigned_approval_route():
         )
 
 
-def next_selection_order():
+def next_selection_order(doctype=c.REVISION):
     orders = frappe.get_all(
-        "Workflow", filters={"document_type": c.REVISION}, pluck="custom_selection_order"
+        "Workflow", filters={"document_type": doctype}, pluck="custom_selection_order"
     )
     return max([0, *(int(value or 0) for value in orders)]) + 10
 
@@ -160,7 +162,7 @@ def configure_acknowledgment_route():
                 ),
             }
         ).insert()
-    if frappe.db.exists("Workflow", DEFAULT_ACKNOWLEDGMENT):
+    if frappe.db.exists("Workflow", INDEPENDENT_ACKNOWLEDGMENT):
         return
 
     states = (c.ACK_READY, c.ACK_PENDING, c.ACK_COMPLETED)
@@ -168,16 +170,12 @@ def configure_acknowledgment_route():
     frappe.get_doc(
         {
             "doctype": "Workflow",
-            "workflow_name": DEFAULT_ACKNOWLEDGMENT,
-            "document_type": c.REVISION,
+            "workflow_name": INDEPENDENT_ACKNOWLEDGMENT,
+            "document_type": ACKNOWLEDGMENT,
             "is_active": 1,
             "workflow_state_field": c.ACK_STATE,
-            "custom_activation_condition": (
-                "doc.docstatus == 1 and (doc.publication_status == 'Effective' "
-                "or doc.workflow_state in ('Approved', 'Submitted')) "
-                f"and doc.{c.ACK_STATE} != {c.ACK_COMPLETED!r}"
-            ),
-            "custom_selection_order": next_selection_order(),
+            "custom_activation_condition": f"doc.{c.ACK_STATE} != {c.ACK_COMPLETED!r}",
+            "custom_selection_order": next_selection_order(ACKNOWLEDGMENT),
             "send_email_alert": 1,
             "custom_group_workflow_action_emails": 1,
             "custom_group_interval_unit": "Days",
@@ -187,7 +185,7 @@ def configure_acknowledgment_route():
             "states": [
                 {
                     "state": state,
-                    "doc_status": "1",
+                    "doc_status": "0",
                     "send_email": int(state == c.ACK_PENDING),
                     "allow_edit": c.EDITOR if state == c.ACK_READY else c.ACKNOWLEDGER,
                     "is_optional_state": int(state == c.ACK_READY),

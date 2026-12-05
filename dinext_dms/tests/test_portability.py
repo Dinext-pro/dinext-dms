@@ -91,6 +91,7 @@ class TestArchiveInspection(unittest.TestCase):
                 "expiry_date": parent.expiry_date.isoformat(), "review_date": parent.review_date.isoformat(),
             }}),
             patch.object(p, "read_original", return_value=("notice.txt", b"data")),
+            patch.object(p, "get_max_extract_size", return_value=len(b"data")),
             ZipFile(stream, "w") as zf,
         ):
             p._export_versions(zf, [{"document": parent.name, "revision": rev.name}], previews=False)
@@ -224,13 +225,13 @@ class TestArchiveInspection(unittest.TestCase):
     def test_expiry_and_owner_are_checked_before_use(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             p, "_package_root", return_value=Path(directory)
-        ), patch.object(p, "_actor", return_value="reader"):
+        ), patch.object(p, "_actor", return_value="reader"), patch.object(frappe, "get_cached_value", return_value=24):
             with p._new_package("export") as (key, path, metadata):
                 path.write_bytes(b"ZIP")
             with patch.object(p, "_actor", return_value="other"):
                 with self.assertRaises(frappe.PermissionError):
                     p._get_package(key, "export")
-            with patch.object(p.time, "time", return_value=metadata["expires_at"] + 1):
+            with patch.object(p.time, "time", return_value=p._package_expiry(path, metadata) + 1):
                 with self.assertRaises(frappe.PermissionError):
                     p._get_package(key, "export")
                 p.cleanup_expired_packages()
@@ -246,6 +247,7 @@ class TestArchiveTransfer(FrappeTestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(p, "_package_root", return_value=Path(folder)))
         self.enterContext(patch("frappe.enqueue"))
+        self.enterContext(patch.object(p, "_import_session", return_value="synthetic-archive-session"))
 
     def test_folder_is_checked_again_on_zip_download_and_import_confirmation(self):
         from dinext_dms.folders import manage_folder

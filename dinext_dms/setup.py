@@ -56,6 +56,10 @@ def configure():
         ],
         c.SETTINGS: [
             _field(
+                "custom_dinext_ai_options", "Dinext AI Connection Options", "Code", options="JSON",
+                insert_after="openai_compatible_api_key", hidden=0, read_only=0,
+            ),
+            _field(
                 "custom_dinext_link_rules_section", "Document Link Rules", "Section Break",
                 insert_after="ai_endpoint", hidden=0, read_only=0,
             ),

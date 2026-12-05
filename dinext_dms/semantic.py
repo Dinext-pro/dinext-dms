@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from heapq import nlargest
 from pathlib import Path
 from urllib.parse import quote
 
@@ -11,6 +12,7 @@ import numpy as np
 from frappe import _
 from frappe.utils import cint
 from document_management.frappe_document_management.rag.chunking import chunk_pages
+from document_management.search.query import compile_match_plan, search_match_details
 
 from dinext_dms import catalog, constants as c
 from dinext_dms.access import document_allowed, revision_allowed
@@ -22,15 +24,20 @@ from dinext_dms.search_models import SearchReference, SemanticSearchFormInput, S
 from dinext_dms.storage import version_content
 
 
-def parse_filters(raw):
+def parse_filters(raw, *, include_query=False):
     source = frappe.parse_json(raw) if raw else {}
     if not isinstance(source, dict):
         frappe.throw(_("Invalid document filters."))
     filters = {"related_records": catalog.parse_related_records(source)}
-    if category := source.get("category"):
-        if not isinstance(category, str) or len(category) > 140:
+    for name in ("category", "company"):
+        if value := source.get(name):
+            if not isinstance(value, str) or len(value) > 140:
+                frappe.throw(_("Invalid document filters."))
+            filters[name] = value
+    if include_query and (query := source.get("query")):
+        if not isinstance(query, str):
             frappe.throw(_("Invalid document filters."))
-        filters["category"] = category
+        filters["query"] = query.strip()[:180]
     for key in ("categories", "tags"):
         if source.get(key):
             values = source[key]
@@ -76,10 +83,14 @@ def folder_scope(filters, *, remember=False):
     return browser.physical_scope()
 
 
+def _index_path():
+    return Path(frappe.get_site_path("private", "dinext_dms_semantic", "vectors.sqlite3"))
+
+
 def _index():
-    directory = Path(frappe.get_site_path("private", "dinext_dms_semantic"))
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    db = sqlite3.connect(directory / "vectors.sqlite3", timeout=15)
+    path = _index_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=15)
     db.execute("""CREATE TABLE IF NOT EXISTS chunks (
         site TEXT NOT NULL, document TEXT NOT NULL, revision TEXT NOT NULL, sha TEXT NOT NULL,
         signature TEXT NOT NULL, position INTEGER NOT NULL, page INTEGER NOT NULL,
@@ -89,8 +100,28 @@ def _index():
 
 
 def _signature(config):
-    return json.dumps([config.document_model, config.query_model,
-                       config.chunk_size, config.chunk_overlap])
+    return fingerprint([
+        config.endpoint, config.document_model, config.query_model,
+        config.headers, config.chunk_size, config.chunk_overlap,
+    ])
+
+
+def index_status(config):
+    if not config:
+        return {"valid": False, "error": _("Dinext semantic search is disabled or unconfigured.")}
+    path = _index_path()
+    if not path.is_file():
+        return {"valid": False, "chunks": 0}
+    prefix = _signature(config) + ":"
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", timeout=2, uri=True)) as db:
+            count, = db.execute(
+                "SELECT COUNT(*) FROM chunks WHERE site=? AND substr(signature,1,?)=?",
+                (frappe.local.site, len(prefix), prefix),
+            ).fetchone()
+    except sqlite3.Error:
+        return {"valid": False, "error": _("The Dinext semantic index could not be read.")}
+    return {"valid": bool(count), "chunks": count}
 
 
 def _text_snapshot(record, extracted):
@@ -107,7 +138,7 @@ def binding(document, revision, *, effective, physical_folders=None):
         return None
     if (parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or record.document != document
             or (physical_folders is not None and (record.get("folder") or "") not in physical_folders)
-            or (effective and not _is_effective(parent, record))
+            or (effective is True and not _is_effective(parent, record))
             or not can_read_ocr()
             or not document_allowed(parent, frappe.session.user)
             or not revision_allowed(record, frappe.session.user, parent=parent)):
@@ -121,7 +152,8 @@ def binding(document, revision, *, effective, physical_folders=None):
         return None
     return {
         "document": document, "revision": revision, "sha": record.original_sha256,
-        "effective": effective, "title": record.title, "version": record.revision_number,
+        "effective": _is_effective(parent, record) if effective is None else effective,
+        "title": record.title, "version": record.revision_number,
         "text_snapshot": _text_snapshot(record, version.ocr_content),
         "ocr_corrected": "ocr_content" in (frappe.parse_json(record.current_field_values) or {}),
     }
@@ -163,12 +195,16 @@ def _chunk_rows(record, extracted, config):
     return [(chunk.chunk_index, chunk.page_number if "\f" in text else 0, chunk.content) for chunk in chunks]
 
 
-def _encode(record, config, source, exact=None, *, filters=None):
+def _verified_chunks(record, config, source, exact=None):
     exact = exact or version_content(record.document, record.source_version_id)
     if (exact["checksum"] != source["sha"]
             or _text_snapshot(record, exact["text"]) != source["text_snapshot"]):
         return []
-    rows = _chunk_rows(record, exact["text"], config)
+    return _chunk_rows(record, exact["text"], config)
+
+
+def _encode(record, config, source, exact=None, *, filters=None):
+    rows = _verified_chunks(record, config, source, exact)
     if not rows:
         return []
     vectors = embed([content for _, _, content in rows], config, before_send=lambda: _require_sources([source], filters))
@@ -232,7 +268,8 @@ def enqueue_rebuild_index() -> None:
 
 def rebuild_index():
     """Queue one indexing job per effective managed document."""
-    get_config()
+    if not configured():
+        return 0
     revisions = frappe.get_all(c.DOCUMENT, filters={c.OWNER_FIELD: c.PROVIDER, "is_deleted": 0,
                                 c.EFFECTIVE: ["is", "set"]}, pluck=c.EFFECTIVE)
     for revision in revisions:
@@ -240,14 +277,15 @@ def rebuild_index():
     return len(revisions)
 
 
-def _eligible(filters):
+def _eligible(filters, *, exact_selection=False):
     selected = {key: value for key, value in filters.items() if key not in {"folder", "folder_mode", "folder_creation"}}
     physical = folder_scope(filters)
     start = scan_start = 0
     while True:
         result = catalog.list_documents(**selected, physical_folders=physical, start=start, scan_start=scan_start)
         for item in result["items"]:
-            current = binding(item["document"], item["name"], effective=True)
+            current = binding(item["document"], item["name"], effective=None if exact_selection else True,
+                              physical_folders=physical)
             if current:
                 yield current
         start = result["next"]
@@ -261,23 +299,7 @@ def _stored_rows(db, source, config):
     key = (frappe.local.site, source["document"], source["revision"], source["sha"])
     select = ("SELECT position,page,content,vector FROM chunks "
               "WHERE site=? AND document=? AND revision=? AND sha=? AND signature=? ORDER BY position")
-    found = False
-    for row in db.execute(select, (*key, signature + ":" + source["text_snapshot"])):
-        found = True
-        yield row
-    if found or source["ocr_corrected"]:
-        return
-
-    # Legacy indexes lack an OCR digest. Reuse their vectors only if every chunk
-    # still matches this exact revision, including its position and page number.
-    legacy = db.execute(select, (*key, signature)).fetchall()
-    if legacy:
-        record = frappe.get_doc(c.REVISION, source["revision"])
-        exact = version_content(record.document, record.source_version_id)
-        if (exact["checksum"] == source["sha"]
-                and _text_snapshot(record, exact["text"]) == source["text_snapshot"]
-                and [row[:3] for row in legacy] == _chunk_rows(record, exact["text"], config)):
-            yield from legacy
+    yield from db.execute(select, (*key, signature + ":" + source["text_snapshot"]))
 
 
 def _rows(sources, config, filters=None):
@@ -306,6 +328,9 @@ def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_
         if query_vector is None:
             query_vector = embed([query], config, query=True,
                                  before_send=lambda: _require_sources(question_sources, filters))[0]
+        # A misconfigured separate query model can return dimensions that do not match the index.
+        if vector.shape != query_vector.shape:
+            continue
         score = float(np.dot(vector, query_vector))
         if score >= config.min_semantic_score:
             scored.append({**source, "page": page, "content": content, "score": score})
@@ -325,6 +350,31 @@ def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_
         if len(selected) == limit:
             break
     return selected
+
+
+def retrieve_text(query, filters, config, *, pinned=None, limit=20):
+    """Rank exact OCR excerpts locally when chat has no semantic connection."""
+    physical = folder_scope(filters)
+    if physical == set() or (pinned and not readable(pinned, physical)):
+        return []
+    sources = [pinned] if pinned else _eligible(filters, exact_selection=True)
+    plan = compile_match_plan(query)
+
+    def scored_chunks():
+        for source in sources:
+            record = frappe.get_doc(c.REVISION, source["revision"])
+            for _, page, content in _verified_chunks(record, config, source):
+                match = search_match_details(query, record.get("document_number"), source["title"], content, plan=plan)
+                score = match["coverage"] + match["quality"] / 100
+                if score or pinned:
+                    yield {**source, "page": page, "content": content, "score": score}
+
+    selected = nlargest(limit, scored_chunks(), key=lambda chunk: chunk["score"])
+    if not selected:
+        return []
+    _refresh_reads()
+    physical = folder_scope(filters)
+    return [chunk for chunk in selected if readable(chunk, physical)]
 
 
 def reference(chunk) -> SearchReference:
