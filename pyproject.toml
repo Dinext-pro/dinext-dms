@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Document control and archive integration for Dinext"
 requires-python = ">=3.10"
 authors = [{ name = "Dinext" }]
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 dependencies = ["httpx>=0.28,<1", "pypdfium2>=4.30,<6"]
 
 [build-system]
