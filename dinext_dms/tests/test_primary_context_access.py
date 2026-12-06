@@ -62,7 +62,8 @@ class TestPrimaryContextAccess(FrappeTestCase):
             )
             if submit:
                 api.submit_revision(revision.name, self.token())
-        return revision.reload()
+        # Load a fresh document so permission checks use the acting user's rights.
+        return frappe.get_doc(c.REVISION, revision.name)
 
     def test_setting_and_internal_card_use_live_primary_read_access(self):
         field = frappe.get_meta(c.SETTINGS).get_field("custom_dinext_allow_without_primary_read")
