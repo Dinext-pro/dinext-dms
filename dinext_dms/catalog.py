@@ -370,7 +370,8 @@ def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=Fa
             return False
         if outcome_workflow(route):
             return any(
-                row.custom_transition_uuid == transition.get("transition_uuid") and row.allowed in user_roles
+                row.state != route.states[0].state
+                and row.custom_transition_uuid == transition.get("transition_uuid") and row.allowed in user_roles
                 for row in route.transitions
             )
     if next_state == c.WITHDRAWN:

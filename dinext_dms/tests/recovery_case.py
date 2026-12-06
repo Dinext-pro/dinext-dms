@@ -8,6 +8,7 @@ from dinext_common.workflow_approval.api import vote
 from dinext_dms import approvals, catalog, constants as c, release
 from dinext_dms.ingestion import ingest
 from dinext_dms.storage import write_blob
+from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1, REVIEWER_2, seed, seed_attachment_project
 from dinext_dms.versions import version_filters
 
@@ -48,7 +49,7 @@ def prepare(*, partial=True, scheduled=True):
         pdf.save(stream)
         preview = write_blob(old.source_version_id, "preview", stream.getvalue())
     frappe.db.set_value(c.VERSION, version_filters(old.document, name=old.source_version_id), "preview_checksum", preview)
-    approvals.request_review(old.name, frappe.generate_hash())
+    start_review(old.name, frappe.generate_hash())
     for user in (REVIEWER_1, REVIEWER_2):
         cast(old.name, user)
     frappe.set_user("Administrator")
@@ -56,7 +57,7 @@ def prepare(*, partial=True, scheduled=True):
     frappe.set_user(AUTHOR)
     new = ingest(document=old.document, title=old.title, filename="amendment.txt", content=b"Future recovery copy",
                  operation_id=frappe.generate_hash(), field_values={c.EFFECTIVE_DATE: str(add_days(getdate(), 7))} if scheduled else {})
-    approvals.request_review(new.name, frappe.generate_hash())
+    start_review(new.name, frappe.generate_hash())
     receipt = None
     try:
         if partial:

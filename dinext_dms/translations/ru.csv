@@ -1037,3 +1037,7 @@ Versions,Версии
 "The original must be between 1 byte and {0} bytes.","Размер оригинала должен быть от 1 до {0} байт."
 "Set Doc Status to 1 and leave Update Field blank in every acknowledgment state.","Для всех состояний ознакомления укажите Doc Status 1 и оставьте Update Field пустым."
 Allow DMS Access Without Primary Record Read,Разрешить доступ к DMS-документам без доступа к основному объекту
+
+Review Requested,Запросить согласование
+Request Acknowledgment,Запросить ознакомление
+Save the review request before starting the workflow.,Сохраните запрос согласования перед запуском маршрута.

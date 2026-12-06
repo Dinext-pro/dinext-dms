@@ -1,6 +1,7 @@
 import {
 	impersonateDeskUser, loginDeskSession, searchDeskDocuments,
 	selectDeskLink, selectUploadFiles, uploadModal, visitDesk,
+	prepareReviewRequest,
 } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
@@ -102,6 +103,7 @@ function requestedWorkflow({ body }) {
 }
 
 function sendForReview(workflow) {
+	prepareReviewRequest();
 	button("review").should("have.attr", "aria-label", "Request Document Review").click();
 	cy.wait("@sendForReview").then(({ request, response }) => {
 		expect(response.statusCode, response.body._server_messages || response.body.exception).to.equal(200);
@@ -230,7 +232,7 @@ suite("Assigned approvers for managed Document revisions", () => {
 		const case_ = data.cases.approve;
 		loginDeskSession(data.editor);
 		openDocument(case_);
-		cy.get(approversTab).should("be.visible").then(tab => expect(tab.text().trim()).to.equal("Approvers"));
+		cy.get(approversTab).should("be.visible").then(tab => expect(tab.text().trim()).to.equal("Workflow"));
 		button("edit").click();
 		cy.get(approversTab).click();
 		const selections = [
@@ -430,6 +432,7 @@ suite("Assigned approvers for managed Document revisions", () => {
 		chooseApprover(fields.users, data.inaccessibleUser);
 		saveDraft();
 
+		prepareReviewRequest();
 		button("submit").should("not.exist");
 		button("review").click();
 		cy.wait("@sendForReview").then(({ request, response }) => {
@@ -440,7 +443,7 @@ suite("Assigned approvers for managed Document revisions", () => {
 		cy.get(workflowError).should("be.visible").and("contain.text", message);
 		cy.get(".modal:visible").should("not.exist");
 		cy.get(selectedRevision).should("contain.text", "Draft");
-		inspectRevision(case_.revision, { workflow_state: "Draft", docstatus: 0, review_requested: 0 });
+		inspectRevision(case_.revision, { workflow_state: "Draft", docstatus: 0, review_requested: 1 });
 		button("edit").click();
 		cy.get(approversTab).click();
 		approverPill(fields.users, data.inaccessibleUser).should("be.visible");
@@ -578,15 +581,17 @@ suite("Assigned approvers for managed Document revisions", () => {
 		cy.get(voteButtons).should("not.exist");
 	});
 
-	it("hides the tab and keeps standard Submit for a disabled category", () => {
+	it("hides the approvers and keeps standard Submit for a disabled category", () => {
 		const data = fixture();
 		const case_ = data.cases.disabled;
 		loginDeskSession(data.editor);
 		openDocument(case_);
-		cy.get(approversTab).should("not.exist");
+		cy.get(approversTab).should("be.visible").click();
+		cy.get(editorField(fields.users)).should("not.exist");
 		button("review").should("not.exist");
 		button("edit").click();
-		cy.get(approversTab).should("not.exist");
+		cy.get(approversTab).should("be.visible").click();
+		cy.get(editorField(fields.users)).should("not.exist");
 		button("cancel-edit").click();
 		cy.intercept("POST", "**/api/method/dinext_dms.api.submit_revision").as("submitRevision");
 		button("submit").click();

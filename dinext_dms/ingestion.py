@@ -8,6 +8,7 @@ from zipfile import BadZipFile, ZipFile
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 from frappe.core.api.file import get_max_file_size
 
 from dinext_dms import constants as c
@@ -155,6 +156,7 @@ def ingest(
     carry_ocr=False,
     ocr_source_revision=None,
     existing_original=None,
+    workflow_requests=None,
 ):
     from dinext_dms.document_fields import inserted_snapshot, prepare_ingest
 
@@ -195,6 +197,8 @@ def ingest(
         entered_fields = {key: value for key, value in field_values.items() if key not in {"review_date", "expiry_date"}}
     if entered_fields:
         details.append({"fields": entered_fields})
+    if workflow_requests:
+        details.append({"workflow_requests": workflow_requests})
     original_parameters = fingerprint(details)
     parameters = (
         fingerprint([*details, {"ocr_source_revision": ocr_source_revision}])
@@ -236,6 +240,9 @@ def ingest(
         limit=1,
     )
     predecessor = previous[0] if previous else None
+    meta = frappe.get_meta(c.REVISION)
+    requests = {key: cint(meta.get_field(key).default) for key in c.WORKFLOW_REQUEST_FIELDS}
+    requests.update(workflow_requests or {})
     revision = frappe.get_doc(
         {
             "doctype": c.REVISION,
@@ -255,6 +262,8 @@ def ingest(
             "primary_name": parent.get(c.TARGET_NAME),
             "primary_creation": parent.get(c.TARGET_CREATION),
             "workflow_state": c.DRAFT,
+            c.REVIEW_REQUESTED: 0,
+            c.ACK_REQUESTED: requests[c.ACK_REQUESTED],
             "ingest_key": key,
             "ingest_fingerprint": parameters,
             "source_evidence": source_evidence,
@@ -264,5 +273,10 @@ def ingest(
     with allow_revision_write():
         revision.insert(ignore_permissions=True)
     frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)
+    if requests[c.REVIEW_REQUESTED]:
+        # The engine prepares the first round once the revision is the working edition.
+        revision.review_requested = requests[c.REVIEW_REQUESTED]
+        with allow_revision_write(mode="draft"):
+            revision.save(ignore_permissions=True)
     enqueue_processing(parent.name, version.name)
     return revision

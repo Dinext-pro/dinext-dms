@@ -248,8 +248,10 @@ def verify_no_review_tasks(records_file):
         "reference_doctype": c.REVISION,
         "reference_name": fixture["cases"]["inaccessible"]["revision"],
     }
-    for doctype in ("Workflow Task", "Workflow Action"):
-        assert not frappe.db.exists(doctype, reference), f"Blocked review created a {doctype}"
+    tasks = frappe.get_all("Workflow Task", filters=reference, fields=["status", "workflow_state"])
+    assert tasks and all((row.status, row.workflow_state) == ("Working", c.DRAFT) for row in tasks), (
+        "Blocked review must keep only its prepared start tasks"
+    )
 
 
 def cleanup(records_file, sessions_file):

@@ -39,10 +39,19 @@ def configure():
             _field(c.EFFECTIVE_DATE, "Effective Date", "Date", insert_after="review_date",
                    hidden=0, read_only=0, no_copy=1,
                    depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'"),
-            _field(c.APPROVAL_TAB, "Approvers", "Tab Break", insert_after="ocr_content", read_only=0),
+            _field(
+                c.APPROVAL_TAB, "Workflow", "Tab Break", insert_after="ocr_content", hidden=0, read_only=0,
+                depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'",
+            ),
+            _field(c.REVIEW_REQUESTED, "Request Review", "Check", insert_after=c.APPROVAL_TAB,
+                   is_virtual=1, no_copy=1, hidden=0, read_only=0),
+            _field(c.ACK_REQUESTED, "Request Acknowledgment", "Check", insert_after=c.REVIEW_REQUESTED,
+                   is_virtual=1, no_copy=1, hidden=0, read_only=0),
+            _field(c.APPROVAL_SECTION, "Approvers", "Section Break", insert_after=c.ACK_REQUESTED,
+                   depends_on="eval:doc.__dinext_approver_selection_enabled", hidden=0, read_only=0),
             _field(
                 c.APPROVAL_USERS, "Approver Users", "Table MultiSelect", options="User Group Member",
-                insert_after=c.APPROVAL_TAB, hidden=0, read_only=0, no_copy=1,
+                insert_after=c.APPROVAL_SECTION, hidden=0, read_only=0, no_copy=1,
             ),
             _field(
                 c.APPROVAL_GROUPS, "Approver Groups", "Table MultiSelect", options="Dinext DMS Approval Group",

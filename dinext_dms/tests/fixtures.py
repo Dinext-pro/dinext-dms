@@ -35,6 +35,23 @@ def acceptance_url():
     return f"http://localhost:{port}"
 
 
+def set_workflow_request(revision, field, value=1):
+    from dinext_dms import console
+
+    name = revision if isinstance(revision, str) else revision.name
+    document, previous = frappe.db.get_value(c.REVISION, name, ["document", field])
+    if previous != value:
+        payload = console.get_revision_fields(document, name)
+        console.edit_document(document, name, {field: value}, payload["stamp"])
+
+
+def start_review(revision, request_id, expected_workflow=None, **options):
+    from dinext_dms.approvals import request_review
+
+    set_workflow_request(revision, c.REVIEW_REQUESTED)
+    return request_review(revision, request_id, expected_workflow, **options)
+
+
 def employee_gender():
     gender = frappe.db.get_value("Gender", {}, "name", order_by="name")
     if gender:
@@ -178,7 +195,6 @@ def seed_attachment_project(title="DMS Acceptance Attachment Source", *, editor=
 
 def seed_workflow_diagram_scenario():
     """Create a synthetic revision with an optional approval step."""
-    from dinext_dms.approvals import request_review
     from dinext_dms.ingestion import ingest
 
     seed(with_workflow=False)
@@ -207,7 +223,7 @@ def seed_workflow_diagram_scenario():
             primary_doctype="Project",
             primary_name=project,
         )
-        revision = request_review(draft.name, frappe.generate_hash(length=25), expected_workflow=workflow)
+        revision = start_review(draft.name, frappe.generate_hash(length=25), expected_workflow=workflow)
         return {"document": revision.document, "revision": revision.name, "reviewer": REVIEWER_1}
     finally:
         frappe.set_user(actor)
@@ -368,7 +384,6 @@ def seed_revision_workflow_scenarios(password=None):
     """Create isolated pending revisions for the approval and acknowledgment Cypress scenarios."""
     from dinext_common.workflow_approval.api import vote
 
-    from dinext_dms.approvals import request_review
     from dinext_dms.ingestion import ingest
 
     seed(password)
@@ -395,7 +410,7 @@ def seed_revision_workflow_scenarios(password=None):
             primary_doctype=None if document else "Project",
             primary_name=None if document else project,
         )
-        return request_review(result.name, frappe.generate_hash(length=25))
+        return start_review(result.name, frappe.generate_hash(length=25))
 
     def approve(revision):
         for user in (REVIEWER_1, REVIEWER_2):
@@ -449,7 +464,6 @@ def seed_revision_exit_scenarios(password=None):
     """Create isolated sidebar withdrawal, discard, and status fixtures."""
     from dinext_common.workflow_approval.api import vote
 
-    from dinext_dms.approvals import request_review
     from dinext_dms.ingestion import ingest
     from dinext_dms.revisions import register_archive
 
@@ -505,7 +519,7 @@ def seed_revision_exit_scenarios(password=None):
 
     try:
         initial = draft("Control effective", category_name=category)
-        reviewed = request_review(initial.name, frappe.generate_hash(length=25))
+        reviewed = start_review(initial.name, frappe.generate_hash(length=25))
         for user in (REVIEWER_1, REVIEWER_2):
             frappe.set_user(user)
             task = frappe.db.get_value(
@@ -515,7 +529,7 @@ def seed_revision_exit_scenarios(password=None):
             )
             vote(task, action=c.APPROVE_ACTION, request_id=frappe.generate_hash(length=25))
         working = draft("Recall in Workflow", category_name=category, document=initial.document)
-        request_review(working.name, frappe.generate_hash(length=25))
+        start_review(working.name, frappe.generate_hash(length=25))
         archive = draft("Archive effective", category_name=ARCHIVE_CATEGORY)
         register_archive(archive.name, frappe.generate_hash(length=25))
         discard = draft("Discard draft", category_name=ARCHIVE_CATEGORY, document=archive.document)
@@ -534,7 +548,6 @@ def seed_revision_exit_scenarios(password=None):
 
 def seed_document_form_scenarios():
     """Create a visible PDF, a private successor and a separate controlled revision for UI tests."""
-    from dinext_dms.approvals import request_review
     from dinext_dms.ingestion import ingest
     from dinext_dms.revisions import register_archive
     from dinext_dms.tests.test_thumbnails import sample_pdf
@@ -571,7 +584,7 @@ def seed_document_form_scenarios():
         review = draft("approval", mode=c.CONTROLLED)
         rework = draft("rework", mode=c.CONTROLLED)
         for revision in (review, rework):
-            request_review(revision.name, frappe.generate_hash(length=24))
+            start_review(revision.name, frappe.generate_hash(length=24))
         return {
             "project": project, "document": effective.document, "v1": effective.name, "v2": working.name,
             "title": effective.title, "draftTitle": working.title, "registerDocument": registration.document,
@@ -668,3 +681,75 @@ def seed_document_metadata_scenarios():
         return result
     finally:
         frappe.set_user(actor)
+
+
+def seed_workflow_request_cards():
+    """Provide the three configurable Workflow paths for browser verification."""
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.revisions import submit_revision
+    from dinext_dms.workflow_setup import INDEPENDENT_ACKNOWLEDGMENT, _ensure_workflow_records
+
+    frappe.set_user("Administrator")
+    seed(with_workflow=False)
+    run = frappe.generate_hash(length=10)
+
+    def category(title, mode):
+        return frappe.get_doc({
+            "doctype": c.CATEGORY,
+            "category_name": f"DMS Workflow {title} {run}",
+            c.APPROVAL_SELECTION_POLICY: mode,
+            "roles_with_access": [{"role": c.READER}],
+        }).insert().name
+
+    role = category("Role", "Disabled")
+    assigned = category("Selected", "Enabled")
+    acknowledgment = category("Notices", "Disabled")
+    workflow = frappe.get_doc("Workflow", create_controlled_workflow(
+        f"DMS Workflow Card {run}", category=role, selection_order=next_selection_order(),
+    ))
+    action = f"DMS Request Review {run}"
+    _ensure_workflow_records((), (action,))
+    start = next(row for row in workflow.transitions if row.state == workflow.states[0].state)
+    start.action = action
+    start.custom_comment_is_required = 1
+    for transition in workflow.transitions:
+        if transition.allowed == c.APPROVER:
+            transition.condition = f"frappe.session.user == {REVIEWER_1!r}"
+    workflow.save()
+
+    notice = frappe.copy_doc(frappe.get_doc("Workflow", INDEPENDENT_ACKNOWLEDGMENT))
+    notice.workflow_name = f"DMS Workflow Card Notice {run}"
+    notice.custom_selection_order = first_free_revision_workflow_order()
+    notice.custom_activation_condition = (
+        f"doc.ack_requested == 1 and doc.docstatus == 1 and doc.publication_status == {c.EFFECTIVE_STATUS!r}"
+        f" and doc.category == {acknowledgment!r} and doc.acknowledgment_state != {c.ACK_COMPLETED!r}"
+    )
+    for transition in notice.transitions:
+        participant = REVIEWER_1 if transition.allowed == c.ACKNOWLEDGER else AUTHOR
+        transition.condition = f"frappe.session.user == {participant!r}"
+    notice.insert()
+
+    reviewer = frappe.get_doc("User", REVIEWER_1)
+    if not any(row.role == c.ACKNOWLEDGER for row in reviewer.roles):
+        reviewer.add_roles(c.ACKNOWLEDGER)
+
+    frappe.set_user(AUTHOR)
+
+    def draft(category_name):
+        return ingest(
+            title=category_name, filename="workflow-card.txt", content=b"Synthetic Workflow card",
+            operation_id=frappe.generate_hash(length=25), company=COMPANY, category=category_name,
+        )
+
+    first = draft(role)
+    second = draft(assigned)
+    third = draft(acknowledgment)
+    submit_revision(third.name, frappe.generate_hash(length=25))
+    return {
+        "role": {"document": first.document, "revision": first.name, "action": action},
+        "assigned": {"document": second.document, "revision": second.name},
+        "acknowledgment": {"document": third.document, "revision": third.name},
+        "editor": AUTHOR,
+        "reviewer": REVIEWER_1,
+        "reader": READER,
+    }

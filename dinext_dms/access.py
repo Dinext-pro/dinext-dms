@@ -388,7 +388,7 @@ def _revision_policy(revision, user, *, parent=None):
         return True
     if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
         return False
-    if revision.workflow_state == c.DRAFT and not revision.review_requested:
+    if revision.workflow_state == c.DRAFT and not revision.sealed_at:
         if parent.get(c.WORKING) != revision.name or not document_allowed(parent, user, "register"):
             return False
         from dinext_dms.approvals import approval_route
@@ -465,7 +465,7 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
             if not _revision_policy(source, user, parent=parent):
                 return False
             return (
-                (source.workflow_state == c.DRAFT and not source.review_requested)
+                (source.workflow_state == c.DRAFT and not source.sealed_at)
                 or building_round_for(source.name)
                 or document_allowed(parent, user, "edit")
                 or document_allowed(parent, user, "approve")

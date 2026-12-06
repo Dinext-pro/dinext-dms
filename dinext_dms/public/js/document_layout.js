@@ -15,14 +15,12 @@
 	function layoutFields(payload, editing, withPreview, meta) {
 		const readable = new Set(payload.fields);
 		const writable = new Set(payload.editable);
-		const showApprovers = approverFields.some(field => readable.has(field));
-		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype])
-			.filter(df => showApprovers || df.fieldname !== "custom_dinext_approvers_tab");
+		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype]);
 		const fields = definitions.filter(df => structures.has(df.fieldtype) || (readable.has(df.fieldname)
 			&& (!withPreview || !dedicatedDetails.has(df.fieldname)))).map(df => {
 			const rule = payload.rules[df.fieldname];
 			const field = { ...df, parent: doctype };
-			if (rule?.show || df.fieldname === "custom_dinext_approvers_tab") field.hidden = 0;
+			if (rule?.show) field.hidden = 0;
 			if (rule?.required) field.reqd = 1;
 			if (editing && payload.provider === "dinext_dms" && df.fieldname === "folder") {
 				field.only_select = 1;

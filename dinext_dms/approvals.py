@@ -20,6 +20,7 @@ from dinext_dms.revisions import (
     assert_working,
     lock_revision,
     require_workflow_editor,
+    can_edit_current_fields,
     is_published_revision,
     verify_snapshot,
 )
@@ -100,17 +101,44 @@ class _ReviewWithoutApprovers(Exception):
     pass
 
 
+def editable_requests(parent, record):
+    if (
+        parent.get(c.WORKING) == record.name and not record.docstatus and not record.sealed_at
+        and record.workflow_state == c.DRAFT
+    ):
+        return set(c.WORKFLOW_REQUEST_FIELDS)
+    if record.docstatus != 1 or not can_edit_current_fields(parent, record):
+        return set()
+    if not record.get(c.ACK_STATE):
+        return {c.ACK_REQUESTED}
+
+    from dinext_common.workflow_approval.scenarios import service
+
+    process = service.active_process(record)
+    if process:
+        allowed = process.status == "Prepared" and acknowledgment_workflow(
+            frappe.get_cached_doc("Workflow", process.workflow)
+        )
+    else:
+        previous = frappe.db.get_value(service.CONTEXT, service.source_key(record), "last_process")
+        # Clearing a prepared request leaves the initial state on the revision.
+        allowed = previous and frappe.db.get_value(service.PROCESS, previous, ["status", "started_at"]) == (
+            "Cancelled", None,
+        )
+    return {c.ACK_REQUESTED} if allowed else set()
+
+
 def draft_lifecycle_actions(parent, record):
     actions = {"can_submit": False, "can_request_review": False, "review_workflow": None}
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at:
         return actions
     can_start = document_allowed(parent, frappe.session.user, "edit")
     try:
         route = approval_route(parent, record, validate=can_start)
         if route:
             actions["review_workflow"] = route.name
-            if can_start:
-                starts = _start_actions(route, _review_probe(record))
+            if can_start and record.review_requested:
+                starts = _start_actions(route, record)
                 actions["review_transitions"] = [
                     {"action": row.action, "next_state": row.next_state, "transition_uuid": row.custom_transition_uuid,
                      "comment_is_required": bool(row.custom_comment_is_required)}
@@ -131,33 +159,22 @@ def draft_lifecycle_actions(parent, record):
     return actions
 
 
-def _review_probe(record, review_key=None, sealed_at=None):
-    from dinext_dms.revisions import snapshot_fields
-
-    probe = frappe.get_doc(record.as_dict())
-    probe.review_requested = 1
-    probe.publication_status = c.RELEASE_IN_REVIEW
-    probe.sealed_at = sealed_at or now_datetime()
-    probe.review_key = review_key or validated_operation("review", "route-preview")
-    probe.effective_date = snapshot_fields(record).get(c.EFFECTIVE_DATE) or None
-    if probe.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
-        probe.set(c.APPROVAL_ASSIGNEES, [])
-    return probe
-
-
-def approval_route(parent, record, *, review_key=None, sealed_at=None, validate=True):
+def approval_route(parent, record, *, validate=True):
     from dinext_common.workflow_approval.lifecycle import is_engine_enabled
     from dinext_common.workflow_approval.scenarios import service
 
     if not service.is_ready():
         frappe.throw(_("Dinext approvals are unavailable on this site."))
-    probe = _review_probe(record, review_key, sealed_at)
-    route = service.select_workflow(probe)
+    source = record
+    if record.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
+        source = frappe.get_doc(record.as_dict())
+        source.set(c.APPROVAL_ASSIGNEES, [])
+    route = service.select_workflow(source)
     if route:
         if not is_engine_enabled():
             frappe.throw(_("Dinext approvals are unavailable on this site."))
         if validate:
-            _require_route(probe, parent, route)
+            _require_route(source, parent, route)
     return route
 
 
@@ -242,24 +259,25 @@ def request_review(revision, request_id, expected_workflow=None, transition_uuid
     if record.review_key == key:
         return record
     assert_working(parent, record)
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at:
         frappe.throw(_("Only a working draft can be sent for review."))
-    sealed_at = now_datetime()
-    route = approval_route(parent, record, review_key=key, sealed_at=sealed_at)
+    if not record.review_requested:
+        frappe.throw(_("Save the review request before starting the workflow."))
+    route = approval_route(parent, record)
     if not route or (expected_workflow is not None and expected_workflow != route.name):
         frappe.throw(_("The approval route has changed. Reload the document before continuing."), ApprovalRouteChanged)
-    probe = _review_probe(record, key, sealed_at)
-    starts = _start_actions(route, probe)
+    starts = _start_actions(route, record)
     selected = [row for row in starts if not transition_uuid or row.custom_transition_uuid == transition_uuid]
     if len(selected) != 1:
         frappe.throw(_("Select an available starting action for this approval route."), frappe.PermissionError)
     start = selected[0]
     verify_snapshot(parent, record)
-    record.review_requested = 1
-    record.sealed_at = sealed_at
+    from dinext_dms.release import sealed_date
+
+    record.sealed_at = now_datetime()
     record.review_key = key
-    record.effective_date = probe.effective_date
-    if record.get(c.APPROVAL_ASSIGNEES) and not probe.get(c.APPROVAL_ASSIGNEES):
+    record.effective_date = sealed_date(record)
+    if record.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
         record.set(c.APPROVAL_ASSIGNEES, [])
     if outcome_workflow(route):
         record.publication_status = c.RELEASE_IN_REVIEW

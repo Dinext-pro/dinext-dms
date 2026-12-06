@@ -50,6 +50,7 @@ catalog_specs=(
     cypress/e2e/original_preview.cy.js
     cypress/e2e/apps_launcher.cy.js
     cypress/e2e/sidebar_workflow_help.cy.js
+    cypress/e2e/workflow_requests.cy.js
     cypress/e2e/required_workflow_tasks.cy.js
     cypress/e2e/workflow_diagram.cy.js
     cypress/e2e/workspace_skeleton.cy.js

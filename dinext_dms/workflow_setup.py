@@ -174,7 +174,7 @@ def configure_acknowledgment_route():
             "is_active": 1,
             "workflow_state_field": c.ACK_STATE,
             "custom_activation_condition": (
-                f"doc.docstatus == 1 and (doc.publication_status == {c.EFFECTIVE_STATUS!r} "
+                f"doc.{c.ACK_REQUESTED} == 1 and doc.docstatus == 1 and (doc.publication_status == {c.EFFECTIVE_STATUS!r} "
                 f"or (not doc.publication_status and not doc.review_requested and not doc.approval_outcome "
                 f"and doc.workflow_state in ({c.SUBMITTED!r}, {c.APPROVED!r}))) "
                 f"and (not doc.{c.ACK_STATE} or doc.{c.ACK_STATE} == frappe.db.get_value("

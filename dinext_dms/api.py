@@ -156,6 +156,7 @@ def discard_draft(revision: str) -> RevisionSummary:
     if not record.approval_outcome:
         record.workflow_state = c.WITHDRAWN
     record.publication_status = c.WITHDRAWN
+    record.review_requested = 0
     with allow_revision_write(mode="discard"):
         record.save(ignore_permissions=True)
     return catalog.revision_view(record)

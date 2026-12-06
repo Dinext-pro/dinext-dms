@@ -18,11 +18,12 @@ from dinext_dms.catalog import unlink
 from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
+from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
     seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_exit_scenarios,
-    seed_workflow_diagram_scenario,
+    seed_workflow_diagram_scenario, seed_workflow_request_cards,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
 from dinext_dms.tests.test_thumbnails import sample_pdf
@@ -219,7 +220,7 @@ def main():
                               operation_id=frappe.generate_hash(), company=COMPANY, category=category,
                               primary_doctype="Project", primary_name=project)
             rows[category] = {"document": revision.document, "revision": revision.name, "title": revision.title}
-        approvals.request_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
+        start_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
         layout = seed_layout_fixtures(project)
         frappe.set_user("Administrator")
         frappe.db.commit()
@@ -231,6 +232,7 @@ def main():
         seed_custom_form_target(document, doctype)
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
+        requests = seed_workflow_request_cards()
         exits = seed_revision_exit_scenarios()
         originals = seed_original_preview_fixtures()
         frappe.set_user("Administrator")
@@ -244,6 +246,7 @@ def main():
         data["dmsCustomTarget"] = custom_form
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
+        data["dmsWorkflowRequests"] = requests
         data["dmsRevisionExit"] = exits
         data["dmsOriginalPreviews"] = originals
         data["dmsPrimaryContextAccess"] = primary

@@ -29,6 +29,7 @@ def is_due(effective_date):
 
 
 def prepare_confirmation(record):
+    record.review_requested = 0
     record.workflow_state = c.SUBMITTED
     record.sealed_at = now_datetime()
     record.effective_date = sealed_date(record)

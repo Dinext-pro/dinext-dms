@@ -55,6 +55,23 @@ export function visitDesk(path) {
 	});
 }
 
+
+export function prepareReviewRequest() {
+	const sidebar = ".managed-sidebar";
+	const edit = sidebar + ' button[data-action="edit"]';
+	const tab = sidebar + ' [role="tab"][data-fieldname="custom_dinext_approvers_tab"]';
+	cy.get(sidebar).then(($card) => {
+		if ($card.find('button[data-action="review"]').length) return;
+		cy.get(edit).click();
+		cy.get(tab).click();
+		cy.get(sidebar + ' input[data-fieldname="review_requested"][type="checkbox"]').check();
+		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("prepareReviewRequest");
+		cy.get(sidebar + ' button[data-action="save-edit"]').click();
+		cy.wait("@prepareReviewRequest").its("response.statusCode").should("eq", 200);
+		cy.get(edit).should("be.visible");
+	});
+}
+
 export function impersonateDeskUser({ actor = "Administrator", email, label, reason }) {
 	loginDeskSession(actor);
 	visitDesk("/app/document-management-console");

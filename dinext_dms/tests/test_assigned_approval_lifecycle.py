@@ -10,6 +10,7 @@ from dinext_dms.approver_selection import assigned_users
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import snapshot_fields
 from dinext_dms.tests.assigned_approvers_browser import make_case
+from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import AUTHOR, READER, REVIEWER_1, REVIEWER_2, seed, seed_attachment_project
 from dinext_dms.workflow_setup import ASSIGNED_APPROVAL
 
@@ -31,7 +32,7 @@ class TestAssignedApprovalLifecycle(FrappeTestCase):
 
     def _start(self, revision, reviewers):
         frappe.set_user(AUTHOR)
-        api.request_review(revision.name, frappe.generate_hash(), ASSIGNED_APPROVAL)
+        start_review(revision.name, frappe.generate_hash(), ASSIGNED_APPROVAL)
         tasks = frappe.get_all("Workflow Task", filters={
             "reference_doctype": c.REVISION, "reference_name": revision.name, "workflow": ASSIGNED_APPROVAL,
             "workflow_state": c.PENDING, "status": "Working",

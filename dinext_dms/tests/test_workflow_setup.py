@@ -46,10 +46,11 @@ class TestWorkflowSetup(TestCase):
         self.assertEqual({row["doc_status"] for row in route["states"]}, {"1"})
         self.assertEqual(route["custom_selection_order"], 30)
         condition = route["custom_activation_condition"]
-        effective = _dict(docstatus=1, publication_status="Effective", acknowledgment_state=None)
+        effective = _dict(docstatus=1, publication_status="Effective", acknowledgment_state=None, ack_requested=1)
         frappe.db.get_value.return_value = "Ready to circulate"
         globals_ = {"frappe": frappe}
         self.assertTrue(safe_eval(condition, globals_, {"doc": effective}))
+        self.assertFalse(safe_eval(condition, globals_, {"doc": _dict(effective, ack_requested=0)}))
         for status in (0, 2):
             self.assertFalse(safe_eval(condition, globals_, {"doc": _dict(effective, docstatus=status)}))
         for state, selected in (("Ready to circulate", True), ("Custom completed state", False)):

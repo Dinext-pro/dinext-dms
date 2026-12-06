@@ -1,4 +1,4 @@
-import { loginDeskSession, selectUploadFiles, visitDesk } from "../support/desk";
+import { loginDeskSession, selectUploadFiles, visitDesk, prepareReviewRequest } from "../support/desk";
 
 const path = "/app/document-management-console";
 const editor = "dms-editor@example.test";
@@ -83,6 +83,7 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 			fileName: "reworked.txt",
 		});
 		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Draft");
+		prepareReviewRequest();
 		const requestReview = '.paperless-sidebar button[data-action="review"]';
 		cy.get(requestReview).should("be.visible");
 		cy.get('.paperless-sidebar [data-action="edit"]').click();

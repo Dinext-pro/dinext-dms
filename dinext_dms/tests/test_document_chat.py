@@ -15,6 +15,7 @@ from werkzeug.wrappers import Request
 from dinext_dms import api, chat, chat_storage, semantic
 from dinext_dms import constants as c
 from dinext_dms.rag_config import ChatConfig, EmbeddingConfig
+from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, COMPANY, READER, RESTRICTED, seed
 from dinext_dms.tests.test_native_features import make_revision, register
 from dinext_dms.versions import version_filters
@@ -293,7 +294,7 @@ class TestDocumentChat(FrappeTestCase):
             return np.asarray([[1, 0] if "cobalt" in text.lower() else [0, 1] for text in texts], dtype="float32")
 
         self.embed.side_effect = vectors_for_scan
-        approvals.request_review(first.name, frappe.generate_hash(length=22))
+        start_review(first.name, frappe.generate_hash(length=22))
         for approver in (REVIEWER_1, REVIEWER_2):
             frappe.set_user(approver)
             task = frappe.db.get_value("Workflow Task", {
@@ -309,7 +310,7 @@ class TestDocumentChat(FrappeTestCase):
             c.VERSION, version_filters(pending.document, name=pending.source_version_id),
             "ocr_content", "Synthetic withheld revision",
         )
-        self.assertEqual(approvals.request_review(pending.name, frappe.generate_hash(length=22)).workflow_state, c.PENDING)
+        self.assertEqual(start_review(pending.name, frappe.generate_hash(length=22)).workflow_state, c.PENDING)
         self.assertFalse(semantic.index_revision(pending.name))
 
         frappe.set_user(READER)
