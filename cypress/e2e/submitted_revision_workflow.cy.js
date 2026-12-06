@@ -97,6 +97,20 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		});
 	});
 
+	it("explains an unassignable starting transition and offers it to the assigned editor", () => {
+		const { ackDocument: document, ackV1: revision } = fixture();
+		const start = '.paperless-sidebar button[data-action="acknowledgment"]';
+		open("Administrator", document, revision);
+		cy.get(start).should("not.exist");
+		cy.window().then(win => {
+			const reason = win.__("You cannot receive a task for the starting action of this acknowledgment Workflow.");
+			cy.get(".paperless-sidebar [data-dms-workflow-error]").should("be.visible").and("contain.text", reason);
+		});
+		open(editor, document, revision);
+		cy.get(start).should("be.visible");
+		cy.get(".paperless-sidebar [data-dms-workflow-error]").should("not.exist");
+	});
+
 	it("keeps acknowledgment actionable on a superseded revision", () => {
 		const { ackDocument: document, ackV1: v1, ackV2: v2, ackTitle: title } = fixture();
 		open(reviewers[0], document, v1);

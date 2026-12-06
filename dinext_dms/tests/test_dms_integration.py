@@ -552,6 +552,59 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertFalse(approvals.acknowledgment_digest_item(last, source, READER))
         self.assertFalse(_workflow_task(first.document, [first], active=True))
 
+    def test_acknowledgment_does_not_offer_an_unassignable_start(self):
+        from dinext_dms.acknowledgment import DOCTYPE, start
+
+        self._grant_acknowledgment_role()
+        first = self.make_revision(number=self.request_id())
+        api.submit_revision(first.name, self.request_id())
+
+        frappe.set_user("Administrator")
+        effective = console.get_document(first.document)["effective"]
+        self.assertFalse(effective.get("acknowledgment_transitions"))
+        self.assertTrue(effective.get("routing_error"))
+        tasks = {"reference_doctype": DOCTYPE}
+        task_count = frappe.db.count("Workflow Task", tasks)
+        with self.assertRaisesRegex(frappe.ValidationError, "cannot receive a task"):
+            start(first.name, self.request_id())
+        self.assertFalse(frappe.db.exists(DOCTYPE, {"revision": first.name}))
+        self.assertEqual(frappe.db.count("Workflow Task", tasks), task_count)
+
+        frappe.set_user(AUTHOR)
+        effective = console.get_document(first.document)["effective"]
+        transition, = effective["acknowledgment_transitions"]
+        self.assertEqual(transition["action"], c.ACK_START)
+        source = start(first.name, self.request_id(),
+                       expected_workflow=effective["acknowledgment_workflow"],
+                       transition_uuid=transition["transition_uuid"])["name"]
+        self.assertTrue(frappe.db.exists("Workflow Task", dict(
+            tasks, reference_name=source, approver=REVIEWER_1, status="Working",
+        )))
+
+    def test_acknowledgment_respects_a_start_assigned_through_all(self):
+        from dinext_dms.acknowledgment import DOCTYPE, start
+
+        self._grant_acknowledgment_role()
+        revision = self.make_revision(number=self.request_id())
+        api.submit_revision(revision.name, self.request_id())
+
+        frappe.set_user("Administrator")
+        route = frappe.get_doc("Workflow", INDEPENDENT_ACKNOWLEDGMENT)
+        transition = next(row for row in route.transitions if row.state == route.states[0].state)
+        frappe.db.set_value(transition.doctype, transition.name, {
+            "allowed": "All", "condition": "doc.owner == frappe.session.user",
+        })
+        frappe.clear_document_cache("Workflow", route.name)
+
+        action, = console.get_document(revision.document)["effective"]["acknowledgment_transitions"]
+        source = start(revision.name, self.request_id(), expected_workflow=route.name,
+                       transition_uuid=action["transition_uuid"])["name"]
+        self.assertEqual(frappe.db.get_value(DOCTYPE, source, c.ACK_STATE), c.ACK_PENDING)
+        self.assertTrue(frappe.db.exists("Workflow Task", {
+            "reference_doctype": DOCTYPE, "reference_name": source,
+            "workflow_state": route.states[0].state, "performed_as": "Administrator", "status": "Completed",
+        }))
+
     def test_acknowledgment_rejects_an_empty_eligible_group(self):
         from frappe.utils.user import get_users_with_role
         from dinext_dms.acknowledgment import DOCTYPE

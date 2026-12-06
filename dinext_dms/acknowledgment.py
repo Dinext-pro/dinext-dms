@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 import frappe
 from frappe import _
 from frappe.utils import get_url
+from frappe.utils.user import get_users_with_role
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
@@ -124,6 +125,12 @@ def _new_source(parent, revision, operation_key=None):
     })
 
 
+def _can_receive_start_task(role, user):
+    if role == "All":
+        return bool(frappe.db.exists("User", {"name": user, "enabled": 1, "user_type": "System User"}))
+    return user in get_users_with_role(role)
+
+
 def _start_transitions(source):
     from dinext_common.workflow_approval.lifecycle import is_engine_enabled
     from dinext_common.workflow_approval.scenarios import service
@@ -135,7 +142,11 @@ def _start_transitions(source):
     if not workflow or not workflow_matches(workflow) or not workflow.states:
         frappe.throw(_("Configure a Workflow for document acknowledgment."))
     _validate_workflow(workflow)
-    return workflow, _start_actions(workflow, source, state_field=c.ACK_STATE)
+    starts = _start_actions(workflow, source, state_field=c.ACK_STATE)
+    available = [row for row in starts if _can_receive_start_task(row.allowed, frappe.session.user)]
+    if starts and not available:
+        frappe.throw(_("You cannot receive a task for the starting action of this acknowledgment Workflow."))
+    return workflow, available
 
 
 def _validate_workflow(workflow):

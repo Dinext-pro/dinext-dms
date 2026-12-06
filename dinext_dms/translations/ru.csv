@@ -1049,3 +1049,4 @@ Versions,Версии
 "Document acknowledgments are kept with their history.","Запись ознакомления хранится вместе с историей."
 "An acknowledgment identifier cannot be changed.","Идентификатор ознакомления нельзя изменить."
 "Keep Workflow history with the document acknowledgment.","История маршрута хранится вместе с записью ознакомления."
+You cannot receive a task for the starting action of this acknowledgment Workflow.,Вам нельзя назначить задание для запуска этого маршрута ознакомления.
