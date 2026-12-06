@@ -1,0 +1,7 @@
+{
+  "app": "dinext_dms",
+  "package_dir": "dinext_dms",
+  "mode": "repository",
+  "gitflow": true,
+  "frontend_tests": false
+}

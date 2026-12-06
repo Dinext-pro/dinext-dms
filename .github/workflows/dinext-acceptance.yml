@@ -1,10 +1,8 @@
 name: Dinext acceptance
 
 on:
-  pull_request:
   push:
     branches:
-      - feat/dinext_dms
       - develop
       - main
       - release/**

@@ -1,16 +1,26 @@
 [English](README.md)
 
-<a href="https://dinext.ru"><img src="https://static.tildacdn.com/tild3966-6163-4333-b264-336635373830/logo.png" alt="Dinext" width="128"></a>
+<!-- dinext-presentation:start -->
+<p align="center">
+  <a href="https://dinext.ru"><img src="docs/assets/readme/dinext-logo.png" alt="Dinext" width="128"></a>
+</p>
+<h1 align="center">Dinext DMS</h1>
+
+<hr>
+
+<p align="center">Редакции, согласование и ознакомление с документами в Frappe Desk.</p>
+
+<p align="center">
+  <a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-81cc02df826b"><img src="docs/assets/readme/overview-ru.png" alt="Каталог документов и предпросмотр PDF выбранной редакции в консоли управления документами." width="960"></a>
+</p>
+<p align="center"><sub>Каталог документов и предпросмотр PDF выбранной редакции в консоли управления документами.</sub></p>
+
+<p align="center">
+  <a href="https://dinext.ru">Сайт</a> · <a href="https://docs.dinext.ru">Документация</a>
+</p>
+<!-- dinext-presentation:end -->
 
 # Dinext DMS
-
-Редакции, согласование и ознакомление с документами в Frappe Desk.
-
-<a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-81cc02df826b"><img src="https://dinext-screenshots.ikhmel.chatgpt.site/originals/document-preview-ru-light-81cc02df82.png" alt="Консоль управления документами с каталогом, выбором редакции и предпросмотром PDF" width="960"></a>
-
-Предпросмотр редакции в консоли управления документами. Нажмите на изображение, чтобы открыть его в галерее Dinext.
-
-[Сайт Dinext](https://dinext.ru) · [Документация Dinext](https://docs.dinext.ru)
 
 [Возможности](#-возможности) · [Установка](#-установка) · [Работа в Desk](#-работа-в-desk) · [Настройка](#-настройка) · [Структура репозитория](#-структура-репозитория) · [Документация](#-документация)
 
@@ -57,7 +67,7 @@ git switch --detach "${DMS_REF:?Set DMS_REF to the approved tag or commit}" &&
 
 Установщик включает параллельное согласование и задаёт `server_script_enabled` для нового bench. Когда Frappe сохраняет `ToDo`, включая задания согласования, запускается серверный скрипт `IssueAssignUserGroup` из Dinext Common.
 
-Ветка форка Document Management `dinext/vendor/main` хранит выбранный исходный коммит. Поддержка Frappe v15 ведётся в `dinext/main/v15`. Для воспроизводимой установки используйте SHA из файла зависимостей. [Обновление и приёмка](https://github.com/Dinext-pro/dinext-docs/blob/docs/openspec/changes/integrate-frappe-dms/verification.md)
+Ветка форка Document Management `dinext/vendor/main` хранит выбранный исходный коммит. Поддержка Frappe v15 ведётся в `dinext/main/v15`. Для воспроизводимой установки используйте SHA из файла зависимостей. [Обновление существующего сайта](#обновление-существующего-сайта)
 
 ## 🛠️ Работа в Desk
 
@@ -142,6 +152,7 @@ dinext-dms/
 │   ├── public/        Адаптер Desk, стили и клиентские ресурсы
 │   ├── tests/         Серверные тесты и синтетические данные для браузера
 │   └── translations/ Переводы
+├── docs/              Логотип и скриншоты для README
 ├── openspec/          Указатель на общее хранилище спецификаций
 ├── scripts/           Установщик и команды локальной приёмки
 ├── apps.lock          Источники и SHA коммитов зависимостей
@@ -169,12 +180,12 @@ flowchart TD
 
 ## 🤝 Участие в разработке
 
-Опишите изменение в общем хранилище OpenSpec и следуйте маршруту рабочая ветка → `develop` → ветка выпуска → `main`. Обновляйте обе версии README одним изменением. Для разработки и приёмки используйте основной сайт WSL `http://localhost:8000/` и отдельные синтетические проекты. [Процесс разработки Dinext](https://github.com/Dinext-pro/dinext-docs/blob/docs/process/development-management/github-development-workflow.md)
+Опишите изменение в общем хранилище OpenSpec и следуйте маршруту рабочая ветка → `develop` → ветка выпуска → `main`. Обновляйте обе версии README одним изменением. Для разработки и приёмки используйте основной сайт WSL `http://localhost:8000/` и отдельные синтетические проекты.
 
 ## 📄 Документация
 
 - [Документация Dinext](https://docs.dinext.ru)
-- [Спецификация и приёмка Dinext DMS](https://github.com/Dinext-pro/dinext-docs/tree/docs/openspec/changes/integrate-frappe-dms)
+- [Проверки Dinext DMS на GitHub](https://github.com/Dinext-pro/dinext-dms/actions/workflows/dinext-validation.yml)
 - [Исходный Frappe Document Management](https://github.com/ernestoruiz89/Frappe-Document-Management)
 - [Установщик](scripts/install.sh) · [Закреплённые зависимости](apps.lock) · [Сценарий приёмки](.github/workflows/dinext-acceptance.yml)
 
@@ -234,3 +245,7 @@ bench --site <site> execute dinext_dms.route_cutover.run --kwargs '{"apply": tru
 Для `submitted_revision_workflow.cy.js` запустите `dinext_dms.tests.fixtures.seed_revision_workflow_scenarios` через `bench --site <site> execute`. Передайте JSON-результат в `CYPRESS_dmsRevisionWorkflow`, а пароль тестовых пользователей — в `CYPRESS_dmsPassword`. Перед каждым прогоном создавайте новые редакции: голоса и переходы ознакомления меняют их состояние.
 
 При чистой установке CI проверяет закреплённые зависимости и сверяет восстановленные оригиналы, предпросмотры, состав согласующих, решения и замечания. После восстановления проверка продолжает незавершённое согласование. Браузерные тесты охватывают оба провайдера Document. Проверки одновременных операций используют отдельные соединения с базой, а проверка отложенного ввода в действие — обработчик RQ.
+
+## Лицензия
+
+Dinext DMS распространяется по лицензии [GNU General Public License версии 3](LICENSE).

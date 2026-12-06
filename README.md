@@ -1,16 +1,26 @@
 [Русский](README.ru.md)
 
-<a href="https://dinext.pro"><img src="https://static.tildacdn.com/tild3966-6163-4333-b264-336635373830/logo.png" alt="Dinext" width="128"></a>
+<!-- dinext-presentation:start -->
+<p align="center">
+  <a href="https://dinext.pro"><img src="docs/assets/readme/dinext-logo.png" alt="Dinext" width="128"></a>
+</p>
+<h1 align="center">Dinext DMS</h1>
+
+<hr>
+
+<p align="center">Manage document revisions, approvals and acknowledgment in Frappe Desk.</p>
+
+<p align="center">
+  <a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-c99a9b112f05"><img src="docs/assets/readme/overview-en.png" alt="Document catalog and PDF preview of the selected revision in the Document Management Console." width="960"></a>
+</p>
+<p align="center"><sub>Document catalog and PDF preview of the selected revision in the Document Management Console.</sub></p>
+
+<p align="center">
+  <a href="https://dinext.pro">Website</a> · <a href="https://docs.dinext.ru">Documentation</a>
+</p>
+<!-- dinext-presentation:end -->
 
 # Dinext DMS
-
-Manage document revisions, approvals and acknowledgment in Frappe Desk.
-
-<a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-c99a9b112f05"><img src="https://dinext-screenshots.ikhmel.chatgpt.site/originals/document-preview-en-light-c99a9b112f.png" alt="Document Management Console with the document catalog, revision selector and PDF preview" width="960"></a>
-
-A document revision open in the console. Click the image to view it in the Dinext gallery.
-
-[Dinext website](https://dinext.pro) · [Dinext documentation](https://docs.dinext.ru)
 
 [Features](#-features) · [Installation](#-installation) · [Usage](#-usage) · [Configuration](#-configuration) · [Repository structure](#-repository-structure) · [Documentation](#-documentation)
 
@@ -57,7 +67,7 @@ The installer uses the current DMS commit and the pinned dependencies in [apps.l
 
 The installer enables parallel approval and sets `server_script_enabled` on the new bench. When Frappe saves a `ToDo`, including an approval task, it runs the Dinext Common `IssueAssignUserGroup` server script.
 
-The Document Management fork keeps the selected upstream commit on `dinext/vendor/main` and supports Frappe v15 on `dinext/main/v15`. Use the commit in the lock file to reproduce the installation. [Upgrade and acceptance records](https://github.com/Dinext-pro/dinext-docs/blob/docs/openspec/changes/integrate-frappe-dms/verification.md)
+The Document Management fork keeps the selected upstream commit on `dinext/vendor/main` and supports Frappe v15 on `dinext/main/v15`. Use the commit in the lock file to reproduce the installation. [Updating an existing site](#update-an-existing-site)
 
 ## 🛠️ Usage
 
@@ -142,6 +152,7 @@ dinext-dms/
 │   ├── public/        Desk adapter, styles and client assets
 │   ├── tests/         Server tests and synthetic browser fixtures
 │   └── translations/ Localized strings
+├── docs/              README logo and screenshots
 ├── openspec/          Pointer to the shared specification store
 ├── scripts/           Installer and local acceptance entry points
 ├── apps.lock          Installed dependency sources and commit SHAs
@@ -169,12 +180,12 @@ flowchart TD
 
 ## 🤝 Contributing
 
-Record the change in the shared OpenSpec store and follow the feature branch → `develop` → release branch → `main` process. Keep both READMEs in the same change. For local development and acceptance, use the main WSL site at `http://localhost:8000/` and separate synthetic projects. [Dinext development workflow](https://github.com/Dinext-pro/dinext-docs/blob/docs/process/development-management/github-development-workflow.md)
+Record the change in the shared OpenSpec store and follow the feature branch → `develop` → release branch → `main` process. Keep both READMEs in the same change. For local development and acceptance, use the main WSL site at `http://localhost:8000/` and separate synthetic projects.
 
 ## 📄 Documentation
 
 - [Dinext documentation](https://docs.dinext.ru)
-- [Dinext DMS specification and acceptance](https://github.com/Dinext-pro/dinext-docs/tree/docs/openspec/changes/integrate-frappe-dms)
+- [Dinext DMS acceptance runs](https://github.com/Dinext-pro/dinext-dms/actions/workflows/dinext-validation.yml)
 - [Frappe Document Management upstream](https://github.com/ernestoruiz89/Frappe-Document-Management)
 - [Installer](scripts/install.sh) · [Pinned dependencies](apps.lock) · [Acceptance workflow](.github/workflows/dinext-acceptance.yml)
 
@@ -234,3 +245,7 @@ Run `bench --site <site> run-tests --app dinext_dms` with tests enabled on the a
 For `submitted_revision_workflow.cy.js`, run `dinext_dms.tests.fixtures.seed_revision_workflow_scenarios` with `bench --site <site> execute`. Pass its JSON result as `CYPRESS_dmsRevisionWorkflow` and the fixture password as `CYPRESS_dmsPassword`. The scenarios use freshly seeded revisions because votes and acknowledgment transitions change their state.
 
 On a clean installation, CI verifies the pinned dependencies and checks restored originals, previews, reviewers, decisions and comments. The restore check resumes a pending approval. Browser coverage includes both Document providers. Concurrency tests use separate database connections and an RQ worker for scheduled release.
+
+## License
+
+Dinext DMS is licensed under the [GNU General Public License, version 3](LICENSE).
