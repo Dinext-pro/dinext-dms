@@ -182,26 +182,29 @@ def matches_revision_text(query, title, document_number, text=""):
     return matcher.matches(document_number, title, text, fuzzy=True)
 
 
-def match_revision_batch(revision_names, matcher, *, include_content, candidates):
+def match_revision_batch(revision_names, matcher, *, include_content, candidates, content_revisions=None):
     revisions = frappe.get_all(
         c.REVISION, filters={"name": ("in", revision_names)},
         fields=["name", "document", "title", "document_number", "source_version_id", "original_file",
                 "original_sha256", "metadata_snapshot", "current_field_values"],
     )
+    content_names = {
+        row.name for row in revisions
+        if include_content and (content_revisions is None or row.name in content_revisions)
+    }
+    source_ids = {row.source_version_id for row in revisions if row.name in content_names and row.source_version_id}
     sources = {}
-    if include_content:
-        source_ids = {row.source_version_id for row in revisions if row.source_version_id}
-        if source_ids:
-            sources = {
-                row.name: row for row in frappe.get_all(
-                    c.VERSION, filters=version_filters(name=("in", sorted(source_ids))),
-                    fields=version_fields("name", "document", "original_id", "file_checksum", "ocr_content"),
-                )
-            }
+    if source_ids:
+        sources = {
+            row.name: row for row in frappe.get_all(
+                c.VERSION, filters=version_filters(name=("in", sorted(source_ids))),
+                fields=version_fields("name", "document", "original_id", "file_checksum", "ocr_content"),
+            )
+        }
     return {
         row.name for row in revisions
         if revision_search_excerpt(
-            matcher, row, include_content=include_content, candidate=candidates.get(row.document), sources=sources,
+            matcher, row, include_content=row.name in content_names, candidate=candidates.get(row.document), sources=sources,
         ) is not None
     }
 

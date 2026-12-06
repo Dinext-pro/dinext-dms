@@ -176,8 +176,12 @@ class TestConsole(FrappeTestCase):
             {item["name"] for item in console.list_documents(selected)["items"]},
             {draft.name, registered.name},
         )
-        self.assertEqual(
+        self.assertCountEqual(
             [item["name"] for item in console.list_documents({**selected, "scope": "effective"})["items"]],
+            [draft.name, registered.name],
+        )
+        self.assertEqual(
+            [item["name"] for item in catalog.list_documents(scope="effective", **context)["items"]],
             [registered.name],
         )
 
@@ -192,6 +196,45 @@ class TestConsole(FrappeTestCase):
         self.assertFalse(console.has_related_documents(**context))
         self.assertEqual(console.list_documents(selected), {"items": [], "next": None, "unavailable": True})
         self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
+
+    def test_default_catalog_includes_readable_unpublished_documents(self):
+        tag = self.make_tag()
+        effective = self.make_document()
+        draft = ingest(
+            title="DMS unpublished example", filename="draft.txt", content=b"Synthetic draft",
+            operation_id=frappe.generate_hash(length=20), company=COMPANY, category=ARCHIVE_CATEGORY,
+        )
+        replacement = ingest(
+            document=effective.document, title="DMS working replacement", filename="working.txt",
+            content=b"Synthetic replacement", operation_id=frappe.generate_hash(length=20),
+        )
+        for revision in (effective, draft):
+            console.update_tags(revision.document, add=[tag])
+        frappe.db.set_value(
+            c.VERSION, version_filters(draft.document, name=draft.source_version_id),
+            "ocr_content", "unpublishedocr",
+        )
+        filters = {"tags": [tag], "sort_by": "title_asc"}
+
+        def names(**more):
+            return [row["name"] for row in console.list_documents({**filters, **more})["items"]]
+
+        self.assertEqual(names(), [effective.name, draft.name])
+        self.assertEqual(names(scope="working"), [draft.name, replacement.name])
+        self.assertEqual(names(query="unpublished example -unpublishedocr"), [draft.name])
+        self.assertEqual(names(query="unpublishedocr"), [])
+        self.assertEqual(names(query=f"id:{draft.document}"), [draft.name])
+        with patch.object(catalog, "PAGE_SIZE", 1):
+            first = console.list_documents(filters, cursor="")
+            self.assertEqual(first["next"], 1)
+            second = console.list_documents(filters, start=first["next"], cursor=first.get("next_cursor"))
+        self.assertEqual([row["name"] for row in first["items"] + second["items"]], [effective.name, draft.name])
+        self.assertIsNone(second["next"])
+
+        frappe.set_user(READER)
+        self.assertEqual(names(), [effective.name])
+        self.assertEqual(names(scope="working"), [])
+        self.assertEqual(names(query=f"id:{draft.document}"), [])
 
     def test_working_and_processing_errors_filter_the_same_selected_revision(self):
         effective = self.make_document()

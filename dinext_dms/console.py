@@ -367,6 +367,8 @@ def _catalog_parameters(selected, revision=None, exact_document=None):
 def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browser=None,
                   exact_document=None) -> ConsolePageResponse:
     start = max(0, min(cint(start), 100000))
+    if selected["scope"] == "effective":
+        selected = {**selected, "scope": "catalog"}
     # The opaque continuation contains an internal row offset, which may include
     # records outside the user's access. Older callers can still use visible offsets.
     scan_start = _scan_position(cursor, selected, start) if cursor is not None and frappe.conf.encryption_key else None

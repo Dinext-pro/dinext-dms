@@ -33,7 +33,7 @@ from dinext_dms.revisions import can_discard_revision, display_state, was_publis
 from dinext_dms.versions import version_filters
 from dinext_dms.target_records import target_creation
 
-SCOPES = {"effective", "working", "archive", "processing_errors", "related"}
+SCOPES = {"effective", "working", "archive", "processing_errors", "related", "catalog"}
 
 PAGE_SIZE = 25
 DOCUMENT_ORDERS = {
@@ -490,7 +490,7 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
         order = frappe.qb.asc if direction == "asc" else frappe.qb.desc
         candidates = candidates.orderby(document[field], document.name, order=order)
         if not simple_selection and physical_folders is None and not previews_only:
-            return [(name, None) for (name,) in candidates.run()]
+            return [(name, None, None) for (name,) in candidates.run()]
 
     revision = frappe.qb.DocType(c.REVISION)
     # The join enumerates only revisions that could be displayed. The caller still
@@ -509,7 +509,10 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
             chosen = revision.name.isin(sorted(pinned))
             if unpinned:
                 chosen |= default_revision & document.name.isin(unpinned)
-    candidates = candidates.select(revision.name).join(revision).on(revision.document == document.name).where(chosen)
+    candidates = (
+        candidates.select(revision.name, document[c.EFFECTIVE])
+        .join(revision).on(revision.document == document.name).where(chosen)
+    )
     if physical_folders is not None:
         names = [name for name in physical_folders if name]
         condition = revision.folder.isin(names) if names else None
@@ -658,8 +661,8 @@ def list_documents(
         filters["name"] = ("in", sorted(document_names))
 
     revision_field = c.WORKING if my_approvals or scope == "working" else c.EFFECTIVE
-    include_working = scope == "related" and not my_approvals
-    simple_selection = references is None and pending is None and not include_working
+    include_working = scope in {"catalog", "related"} and not my_approvals
+    simple_selection = references is None and pending is None
     cursor = (scan_start or 0) if simple_selection else 0
     visible = start if cursor else 0
     results = []
@@ -694,10 +697,11 @@ def list_documents(
             # Candidate matches are internal. Permissions and the exact live excerpt still
             # have to be checked before any document or text can enter the result.
             matching_revisions = match_revision_batch(
-                [revision for _, revision in rows], matcher, include_content=ocr_allowed and scope != "working",
-                candidates=hits,
+                [revision for _, revision, _ in rows], matcher,
+                include_content=ocr_allowed and scope != "working", candidates=hits,
+                content_revisions={revision for _, revision, effective in rows if revision == effective},
             )
-        for index, (name, ordered_revision) in enumerate(rows):
+        for index, (name, ordered_revision, _) in enumerate(rows):
             if matching_revisions is not None and ordered_revision not in matching_revisions:
                 continue
             parent = read_catalog_record(c.DOCUMENT, name)

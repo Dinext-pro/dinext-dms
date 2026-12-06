@@ -10,7 +10,7 @@ from dinext_dms.models import (
     RevisionSummary, TargetRecord,
 )
 
-DocumentScope = Literal["effective", "working", "related"]
+DocumentScope = Literal["effective", "working", "related", "catalog"]
 DocumentSort = Literal["modified_desc", "modified_asc", "creation_desc", "title_asc", "title_desc", "document_code_asc"]
 ViewMode = Literal["grid", "large", "list"]
 
