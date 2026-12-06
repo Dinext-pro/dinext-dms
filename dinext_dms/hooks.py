@@ -131,6 +131,7 @@ app_include_js = [
     "/assets/dinext_dms/js/desk_attachments.js",
 ]
 app_include_css = ["/assets/dinext_dms/css/desk_attachments.css"]
+update_website_context = ["dinext_dms.navigation.update_apps_page_context"]
 override_whitelisted_methods = {
     "frappe.desk.form.load.getdoctype": "dinext_dms.document_desk.getdoctype",
     "document_management.frappe_document_management.doctype.document_management_settings.document_management_settings.check_system_health":

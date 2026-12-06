@@ -23,6 +23,7 @@ REQUIRED_CASE_SUITES = {
 }
 BROWSER = {
     "Installed Document providers": "installed_providers",
+    "Document Management app launcher": "apps_launcher",
     **REQUIRED_CASE_SUITES,
     "Document tags in the DMS console": "grid_thumbnails",
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
