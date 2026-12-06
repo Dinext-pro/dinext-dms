@@ -502,6 +502,88 @@ class TestConsole(FrappeTestCase):
             [second.document],
         )
 
+    def test_managed_and_autonomous_tags_use_the_native_table(self):
+        from document_management.frappe_document_management.page.document_management_console import (
+            document_management_console as native,
+        )
+
+        tag = self.make_tag()
+        revision = self.make_document()
+        console.update_tags(revision.document, add=[tag])
+        frappe.set_user("Administrator")
+        standalone = frappe.get_doc({
+            "doctype": c.DOCUMENT, "title": "Standalone tag fixture",
+        }).insert()
+        native.update_document_metadata(standalone.name, tags=[tag])
+
+        self.assertCountEqual(frappe.get_all(
+            "Document Tag Link", filters={"tag": tag, "parenttype": "Document", "parentfield": "tags"},
+            pluck="parent",
+        ), [revision.document, standalone.name])
+        self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, revision.document).tags], [tag])
+
+        frappe.set_user(READER)
+        self.assertEqual(
+            [row["document"] for row in console.list_documents({"tags": [tag]})["items"]],
+            [revision.document],
+        )
+        self.assertEqual([row.name for row in native.get_documents(tags=[tag])], [standalone.name])
+
+        frappe.set_user(AUTHOR)
+        console.update_tags(revision.document, remove=[tag])
+        self.assertFalse(frappe.get_doc(c.DOCUMENT, revision.document).tags)
+        self.assertEqual(console.get_document(revision.document)["effective"]["name"], revision.name)
+        self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, standalone.name).tags], [tag])
+
+    def test_managed_tag_links_are_protected_from_direct_api_access(self):
+        from document_management.frappe_document_management.utils.document_provider import provider_write
+        from frappe import client
+
+        from dinext_dms import document_desk, link_permissions
+
+        tag = self.make_tag()
+        replacement = self.make_tag()
+        revision = self.make_document()
+        parent = frappe.get_doc(c.DOCUMENT, revision.document)
+        managed_link = parent.append("tags", {"tag": tag})
+        with provider_write(c.PROVIDER):
+            parent.save(ignore_permissions=True)
+
+        frappe.set_user("Administrator")
+        standalone = frappe.get_doc({
+            "doctype": c.DOCUMENT, "title": "Standalone tag access fixture", "tags": [{"tag": tag}],
+        }).insert()
+        ordinary_link, = standalone.tags
+        frappe.set_user(READER)
+        self.assertEqual(
+            [row.name for row in client.get_list("Document Tag Link", filters={"tag": tag}, parent="Document")],
+            [ordinary_link.name],
+        )
+        self.assertEqual(
+            document_desk.client_get("Document Tag Link", ordinary_link.name, parent="Document")["tag"], tag,
+        )
+        for read in (
+            lambda: document_desk.client_get("Document Tag Link", managed_link.name, parent="Document"),
+            lambda: document_desk.client_get("Document Tag Link", filters={"name": managed_link.name},
+                                             parent="Document"),
+            lambda: link_permissions.get_link_title("Document Tag Link", managed_link.name),
+        ):
+            with self.assertRaises((frappe.PermissionError, frappe.DoesNotExistError)):
+                read()
+
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.PermissionError):
+            frappe.share.add("Document Tag Link", managed_link.name, user=READER)
+        row = frappe.get_doc("Document Tag Link", managed_link.name)
+        row.tag = replacement
+        with self.assertRaises(frappe.PermissionError):
+            row.save()
+        with self.assertRaises(frappe.PermissionError):
+            standalone.append("tags", {"name": managed_link.name, "tag": tag})
+            standalone.save()
+        self.assertEqual(frappe.db.get_value("Document Tag Link", managed_link.name, ["parent", "tag"]),
+                         (revision.document, tag))
+
     def test_filter_management_follows_create_and_record_permissions(self):
         shared = self.make_tag()
         other = self.make_tag()

@@ -214,7 +214,7 @@ def purge(document: str):
         frappe.throw(_("Only drafts without references, sealed revisions or Workflow history can be removed."))
     if contexts:
         frappe.db.delete("Workflow Document Context", {"name": ("in", contexts)})
-    frappe.db.delete(c.TAG_LINK, {"parent": document, "parenttype": c.DOCUMENT})
+    frappe.db.delete(c.TAG_LINK, {"parent": document, "parenttype": c.DOCUMENT, "parentfield": c.TAGS_FIELD})
     frappe.db.delete(c.VERSION, version_filters(document))
     frappe.db.delete(c.REVISION, {"document": document})
     frappe.db.delete(c.DOCUMENT, {"name": document, c.OWNER_FIELD: c.PROVIDER})

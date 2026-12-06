@@ -31,7 +31,7 @@ REVISION_IDENTITY_FIELDS = {"title", "document_code"}
 READ_ONLY = {"category", "party_type", "party_name", "status", "current_version", "versions", "tags", "ocr_status", c.COMPANY}
 INTERNAL_FIELDS = {
     c.OWNER_FIELD, c.WORKING, c.EFFECTIVE, c.TARGET_DOCTYPE, c.TARGET_NAME, c.TARGET_CREATION,
-    c.TAGS_FIELD, c.VERSIONS_FIELD, c.MANAGEMENT_MODE, "is_deleted", "deleted_at", "deleted_by",
+    c.VERSIONS_FIELD, c.MANAGEMENT_MODE, "is_deleted", "deleted_at", "deleted_by",
 }
 UNSUPPORTED_TYPES = {"Password", "Attach", "Attach Image"}
 STANDALONE_DETAILS_FIELDS = {"party_type", "party_name", "tags"}

@@ -242,11 +242,9 @@ Decision submitted.,Решение отправлено.
 Your action required,Требуется ваше действие
 Protected document records cannot be shared.,Нельзя предоставлять общий доступ к защищённым записям документов.
 Remove existing shares for protected document records.,Удалите существующие разрешения общего доступа к защищённым записям документов.
-Dinext Document,Документ Dinext
 Managed File Versions,Управляемые версии файла
 Managed File Name,Имя управляемого файла
 Managed File SHA-256,SHA-256 управляемого файла
-Dinext Document Tag,Тег документа Dinext
 Original Identifier,Идентификатор оригинала
 Preview SHA-256,SHA-256 предпросмотра
 Processing Lease,Идентификатор обработки

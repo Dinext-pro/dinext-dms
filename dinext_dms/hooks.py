@@ -13,26 +13,25 @@ after_install = [
 after_migrate = "dinext_dms.setup.configure"
 
 has_permission = {
+    "Dinext Document Reference": "dinext_dms.access.deny_internal",
     "Dinext Document Revision": "dinext_dms.access.revision_permission",
     "Document Share Link": "dinext_dms.sharing.share_link_permission",
     "Document Version": "dinext_dms.versions.version_permission",
 }
 permission_query_conditions = {
+    "Dinext Document Reference": "dinext_dms.access.hide_internal",
+    "Document Tag Link": "dinext_dms.tag_links.tag_link_query",
     "Dinext Document Revision": "dinext_dms.access.revision_query",
     "Document Share Link": "dinext_dms.sharing.share_link_query",
     "Document Version": "dinext_dms.versions.version_query",
     "User Group Member": "dinext_dms.approver_selection.member_query",
 }
-for _internal in ("Dinext Document", "Dinext Document Reference", "Dinext Document Tag"):
-    has_permission[_internal] = "dinext_dms.access.deny_internal"
-    permission_query_conditions[_internal] = "dinext_dms.access.hide_internal"
-
 for _chat_type in ("Document Chat Session", "Document Chat Message"):
     has_permission[_chat_type] = "dinext_dms.chat_storage.standalone_permission"
     permission_query_conditions[_chat_type] = "dinext_dms.chat_storage.standalone_query"
 
 document_management_excluded_index_doctypes = [
-    "Dinext Document", "Dinext Document Revision", "Dinext Document Tag",
+    "Dinext Document Revision",
     "Dinext Document Reference", "Document Chat Session", "Document Chat Message", "Dinext DMS Link Rule",
 ]
 document_management_archive_checks = ["dinext_dms.integrity.check_managed_archive"]
@@ -90,6 +89,7 @@ doc_events["Document"] = {
         "dinext_dms.link_rules.validate_native_context",
         "dinext_dms.folders.guard_document_folder",
         "dinext_dms.versions.guard_document_versions",
+        "dinext_dms.tag_links.guard_document_tags",
     ],
     "before_change": "dinext_dms.folders.guard_document_folder",
     "on_change": "dinext_dms.file_markers.document_changed",
@@ -119,6 +119,10 @@ doc_events["Document Version"] = {
         "dinext_dms.versions.guard_version_write",
     ),
 }
+
+doc_events["Document Tag Link"] = dict.fromkeys(
+    ("validate", "before_change", "on_trash", "before_rename"), "dinext_dms.tag_links.guard_tag_link_write",
+)
 
 
 doctype_js = {

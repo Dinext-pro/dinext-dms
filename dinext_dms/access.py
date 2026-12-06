@@ -26,9 +26,7 @@ REVISION_PRIMARY_FIELDS = (
     "primary_doctype", "primary_name", "primary_creation",
     "metadata_snapshot", "source_evidence", "source_attachment_key",
 )
-PROTECTED_DOCTYPES = (
-    c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.TAG_LINK,
-)
+PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE)
 
 
 def require_no_protected_shares(doctypes):
@@ -62,7 +60,7 @@ def company_allowed(company, user):
     grants = [
         row
         for row in get_user_permissions(user).get("Company", [])
-        if not row.get("applicable_for") or row["applicable_for"] in {c.DOCUMENT, c.LEGACY_DOCUMENT, c.REVISION}
+        if not row.get("applicable_for") or row["applicable_for"] in {c.DOCUMENT, c.REVISION}
     ]
     if grants:
         return any(row["doc"] == company for row in grants)
@@ -535,6 +533,7 @@ def validate_document_attachment(doc, method=None):
 
 
 def validate_native_share(doc, method=None):
+    from dinext_dms.tag_links import is_managed_tag_link
     from dinext_dms.versions import is_managed_version
 
     if doc.share_doctype in PROTECTED_DOCTYPES or (
@@ -543,5 +542,7 @@ def validate_native_share(doc, method=None):
         doc.share_doctype == "Document Saved View" and (doc.share_name or "").startswith("dinext-")
     ) or (
         doc.share_doctype == c.VERSION and is_managed_version(doc.share_name)
+    ) or (
+        doc.share_doctype == c.TAG_LINK and is_managed_tag_link(doc.share_name)
     ):
         frappe.throw(_("Protected document records cannot be shared."), frappe.PermissionError)

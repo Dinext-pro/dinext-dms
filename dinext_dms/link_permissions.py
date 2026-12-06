@@ -9,6 +9,7 @@ from document_management.frappe_document_management.utils.document_provider impo
 
 from dinext_dms import constants as c
 from dinext_dms.access import PROTECTED_DOCTYPES, is_managed_name, require_no_protected_shares
+from dinext_dms.tag_links import is_managed_tag_link
 
 
 _PICKER_TYPES = "dinext_dms.target_picker.search_types"
@@ -36,7 +37,10 @@ def _check_record(doctype, name):
 
         if record_provider(doctype, name):
             raise frappe.PermissionError
-    if frappe.session.user != "Administrator" and doctype == c.DOCUMENT and is_managed_name(name):
+    if frappe.session.user != "Administrator" and (
+        (doctype == c.DOCUMENT and is_managed_name(name))
+        or (doctype == c.TAG_LINK and is_managed_tag_link(name))
+    ):
         raise frappe.PermissionError
     if not _protected(doctype):
         return

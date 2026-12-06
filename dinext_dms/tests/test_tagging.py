@@ -79,7 +79,10 @@ class TestAutomaticTags(FrappeTestCase):
         selected = {manual, any_word, all_words, exact, regex, self.invoices}
         self.assertEqual(self.assigned(record.document) & test_tags, selected)
         self.assertEqual(
-            frappe.db.count(c.TAG_LINK, {"parent": record.document, "tag": ("in", list(selected))}),
+            frappe.db.count("Document Tag Link", {
+                "parent": record.document, "parenttype": "Document", "parentfield": "tags",
+                "tag": ("in", list(selected)),
+            }),
             len(selected),
         )
         self.assertFalse(tagging.tag_effective_revision(record.document, version=record.source_version_id))

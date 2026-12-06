@@ -39,7 +39,6 @@ def configure():
             _field(c.EFFECTIVE_DATE, "Effective Date", "Date", insert_after="review_date",
                    hidden=0, read_only=0, no_copy=1,
                    depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'"),
-            _field(c.TAGS_FIELD, "Tags", "Table", options=c.TAG_LINK, no_copy=1),
             _field(c.APPROVAL_TAB, "Approvers", "Tab Break", insert_after="ocr_content", read_only=0),
             _field(
                 c.APPROVAL_USERS, "Approver Users", "Table MultiSelect", options="User Group Member",
