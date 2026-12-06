@@ -4,6 +4,7 @@
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce, Lower
+from frappe.utils import cint
 
 from dinext_dms import constants as c
 from dinext_dms.access import (
@@ -342,13 +343,20 @@ def personal_revision_transitions(reference_names):
     return transitions
 
 
-def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=False):
+def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=False, only_required=False):
     from dinext_dms.approvals import acknowledgment_actions, acknowledgment_workflow, outcome_workflow
 
     target = next(iter(transition.get("targets") or ()), {})
     workflow = target.get("workflow") or transition.get("workflow")
+    next_state = transition["next_state"]
+    if only_required and not workflow:
+        return False
     if workflow:
         route = frappe.get_cached_doc("Workflow", workflow)
+        if only_required and not any(
+            state.state == next_state and not cint(state.is_optional_state) for state in route.states
+        ):
+            return False
         if acknowledgment_workflow(route):
             if not target.get("name") or not target.get("task_name"):
                 return False
@@ -365,7 +373,6 @@ def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=Fa
                 row.custom_transition_uuid == transition.get("transition_uuid") and row.allowed in user_roles
                 for row in route.transitions
             )
-    next_state = transition["next_state"]
     if next_state == c.WITHDRAWN:
         return include_editor_actions and c.EDITOR in user_roles
     return (
@@ -392,7 +399,7 @@ def _personal_approval_revisions(reference_names=None):
         assignments = personal_revision_transitions(sorted(reference_names)).items()
     return {
         name for name, actions in assignments
-        if any(can_take_sidebar_action(action, user_roles) for action in actions)
+        if any(can_take_sidebar_action(action, user_roles, only_required=True) for action in actions)
     }
 
 

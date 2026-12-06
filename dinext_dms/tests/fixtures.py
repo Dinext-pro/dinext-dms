@@ -520,8 +520,11 @@ def seed_revision_exit_scenarios(password=None):
         register_archive(archive.name, frappe.generate_hash(length=25))
         discard = draft("Discard draft", category_name=ARCHIVE_CATEGORY, document=archive.document)
         return {
-            "withdrawAction": withdraw_action,
-            "withdrawal": {"document": initial.document, "effective": initial.name, "revision": working.name},
+            "author": AUTHOR, "reviewer": REVIEWER_1, "query": run, "withdrawAction": withdraw_action,
+            "withdrawal": {
+                "document": initial.document, "effective": initial.name, "revision": working.name,
+                "title": initial.title, "workingTitle": working.title,
+            },
             "discard": {"document": archive.document, "effective": archive.name, "revision": discard.name},
             "standalone": standalone,
         }

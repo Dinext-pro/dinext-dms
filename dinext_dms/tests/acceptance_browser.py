@@ -20,7 +20,8 @@ from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
-    seed_document_metadata_scenarios, seed_primary_context_access, seed_workflow_diagram_scenario,
+    seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_exit_scenarios,
+    seed_workflow_diagram_scenario,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
 from dinext_dms.tests.test_thumbnails import sample_pdf
@@ -122,12 +123,17 @@ def main():
                 close_tracked_sessions(data.get("dmsSessions", {}))
             path.unlink(missing_ok=True)
             return
-        assert action in {"seed", "primary"} and not (path.exists() or custom_form_path.exists())
+        assert action in {"seed", "primary", "required-tasks"} and not (path.exists() or custom_form_path.exists())
         frappe.flags.mute_emails = True
         if action == "primary":
             primary = seed_primary_context_access()
             frappe.db.commit()
             create_sessions(primary, path, key="dmsPrimaryContextAccess", users=["Administrator", AUTHOR, READER])
+            return
+        if action == "required-tasks":
+            exits = seed_revision_exit_scenarios()
+            frappe.db.commit()
+            create_sessions(exits, path, key="dmsRevisionExit", users=[AUTHOR, REVIEWER_1])
             return
         seed()
         if frappe.local.site == "ci.test" and not frappe.is_setup_complete():
@@ -174,6 +180,7 @@ def main():
         seed_custom_form_target(document, doctype)
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
+        exits = seed_revision_exit_scenarios()
         frappe.set_user("Administrator")
         primary = seed_primary_context_access()
         frappe.set_user("Administrator")
@@ -185,6 +192,7 @@ def main():
         data["dmsCustomTarget"] = custom_form
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
+        data["dmsRevisionExit"] = exits
         data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},

@@ -783,20 +783,70 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("Email Queue", queue_name, "status"), "Error")
 
     def test_marker_and_sidebar_follow_current_decision_roles(self):
-        revision = self.make_revision(controlled=True)
+        category = self._workflow_test_category()
+        workflow = create_controlled_workflow(
+            f"DMS required actions {self.request_id()}", category=category, selection_order=next_selection_order(),
+        )
+        route = frappe.get_doc("Workflow", workflow)
+        self.addCleanup(frappe.clear_document_cache, "Workflow", workflow)
+        # The same task offers a required decision and a separate optional action.
+        reject = next(row for row in route.transitions if row.next_state == c.REJECTED)
+        reject.allowed = c.EDITOR
+        reject.condition = f"frappe.session.user == {REVIEWER_1!r}"
+        route.save()
+        frappe.get_doc("User", REVIEWER_1).add_roles(c.EDITOR)
+        revision = self.make_revision(controlled=True, category=category)
         approvals.request_review(revision.name, self.request_id())
+
+        def check(expected_actions, required):
+            actions = console.get_document(revision.document)["working"]["approval_actions"]
+            self.assertEqual({action["next_state"] for action in actions}, expected_actions)
+            self.assertEqual(revision.name in catalog._personal_approval_revisions({revision.name}), required)
+            self.assertEqual(revision.name in catalog._personal_approval_revisions(), required)
+            filters = {"scope": "working", "query": revision.document}
+            row, = console.list_documents(filters)["items"]
+            self.assertEqual(row.get("action_revision"), revision.name if required else None)
+            queue = console.list_documents({**filters, "my_approvals": True})["items"]
+            self.assertEqual([row["name"] for row in queue], [revision.name] if required else [])
+
+        check({c.WITHDRAWN}, False)
+        frappe.set_user(REVIEWER_1)
+        check({c.APPROVED, c.REJECTED}, True)
+
         frappe.set_user("Administrator")
         frappe.db.delete("Has Role", {"parent": REVIEWER_1, "role": c.APPROVER})
-        user = frappe.get_doc("User", REVIEWER_1)
-        user.append("roles", {"role": c.EDITOR}).db_insert()
         frappe.clear_cache(user=REVIEWER_1)
-        for actor, expected in ((AUTHOR, {c.WITHDRAWN}), (REVIEWER_1, set())):
-            with self.subTest(actor=actor):
-                frappe.set_user(actor)
-                actions = console.get_document(revision.document)["working"]["approval_actions"]
-                self.assertEqual({action["next_state"] for action in actions}, expected)
-                self.assertEqual(revision.name in catalog._personal_approval_revisions({revision.name}), bool(expected))
-                self.assertEqual(revision.name in catalog._personal_approval_revisions(), bool(expected))
+        frappe.set_user(REVIEWER_1)
+        check({c.REJECTED}, False)
+
+    def test_personal_catalog_chooses_revisions_with_required_approval_or_acknowledgment(self):
+        self._grant_acknowledgment_role(AUTHOR, REVIEWER_1)
+        published = self.make_revision(controlled=True, number=self.request_id())
+        approvals.request_review(published.name, self.request_id())
+        self._vote(published.name, REVIEWER_1)
+        self._vote(published.name, REVIEWER_2)
+        self._start_acknowledgment(published.name)
+        draft = self.make_revision(document=published.document, controlled=True, number=self.request_id())
+        approvals.request_review(draft.name, self.request_id())
+
+        filters = {"query": published.document}
+        for user, required in ((AUTHOR, [published.name]), (REVIEWER_1, [draft.name, published.name])):
+            with self.subTest(user=user):
+                frappe.set_user(user)
+                row, = console.list_documents(filters)["items"]
+                self.assertEqual(row["name"], published.name)
+                self.assertEqual(row["action_revision"], required[0])
+                self.assertEqual([task.name for task in row["action_revisions"]], required)
+                item, = console.list_documents({**filters, "my_approvals": True})["items"]
+                self.assertEqual(item["name"], required[0])
+                self.assertEqual([task.name for task in item["action_revisions"]], required)
+
+        self._vote(draft.name, REVIEWER_1)
+        row, = console.list_documents({**filters, "my_approvals": True})["items"]
+        self.assertEqual(row["action_revision"], published.name)
+        frappe.set_user(REVIEWER_2)
+        row, = console.list_documents({**filters, "my_approvals": True})["items"]
+        self.assertEqual(row["action_revision"], draft.name)
 
     def test_direct_link_keeps_actions_beyond_the_workflow_batch_limit(self):
         from dinext_common.workflow_approval.api import MAX_BULK_DOCUMENTS, get_my_source_transitions
