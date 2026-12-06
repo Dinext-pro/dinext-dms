@@ -154,7 +154,7 @@ def source_file(revision):
     return None
 
 
-def origin_allowed(document, target, user):
+def origin_allowed(document, target, user, *, require_target_read=True):
     if not document.get("name"):
         return True
     revision = frappe.db.get_value(
@@ -184,6 +184,6 @@ def origin_allowed(document, target, user):
         and (not revision.source_attachment_key or revision.source_attachment_key == source_key(file))
         and (file.attached_to_doctype, file.attached_to_name) == (target.doctype, target.name)
         and local_attachment(file)
-        and frappe.has_permission(target.doctype, "read", doc=target, user=user)
+        and (not require_target_read or frappe.has_permission(target.doctype, "read", doc=target, user=user))
         and has_permission(file, "read", user=user)
     )

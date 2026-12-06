@@ -19,6 +19,7 @@ from dinext_dms.access import (
     company_allowed,
     document_allowed,
     document_role_permission,
+    require_primary_record_read,
     revision_allowed,
     target_company,
     target_permission,
@@ -204,7 +205,8 @@ def _add_previews(entries, parents):
 
 def _can_edit_document(parent, user):
     if parent.get(c.OWNER_FIELD) == c.PROVIDER:
-        return document_allowed(parent, user, "edit")
+        with require_primary_record_read():
+            return document_allowed(parent, user, "edit")
     return not parent.get(c.OWNER_FIELD) and not parent.is_deleted and parent.has_permission("write", user=user)
 
 

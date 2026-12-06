@@ -138,6 +138,7 @@ class ManagedDocumentResponse(TypedDict):
     working: CardRevision | None
     history: list[CardRevision]
     references: list[DocumentReference]
+    can_edit_references: bool
     can_revise: bool
 
 

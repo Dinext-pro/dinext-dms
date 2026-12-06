@@ -17,9 +17,11 @@ from dinext_dms.access import (
     document_allowed,
     read_catalog_record,
     require_document,
+    require_primary_record_read,
     require_revision,
     revision_allowed,
     roles,
+    visible_primary_context,
 )
 from dinext_dms.approvals import draft_lifecycle_actions
 from dinext_dms.console_models import CatalogOptionsResponse, ManagedDocumentResponse, RevisionCatalogResponse
@@ -93,19 +95,20 @@ def detail(name) -> ManagedDocumentResponse:
     if not effective and not working and not history:
         frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
 
+    primary_context = visible_primary_context(parent, user)
+    can_edit_references = (bool(primary_context) or not parent.get(c.TARGET_DOCTYPE)) and document_allowed(
+        parent, user, "edit",
+    )
     return {
         "name": parent.name,
-        "primary_context": (
-            {"doctype": parent.get(c.TARGET_DOCTYPE), "name": parent.get(c.TARGET_NAME)}
-            if parent.get(c.TARGET_DOCTYPE)
-            else None
-        ),
+        "primary_context": primary_context,
         "company": parent.get(c.COMPANY),
         "category": parent.category,
         "effective": effective,
         "working": working,
         "history": history,
-        "references": _visible_references(parent, user),
+        "references": _visible_references(parent, user, can_edit_references),
+        "can_edit_references": can_edit_references,
         "can_revise": not parent.get(c.WORKING) and document_allowed(parent, user, "edit"),
     }
 
@@ -116,14 +119,13 @@ def _reference_allowed(row, parent, user):
     return not row.revision or revision_allowed(frappe.get_doc(c.REVISION, row.revision), user, parent=parent)
 
 
-def _visible_references(parent, user):
+def _visible_references(parent, user, can_edit):
     rows = frappe.get_all(
         c.REFERENCE,
         filters={"document": parent.name, "relation": ("!=", c.DETACHED_ATTACHMENT)},
         fields=["name", "target_doctype", "target_name", "target_creation", "revision", "relation"],
         order_by="creation asc, name",
     )
-    can_edit = bool(rows) and document_allowed(parent, user, "edit")
     return [
         {
             "id": row.name,
@@ -140,7 +142,8 @@ def _visible_references(parent, user):
 
 def link(document, target_doctype, target_name, revision=None, relation="Related"):
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent, "edit")
+    with require_primary_record_read():
+        require_document(parent, "edit")
     target = check_target(target_doctype, target_name, user=frappe.session.user)
     if not target:
         frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
@@ -179,7 +182,8 @@ def insert_reference(document, target, revision=None, relation="Related", *, che
 
 def unlink(document, reference):
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent, "edit")
+    with require_primary_record_read():
+        require_document(parent, "edit")
     row = frappe.db.get_value(
         c.REFERENCE, {"name": reference, "document": parent.name, "relation": "Related"},
         ["name", "target_doctype", "target_name", "target_creation", "revision"], as_dict=True, for_update=True,

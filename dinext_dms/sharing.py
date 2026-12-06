@@ -16,7 +16,10 @@ from pypika.terms import ExistsCriterion
 
 from document_management.frappe_document_management.utils.document_sharing import _share_url, _token_hash, share_controls
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, guest_card_grant, is_managed_name, permission_user, revision_allowed, roles
+from dinext_dms.access import (
+    document_allowed, guest_card_grant, is_managed_name, permission_user,
+    require_primary_record_read, revision_allowed, roles,
+)
 from dinext_dms.models import (
     CreateShareLinkFormInput,
     CreateShareLinkResponse,
@@ -78,7 +81,7 @@ def _denied():
 def _can_manage(parent, user):
     if user in (None, "Guest") or not frappe.db.get_value("User", user, "enabled"):
         return False
-    with permission_user(user):
+    with permission_user(user), require_primary_record_read():
         return PUBLISHER in roles(user) and document_allowed(parent, user)
 
 
@@ -101,7 +104,7 @@ def _eligible_revision(parent, user, revision_name=None):
 
     if not revision.sealed_at or not is_published_revision(revision):
         return None
-    with permission_user(user):
+    with permission_user(user), require_primary_record_read():
         return revision if revision_allowed(revision, user, parent=parent) else None
 
 

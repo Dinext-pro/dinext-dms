@@ -11,7 +11,7 @@ from frappe import _
 from frappe.core.api.file import get_max_file_size
 
 from dinext_dms import constants as c
-from dinext_dms.access import require_document, require_revision, target_company
+from dinext_dms.access import require_document, require_revision, target_company, visible_primary_context
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.processing import enqueue_processing
@@ -94,6 +94,11 @@ def resolve_destination(
     if document:
         parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
         require_document(parent, "edit")
+        if (
+            (primary_doctype or primary_name) and parent.get(c.TARGET_DOCTYPE)
+            and not visible_primary_context(parent, frappe.session.user)
+        ):
+            frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
         if any(
             value and value != current
             for value, current in (

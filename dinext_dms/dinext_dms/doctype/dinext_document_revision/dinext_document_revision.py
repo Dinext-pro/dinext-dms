@@ -4,7 +4,9 @@ from frappe.model.document import Document
 
 from dinext_dms import constants as c
 from dinext_dms import release, revisions
-from dinext_dms.access import permission_user
+from dinext_dms.access import (
+    REVISION_PRIMARY_FIELDS, permission_user, require_primary_record_read, require_revision, revision_primary_is_visible,
+)
 from dinext_dms.revisions import guard_current_fields, publish_revision, standard_submit, validate_revision
 
 
@@ -19,6 +21,18 @@ class DinextDocumentRevision(Document):
             return frappe.has_permission(
                 self.doctype, permtype, self, debug=debug, user=user, ignore_share_permissions=True
             )
+
+    def apply_fieldlevel_read_permissions(self):
+        super().apply_fieldlevel_read_permissions()
+        user = frappe.session.user
+        if user != "Administrator" and not revision_primary_is_visible(self.document, user):
+            for key in REVISION_PRIMARY_FIELDS:
+                self.set(key, None)
+
+    def before_print(self, print_settings):
+        if frappe.session.user != "Administrator":
+            with require_primary_record_read():
+                require_revision(self)
 
     def save(self, *args, **kwargs):
         with standard_submit(self):

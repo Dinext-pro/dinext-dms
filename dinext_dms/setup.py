@@ -68,8 +68,12 @@ def configure():
                 insert_after="custom_dinext_link_rules_section", hidden=0, read_only=0,
             ),
             _field(
+                c.ALLOW_WITHOUT_PRIMARY_READ, "Allow DMS Access Without Primary Record Read", "Check",
+                default="0", insert_after=c.LINK_RULES, hidden=0, read_only=0,
+            ),
+            _field(
                 "custom_dinext_field_version_section", "Document Field Versioning", "Section Break",
-                insert_after=c.LINK_RULES, hidden=0, read_only=0,
+                insert_after=c.ALLOW_WITHOUT_PRIMARY_READ, hidden=0, read_only=0,
             ),
             _field(
                 FIELD_VERSION_RULES, "Document Field Versioning", "Table", options=FIELD_VERSION_RULE,

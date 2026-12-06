@@ -64,7 +64,7 @@ workflow_approval_fingerprint_excluded_fields = [
 workflow_approval_vote_completed = ["dinext_dms.approvals.validate_acknowledgment_choice"]
 workflow_approval_email_context = ["dinext_dms.approvals.email_context"]
 workflow_approval_email_dependencies = ["dinext_dms.acknowledgment.email_dependencies"]
-workflow_approval_email_permission = ["dinext_dms.approvals.acknowledgment_email_permission"]
+workflow_approval_email_permission = ["dinext_dms.approvals.workflow_email_permission"]
 workflow_approval_scoped_digest_item = ["dinext_dms.approvals.acknowledgment_digest_item"]
 doc_events = {
     doctype: {"on_trash": "dinext_dms.approvals.retain_history"}
@@ -139,6 +139,7 @@ override_whitelisted_methods = {
     "frappe.desk.form.load.get_docinfo": "dinext_dms.document_desk.get_docinfo",
     "document_management.frappe_document_management.utils.file_crypto.enqueue_encrypt_existing_documents":
         "dinext_dms.integrity.enqueue_encrypt_existing_documents",
+    "frappe.client.get": "dinext_dms.document_desk.client_get",
     "frappe.client.validate_link": "dinext_dms.link_permissions.validate_link",
     "frappe.desk.search.get_link_title": "dinext_dms.link_permissions.get_link_title",
     "frappe.desk.search.search_link": "dinext_dms.link_permissions.search_link",
@@ -159,6 +160,7 @@ doc_events["Document Category"] = {"validate": [
 
 document_management_guest_share_resolver = {"dinext_dms": "dinext_dms.sharing.resolve_guest_share"}
 after_request = [
+    "dinext_dms.document_desk.redact_native_revision_response",
     "document_management.frappe_document_management.utils.document_sharing.set_guest_share_page_headers",
 ]
 after_job = ["dinext_dms.tagging.after_ocr_job"]

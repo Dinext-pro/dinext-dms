@@ -1,6 +1,6 @@
 """Read and action policy shared by the API and standard Frappe permissions."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import lru_cache
 
@@ -19,7 +19,13 @@ from dinext_dms.target_records import company_links, target_creation, target_met
 _CHECKING_TARGETS = ContextVar("dinext_dms_checking_targets", default=())
 _CATALOG_TARGET_LOADER = ContextVar("dinext_dms_catalog_target_loader", default=None)
 _GUEST_CARD_GRANT = ContextVar("dinext_dms_guest_card_grant", default=None)
+_REQUIRE_PRIMARY_READ = ContextVar("dinext_dms_require_primary_read", default=False)
+_DMS_SUBMIT_REVISION = ContextVar("dinext_dms_submit_revision", default=None)
 
+REVISION_PRIMARY_FIELDS = (
+    "primary_doctype", "primary_name", "primary_creation",
+    "metadata_snapshot", "source_evidence", "source_attachment_key",
+)
 CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
 PROTECTED_DOCTYPES = (
     c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, "Dinext Document Acknowledgment",
@@ -89,28 +95,44 @@ def read_catalog_record(doctype, name, *, user=None):
     return load(user or frappe.session.user, doctype, name) if load else frappe.get_doc(doctype, name)
 
 
-def check_target(doctype, name, *, user, permission="read", creation=None):
+def _target_record(doctype, name, *, user, creation=None):
     meta = target_meta(doctype)
     if not meta or not isinstance(name, str) or not name or (meta.issingle and name != doctype):
         return None
+    try:
+        with permission_user(user):
+            target = read_catalog_record(doctype, name, user=user)
+    except (frappe.DoesNotExistError, frappe.PermissionError, NotImplementedError):
+        frappe.clear_last_message()
+        return None
+    created = target_creation(target)
+    if target.doctype != doctype or target.name != name or not created:
+        return None
+    return target if creation is None or str(created) == str(creation) else None
+
+
+def check_target(doctype, name, *, user, permission="read", creation=None):
     identity = (doctype, name)
     checking = _CHECKING_TARGETS.get()
     if identity in checking:
         return None
     token = _CHECKING_TARGETS.set((*checking, identity))
     try:
+        target = _target_record(doctype, name, user=user, creation=creation)
         with permission_user(user):
-            target = read_catalog_record(doctype, name, user=user)
-            if target.doctype != doctype or target.name != name or not target_creation(target):
-                return None
-            if creation is not None and str(target_creation(target)) != str(creation):
-                return None
-            if target_permission(target, user, permission):
+            if target and target_permission(target, user, permission):
                 return target
     except (frappe.DoesNotExistError, frappe.PermissionError, NotImplementedError):
         frappe.clear_last_message()
     finally:
         _CHECKING_TARGETS.reset(token)
+    return None
+
+
+def visible_primary_context(document, user):
+    doctype, name = document.get(c.TARGET_DOCTYPE), document.get(c.TARGET_NAME)
+    if doctype and check_target(doctype, name, user=user, creation=document.get(c.TARGET_CREATION)):
+        return {"doctype": doctype, "name": name}
     return None
 
 
@@ -124,10 +146,14 @@ def target_permission(target, user, permission):
 
 
 def target_company(target, *, disclose_to=None):
+    return _configured_target_company(target, disclose_to=disclose_to)[0]
+
+
+def _configured_target_company(target, *, disclose_to=None):
     from dinext_dms.link_rules import rule_for
 
     rule = rule_for(target.doctype)
-    return target_company_mapping(target, rule.get("company_field_path") if rule else None, disclose_to=disclose_to)[0]
+    return target_company_mapping(target, rule.get("company_field_path") if rule else None, disclose_to=disclose_to)
 
 
 def target_company_mapping(target, explicit=None, *, disclose_to=None):
@@ -257,6 +283,26 @@ def guest_card_grant(document, publisher):
         _GUEST_CARD_GRANT.reset(token)
 
 
+@contextmanager
+def require_primary_record_read():
+    """Keep the primary record's Read check for operations outside DMS card access."""
+    token = _REQUIRE_PRIMARY_READ.set(True)
+    try:
+        yield
+    finally:
+        _REQUIRE_PRIMARY_READ.reset(token)
+
+
+@contextmanager
+def dms_submit_permissions(revision):
+    """Check native rights for an exact revision being submitted through the DMS action."""
+    token = _DMS_SUBMIT_REVISION.set((revision.name, frappe.session.user))
+    try:
+        yield
+    finally:
+        _DMS_SUBMIT_REVISION.reset(token)
+
+
 def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     if (
         not user or user == "Guest" or document.get(c.OWNER_FIELD) != c.PROVIDER
@@ -284,16 +330,28 @@ def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     company = document.get(c.COMPANY)
     if not company_allowed(company, user):
         return False
-    if not document.get(c.TARGET_DOCTYPE):
-        return not document.get(c.TARGET_NAME) and origin_allowed(document, None, user)
-    target = check_target(
-        document.get(c.TARGET_DOCTYPE),
-        document.get(c.TARGET_NAME),
-        user=user,
-        creation=document.get(c.TARGET_CREATION),
+    doctype, name = document.get(c.TARGET_DOCTYPE), document.get(c.TARGET_NAME)
+    if not doctype:
+        return not name and origin_allowed(document, None, user)
+    creation = document.get(c.TARGET_CREATION)
+    # An old link without a saved identity still requires native Read.
+    require_read = _REQUIRE_PRIMARY_READ.get() or not creation or not cint(
+        frappe.get_cached_doc(c.SETTINGS).get(c.ALLOW_WITHOUT_PRIMARY_READ)
     )
+    resolve = check_target if require_read else _target_record
+    target = resolve(doctype, name, user=user, creation=creation)
+    if not target:
+        return False
     with permission_user(user):
-        return bool(target and target_company(target) in (None, company) and origin_allowed(document, target, user))
+        target_company_value, ambiguous = _configured_target_company(target)
+        if target_company_value not in (None, company):
+            return False
+        if ambiguous and not require_read:
+            # A legacy fallback can admit the original user with Read, but cannot grant new access.
+            if not check_target(doctype, name, user=user, creation=creation):
+                return False
+            require_read = True
+        return origin_allowed(document, target, user, require_target_read=require_read)
 
 
 def revision_allowed(revision, user, *, parent=None):
@@ -313,6 +371,13 @@ def _revision_parent(document):
     except frappe.DoesNotExistError:
         frappe.clear_last_message()
         return None
+
+
+def revision_primary_is_visible(document, user):
+    parent = _revision_parent(document) if isinstance(document, str) and document else None
+    return parent is not None and (
+        not parent.get(c.TARGET_DOCTYPE) or bool(visible_primary_context(parent, user))
+    )
 
 
 def _revision_policy(revision, user, *, parent=None):
@@ -382,25 +447,38 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
     require_no_protected_shares((c.REVISION,))
     if ptype in {"share", "delete", "cancel", "amend"}:
         return False
+    if ptype == "print":
+        with require_primary_record_read():
+            return _revision_policy(doc, user)
     if ptype in {"submit", "write"}:
         # Frappe checks write access after the workflow action has set the destination state in memory.
         # Authorize against the persisted source state; revision validation still checks the transition.
-        source = doc if doc.is_new() else frappe.get_doc(c.REVISION, doc.name)
-        parent = _revision_parent(source.document)
-        if source.workflow_state == c.DRAFT and not source.review_requested:
-            return _revision_policy(source, user, parent=parent)
+        from dinext_common.workflow_approval.scenarios.compat import is_authorized_finalization
         from dinext_dms.approvals import acknowledgment_actions, building_round_for
 
-        return _revision_policy(source, user, parent=parent) and (
-            building_round_for(source.name)
-            or document_allowed(parent, user, "edit")
-            or document_allowed(parent, user, "approve")
-            or (
-                # Frappe checks submit permission also for a 1 → 1 update.
-                source.docstatus == 1
-                and bool(acknowledgment_actions(source, user, parent=parent))
-            )
+        source = doc if doc.is_new() else frappe.get_doc(c.REVISION, doc.name)
+        parent = _revision_parent(source.document)
+        # Native writes can return working revision fields without a DMS projection.
+        dms_operation = (
+            _DMS_SUBMIT_REVISION.get() == (source.name, user)
+            or building_round_for(source.name)
+            or is_authorized_finalization(doc, user=user)
         )
+        scope = nullcontext() if dms_operation else require_primary_record_read()
+        with scope:
+            if not _revision_policy(source, user, parent=parent):
+                return False
+            return (
+                (source.workflow_state == c.DRAFT and not source.review_requested)
+                or building_round_for(source.name)
+                or document_allowed(parent, user, "edit")
+                or document_allowed(parent, user, "approve")
+                or (
+                    # Frappe checks submit permission also for a 1 → 1 update.
+                    source.docstatus == 1
+                    and bool(acknowledgment_actions(source, user, parent=parent))
+                )
+            )
     return _revision_policy(doc, user)
 
 
@@ -411,14 +489,16 @@ def revision_query(user=None, doctype=None):
     require_no_protected_shares((c.REVISION,))
     allowed = []
     if roles(user).intersection(c.ROLES):
-        parents = {}
-        for name in frappe.get_all(c.REVISION, pluck="name"):
-            record = frappe.get_doc(c.REVISION, name)
-            if record.document not in parents:
-                parents[record.document] = _revision_parent(record.document)
-            parent = parents[record.document]
-            if parent and _revision_policy(record, user, parent=parent):
-                allowed.append(name)
+        # Filters on the native revision list can address raw context fields.
+        with catalog_target_reads(), require_primary_record_read():
+            parents = {}
+            for name in frappe.get_all(c.REVISION, pluck="name"):
+                record = frappe.get_doc(c.REVISION, name)
+                if record.document not in parents:
+                    parents[record.document] = _revision_parent(record.document)
+                parent = parents[record.document]
+                if parent and _revision_policy(record, user, parent=parent):
+                    allowed.append(name)
     if not allowed:
         return "1=0"
     return frappe.qb.DocType(c.REVISION).name.isin(allowed).get_sql(with_namespace=True, quote_char="`")

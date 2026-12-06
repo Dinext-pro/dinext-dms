@@ -226,6 +226,53 @@ def create_configured_acknowledgment(name, category, role, selection_order, done
     }).insert()
 
 
+def seed_primary_access_category():
+    """Limit the acknowledgment scenario to the enrolled fixture users."""
+    frappe.only_for("System Manager")
+    identity = frappe.generate_hash(length=10)
+    role = frappe.get_doc(doctype="Role", role_name=f"DMS Primary Access {identity}").insert().name
+    category = frappe.get_doc({
+        "doctype": c.CATEGORY,
+        "category_name": f"DMS Primary Access {identity}",
+        "roles_with_access": [{"role": role}],
+    }).insert().name
+    frappe.get_doc("User", AUTHOR).add_roles(role)
+    frappe.get_doc("User", READER).add_roles(role, c.ACKNOWLEDGER)
+    return category
+
+
+def seed_primary_context_access():
+    """Prepare a submitted document whose primary Project is private to the editor."""
+    from frappe.utils import cint
+
+    from dinext_dms.access import check_target
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.revisions import submit_revision
+
+    seed(with_workflow=False)
+    token = frappe.generate_hash(length=10)
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Primary Access {token}")
+    category = seed_primary_access_category()
+    initial = cint(frappe.get_cached_doc(c.SETTINGS).get(c.ALLOW_WITHOUT_PRIMARY_READ))
+    assert check_target("Project", project, user=READER) is None
+    previous = frappe.session.user
+    try:
+        frappe.set_user(AUTHOR)
+        revision = ingest(
+            title=f"DMS-LOCAL-DEMO Independent Access {token}", filename="primary-access.txt",
+            content=b"Synthetic document for independent DMS access",
+            operation_id=frappe.generate_hash(length=24), category=category, company=COMPANY,
+            primary_doctype="Project", primary_name=project,
+        )
+        submit_revision(revision.name, frappe.generate_hash(length=24))
+    finally:
+        frappe.set_user(previous)
+    return {
+        "document": revision.document, "revision": revision.name, "project": project,
+        "editor": AUTHOR, "reader": READER, "initial": initial,
+    }
+
+
 def seed_configured_acknowledgment(password=None, *, publish_successor=False):
     """Prepare a running two-stage notice on an isolated project for the console scenario."""
     from dinext_dms.acknowledgment import DOCTYPE, start

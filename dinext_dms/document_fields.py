@@ -12,7 +12,9 @@ from frappe.model.naming import set_new_name
 from frappe.utils import cint, strip_html
 
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, document_role_permission, require_document, require_revision
+from dinext_dms.access import (
+    document_allowed, document_role_permission, require_document, require_revision, visible_primary_context,
+)
 from dinext_dms.identity import fingerprint
 from dinext_dms.models import CreationFieldsResponse, EditDocumentResponse, FieldProjection, RevisionFieldProjection
 
@@ -433,6 +435,8 @@ def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldPr
     values = _revision_values(parent, revision, {
         key: parent.get(key) for key in SHARED_FIELDS | READ_ONLY if key in fields
     })
+    context = visible_primary_context(parent, user) or {}
+    values.update(party_type=context.get("doctype"), party_name=context.get("name"))
     values["versions"] = []
     return {
         **_shape(fields, rules, editable, values, stamp=stamp(parent, revision, current_fields=current_fields)),

@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 
 from dinext_dms import constants as c
-from dinext_dms.access import require_document, require_revision
+from dinext_dms.access import dms_submit_permissions, require_document, require_revision
 from dinext_dms.identity import canonical_json, fingerprint
 
 _WRITE = ContextVar("dinext_dms_revision_write", default=False)
@@ -346,15 +346,16 @@ def submit_revision(revision, request_id):
     require_revision(record, parent=parent)
     if record.register_key == key:
         return record
-    prepare_direct_submit(parent, record)
     from dinext_dms.release import prepare_confirmation
 
-    prepare_confirmation(record)
-    with allow_revision_write(mode="confirm"):
-        if record.publication_status == c.AWAITING_EFFECTIVE_DATE:
-            record.save()
-        else:
-            record.submit()
+    with dms_submit_permissions(record):
+        prepare_direct_submit(parent, record)
+        prepare_confirmation(record)
+        with allow_revision_write(mode="confirm"):
+            if record.publication_status == c.AWAITING_EFFECTIVE_DATE:
+                record.save()
+            else:
+                record.submit()
     # Frappe checks the caller's field permissions during Submit. The key belongs to the server.
     frappe.db.set_value(c.REVISION, record.name, "register_key", key, update_modified=False)
     record.register_key = key

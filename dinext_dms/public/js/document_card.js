@@ -597,6 +597,8 @@
 				}, "POST");
 				await afterSave(detail.name, revision.name);
 			}));
+		}
+		if (detail.can_edit_references) {
 			add("reference", __("Add Reference"), "fa-link", () => addReference(detail, revision.name, afterSave));
 		}
 		if (detail.can_edit_tags && [revision.preview_status, revision.ocr_status].includes("Failed")) {

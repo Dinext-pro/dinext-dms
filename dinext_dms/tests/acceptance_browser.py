@@ -17,7 +17,7 @@ from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
-    seed_document_metadata_scenarios, seed_workflow_diagram_scenario,
+    seed_document_metadata_scenarios, seed_primary_context_access, seed_workflow_diagram_scenario,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
 from dinext_dms.tests.test_thumbnails import sample_pdf
@@ -75,11 +75,20 @@ def main():
         assert frappe.utils.get_site_url(frappe.local.site).rstrip("/") == acceptance_url()
         if action == "close":
             if path.exists():
-                close_tracked_sessions(json.loads(path.read_text())["dmsSessions"])
+                data = json.loads(path.read_text())
+                if primary := data.get("dmsPrimaryContextAccess"):
+                    frappe.db.set_single_value(c.SETTINGS, c.ALLOW_WITHOUT_PRIMARY_READ, primary["initial"])
+                    frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
+                close_tracked_sessions(data["dmsSessions"])
                 path.unlink()
             return
-        assert action == "seed" and not path.exists()
+        assert action in {"seed", "primary"} and not path.exists()
         frappe.flags.mute_emails = True
+        if action == "primary":
+            primary = seed_primary_context_access()
+            frappe.db.commit()
+            create_sessions(primary, path, key="dmsPrimaryContextAccess", users=["Administrator", AUTHOR, READER])
+            return
         seed()
         if frappe.local.site == "ci.test" and not frappe.is_setup_complete():
             from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
@@ -122,6 +131,8 @@ def main():
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
         frappe.set_user("Administrator")
+        primary = seed_primary_context_access()
+        frappe.set_user("Administrator")
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
         create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user])
@@ -129,6 +140,7 @@ def main():
         data.pop("dmsScheduledRelease")
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
+        data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
         data["dmsCustomTarget"] = custom_form
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},

@@ -28,6 +28,7 @@ BROWSER = {
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
+    "DMS access without primary record read permission": "primary_context_access",
     "Managed document search index": "semantic_rebuild",
     "Dinext AI diagnostics": "ai_system_health",
     "Related documents on a custom form": "custom_form_documents",

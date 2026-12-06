@@ -11,7 +11,8 @@ from frappe.utils import get_url, get_url_to_form, now_datetime
 
 from dinext_dms import approver_selection, constants as c
 from dinext_dms.access import (
-    document_allowed, permission_user, require_document, require_revision, revision_allowed, roles,
+    dms_submit_permissions, document_allowed, permission_user, require_document, require_primary_record_read,
+    require_revision, revision_allowed, roles,
 )
 from dinext_dms.ingestion import validated_operation
 from dinext_dms.revisions import (
@@ -123,10 +124,11 @@ def draft_lifecycle_actions(parent, record):
                 if starts:
                     actions["review_transition"] = actions["review_transitions"][0]
         else:
-            actions["can_submit"] = all(
-                frappe.has_permission(c.REVISION, right, doc=record, ignore_share_permissions=True)
-                for right in ("write", "submit")
-            )
+            with dms_submit_permissions(record):
+                actions["can_submit"] = all(
+                    frappe.has_permission(c.REVISION, right, doc=record, ignore_share_permissions=True)
+                    for right in ("write", "submit")
+                )
     except frappe.ValidationError as exc:
         frappe.clear_last_message()
         actions["routing_error"] = str(exc)
@@ -518,8 +520,18 @@ def acknowledgment_email_permission(task, source, recipient):
     )
 
 
+def workflow_email_permission(task, source, recipient):
+    if source.doctype != c.REVISION:
+        return acknowledgment_email_permission(task, source, recipient)
+    # Common can include a full revision or its print attachment in an email.
+    with require_primary_record_read():
+        if not revision_allowed(source, recipient):
+            return False
+        return acknowledgment_email_permission(task, source, recipient)
+
+
 def acknowledgment_digest_item(task, source, recipient):
-    if not acknowledgment_email_permission(task, source, recipient):
+    if not workflow_email_permission(task, source, recipient):
         return {}
     from dinext_dms import acknowledgment
 
