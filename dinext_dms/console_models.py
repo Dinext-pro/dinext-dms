@@ -5,7 +5,10 @@ from typing import Literal
 
 from typing_extensions import NotRequired, TypedDict
 
-from dinext_dms.models import DocumentRevisionFormInput, RevisionActionResponse, RevisionFieldsResponse, RevisionSummary, TargetRecord
+from dinext_dms.models import (
+    DeskAttachmentPreview, DocumentRevisionFormInput, RevisionActionResponse, RevisionFieldsResponse,
+    RevisionSummary, TargetRecord,
+)
 
 DocumentScope = Literal["effective", "working", "related"]
 DocumentSort = Literal["modified_desc", "modified_asc", "creation_desc", "title_asc", "title_desc", "document_code_asc"]
@@ -110,6 +113,7 @@ class ReviewTransition(TypedDict):
 
 
 class CardRevision(RevisionSummary, RevisionFileMetadata):
+    inline_preview: NotRequired[DeskAttachmentPreview]
     can_submit: NotRequired[bool]
     can_request_review: NotRequired[bool]
     can_discard: NotRequired[bool]

@@ -5,6 +5,7 @@ import re
 import sys
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import frappe
 from frappe.model.delete_doc import check_if_doc_is_dynamically_linked, check_if_doc_is_linked
@@ -66,6 +67,51 @@ def seed_layout_fixtures(project):
     }
 
 
+def seed_original_preview_fixtures():
+    from PIL import Image
+
+    seed(with_workflow=False)
+    token = frappe.generate_hash(length=10)
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Original Preview {token}")
+    frappe.share.add("Project", project, READER, read=1, notify=0)
+    empty = frappe.get_doc({"doctype": c.DOCUMENT, "title": f"DMS Empty Original Preview {token}"}).insert().name
+    previous = frappe.session.user
+    content = f"File content <strong>{token}</strong>"
+    with BytesIO() as png, BytesIO() as tiff:
+        image = Image.new("RGB", (24, 16), (41, 101, 167))
+        image.save(png, format="PNG")
+        image.save(tiff, format="TIFF")
+        image_bytes, tiff_bytes = png.getvalue(), tiff.getvalue()
+
+    def draft(filename, data, document=None):
+        return ingest(
+            title=f"DMS Original Preview {token} {filename}", filename=filename, content=data,
+            document=document, operation_id=frappe.generate_hash(length=24),
+            company=None if document else COMPANY, category=None if document else ARCHIVE_CATEGORY,
+            primary_doctype=None if document else "Project", primary_name=None if document else project,
+        )
+
+    try:
+        frappe.set_user(AUTHOR)
+        with patch.object(frappe, "enqueue"):
+            original = draft("original.txt", content.encode())
+            submit_revision(original.name, frappe.generate_hash(length=24))
+            working = draft("working.png", image_bytes, original.document)
+            pdf = draft("ready.pdf", sample_pdf())
+            submit_revision(pdf.name, frappe.generate_hash(length=24))
+            unsupported = draft("unsupported.tiff", tiff_bytes)
+            submit_revision(unsupported.name, frappe.generate_hash(length=24))
+    finally:
+        frappe.set_user(previous)
+    return {
+        "editor": AUTHOR, "reader": READER, "document": original.document,
+        "effective": original.name, "working": working.name, "text": content,
+        "pdf": {"document": pdf.document, "revision": pdf.name},
+        "unsupported": {"document": unsupported.document, "revision": unsupported.name},
+        "empty": empty,
+    }
+
+
 def close_custom_form_target(fixture):
     doctype = fixture["doctype"]
     if fixture["name"] != doctype or not re.fullmatch(r"DMS Acceptance Link [A-Z0-9]{8}", doctype):
@@ -123,7 +169,7 @@ def main():
                 close_tracked_sessions(data.get("dmsSessions", {}))
             path.unlink(missing_ok=True)
             return
-        assert action in {"seed", "primary", "required-tasks"} and not (path.exists() or custom_form_path.exists())
+        assert action in {"seed", "primary", "required-tasks", "original-preview"} and not (path.exists() or custom_form_path.exists())
         frappe.flags.mute_emails = True
         if action == "primary":
             primary = seed_primary_context_access()
@@ -134,6 +180,11 @@ def main():
             exits = seed_revision_exit_scenarios()
             frappe.db.commit()
             create_sessions(exits, path, key="dmsRevisionExit", users=[AUTHOR, REVIEWER_1])
+            return
+        if action == "original-preview":
+            originals = seed_original_preview_fixtures()
+            frappe.db.commit()
+            create_sessions(originals, path, key="dmsOriginalPreviews", users=["Administrator", AUTHOR, READER])
             return
         seed()
         if frappe.local.site == "ci.test" and not frappe.is_setup_complete():
@@ -181,6 +232,7 @@ def main():
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
         exits = seed_revision_exit_scenarios()
+        originals = seed_original_preview_fixtures()
         frappe.set_user("Administrator")
         primary = seed_primary_context_access()
         frappe.set_user("Administrator")
@@ -193,6 +245,7 @@ def main():
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
         data["dmsRevisionExit"] = exits
+        data["dmsOriginalPreviews"] = originals
         data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},

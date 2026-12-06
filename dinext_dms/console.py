@@ -2,6 +2,7 @@
 
 import json
 from pathlib import PurePath
+from urllib.parse import urlencode
 
 import frappe
 from document_management.frappe_document_management.page.document_management_console.document_management_console import (
@@ -45,6 +46,7 @@ from dinext_dms.ingestion import ALLOWED_EXTENSIONS
 from dinext_dms.models import (
     CreationFieldsFormInput,
     CreationFieldsResponse,
+    DeskAttachmentPreview,
     DocumentFormInput,
     DocumentRevisionFormInput,
     DocumentRevisionTargetFormInput,
@@ -217,6 +219,18 @@ def _add_file_metadata(rows):
             preview_status="Skipped" if preview_status == "Completed" and not preview_ready else preview_status,
             ocr_status=version.ocr_status if version else None,
         )
+
+
+def revision_preview(revision, filename, preview_ready) -> DeskAttachmentPreview | None:
+    extension = PurePath(filename or "").suffix.lstrip(".").lower()
+    if preview_ready:
+        extension, representation = "pdf", "preview"
+    elif extension in c.INLINE_PREVIEW_TYPES:
+        representation = "inline"
+    else:
+        return None
+    params = urlencode({"revision": revision, "representation": representation})
+    return {"url": "/api/method/dinext_dms.api.read_revision?" + params, "format": extension}
 
 
 def _filter_options():
@@ -501,6 +515,9 @@ def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResp
         "tags": _with_tags((parent.name,), _tag_options())[parent.name],
     }
     _add_file_metadata(card["history"])
+    for item in card["history"]:
+        if not item.get("preview_ready") and (preview := revision_preview(item["name"], item.get("filename"), False)):
+            item["inline_preview"] = preview
     return card
 
 

@@ -1,7 +1,6 @@
 """Project authorized DMS links into Desk's existing attachment section."""
 
 from pathlib import PurePath
-from urllib.parse import urlencode
 
 import frappe
 from frappe import _
@@ -179,15 +178,8 @@ def _add_previews(entries, parents):
         revision = item["revision"]
         if item["managed"]:
             row = metadata[revision]
-            extension = PurePath(row.get("filename") or "").suffix.lstrip(".").lower()
-            if row.get("preview_ready"):
-                extension, representation = "pdf", "preview"
-            elif extension in c.INLINE_PREVIEW_TYPES:
-                representation = "inline"
-            else:
-                continue
-            params = urlencode({"revision": revision, "representation": representation})
-            item["preview"] = {"url": "/api/method/dinext_dms.api.read_revision?" + params, "format": extension}
+            if preview := console.revision_preview(revision, row.get("filename"), row.get("preview_ready")):
+                item["preview"] = preview
         elif revision:
             parent = parents[item["document"]]
             version = next(row for row in parent.get("versions") if row.name == revision)

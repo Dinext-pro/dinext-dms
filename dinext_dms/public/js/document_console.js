@@ -1461,6 +1461,43 @@
 			}
 		}
 
+		const OriginalPreview = {
+			props: ["file", "filename"],
+			template: `
+				<div class="doc-preview dms-original-preview" :aria-busy="loading">
+					<p v-if="!file || failed" class="text-muted dms-no-preview" role="status">{{ __("Preview not available") }}</p>
+					<p v-else-if="loading" class="text-preview-loading" role="status">{{ __("Loading text...") }}</p>
+					<pre v-else-if="file.format === 'txt'" class="text-preview-pre" tabindex="0"><code>{{ text }}</code></pre>
+					<img v-else :src="file.url" :alt="filename" @error="failed = true" />
+				</div>
+			`,
+			setup(props) {
+				const loading = ref(props.file?.format === "txt");
+				const text = ref("");
+				const failed = ref(false);
+				const request = new AbortController();
+				Vue.onBeforeUnmount(() => request.abort());
+				Vue.onMounted(async () => {
+					if (!loading.value) return;
+					try {
+						const response = await fetch(props.file.url, {
+							signal: request.signal, mode: "same-origin", redirect: "error",
+						});
+						if (!response.ok || !response.headers.get("content-type")?.startsWith("text/plain")) {
+							throw new Error("Text preview unavailable");
+						}
+						const content = await response.text();
+						if (!request.signal.aborted) text.value = content;
+					} catch {
+						if (!request.signal.aborted) failed.value = true;
+					} finally {
+						if (!request.signal.aborted) loading.value = false;
+					}
+				});
+				return { __, loading, text, failed };
+			},
+		};
+
 		const text = {
 			semantic: __("Semantic Search"),
 			chat: __("Chat with Documents"),
@@ -1716,6 +1753,7 @@
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {
+					components: { OriginalPreview },
 					template: `
 						<div ref="anchor" class="managed-revision" v-show="!headerTarget || !document.document_file">
 							<Teleport :to="headerTarget" :disabled="!headerTarget">
@@ -1768,7 +1806,11 @@
 						<p v-if="openingDocument" class="text-muted dms-no-preview" role="status" data-dms-opening>
 							<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ __("Loading...") }}
 						</p>
-						<p v-else-if="activeTab === 'dms_preview' && !document.document_file" class="text-muted dms-no-preview">{{ text.noPreview }}</p>
+						<template v-else-if="activeTab === 'dms_preview' && !document.document_file">
+							<OriginalPreview v-if="currentRevision?.filename" :key="currentRevision.name"
+								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
+							<p v-else class="text-muted dms-no-preview">{{ text.noPreview }}</p>
+						</template>
 					`,
 					setup() {
 						const anchor = ref(null);
