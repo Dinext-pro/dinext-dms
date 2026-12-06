@@ -1,16 +1,26 @@
 [English](README.md)
 
-<a href="https://dinext.ru"><img src="https://static.tildacdn.com/tild3966-6163-4333-b264-336635373830/logo.png" alt="Dinext" width="128"></a>
+<!-- dinext-presentation:start -->
+<p align="center">
+  <a href="https://dinext.ru"><img src="docs/assets/readme/dinext-logo.png" alt="Dinext" width="128"></a>
+</p>
+<h1 align="center">Dinext DMS</h1>
+
+<hr>
+
+<p align="center">Редакции, согласование и ознакомление с документами в Frappe Desk.</p>
+
+<p align="center">
+  <a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-81cc02df826b"><img src="docs/assets/readme/overview-ru.png" alt="Каталог документов и предпросмотр PDF выбранной редакции в консоли управления документами." width="960"></a>
+</p>
+<p align="center"><sub>Каталог документов и предпросмотр PDF выбранной редакции в консоли управления документами.</sub></p>
+
+<p align="center">
+  <a href="https://dinext.ru">Сайт</a> · <a href="https://docs.dinext.ru">Документация</a>
+</p>
+<!-- dinext-presentation:end -->
 
 # Dinext DMS
-
-Редакции, согласование и ознакомление с документами в Frappe Desk.
-
-<a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-81cc02df826b"><img src="https://dinext-screenshots.ikhmel.chatgpt.site/originals/document-preview-ru-light-81cc02df82.png" alt="Консоль управления документами с каталогом, выбором редакции и предпросмотром PDF" width="960"></a>
-
-Предпросмотр редакции в консоли управления документами. Нажмите на изображение, чтобы открыть его в галерее Dinext.
-
-[Сайт Dinext](https://dinext.ru) · [Документация Dinext](https://docs.dinext.ru)
 
 [Возможности](#-возможности) · [Установка](#-установка) · [Работа в Desk](#-работа-в-desk) · [Настройка](#-настройка) · [Структура репозитория](#-структура-репозитория) · [Документация](#-документация)
 
@@ -142,6 +152,7 @@ dinext-dms/
 │   ├── public/        Адаптер Desk, стили и клиентские ресурсы
 │   ├── tests/         Серверные тесты и синтетические данные для браузера
 │   └── translations/ Переводы
+├── docs/              Логотип и скриншоты для README
 ├── openspec/          Указатель на общее хранилище спецификаций
 ├── scripts/           Установщик и команды локальной приёмки
 ├── apps.lock          Источники и SHA коммитов зависимостей

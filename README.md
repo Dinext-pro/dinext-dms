@@ -1,16 +1,26 @@
 [Русский](README.ru.md)
 
-<a href="https://dinext.pro"><img src="https://static.tildacdn.com/tild3966-6163-4333-b264-336635373830/logo.png" alt="Dinext" width="128"></a>
+<!-- dinext-presentation:start -->
+<p align="center">
+  <a href="https://dinext.pro"><img src="docs/assets/readme/dinext-logo.png" alt="Dinext" width="128"></a>
+</p>
+<h1 align="center">Dinext DMS</h1>
+
+<hr>
+
+<p align="center">Manage document revisions, approvals and acknowledgment in Frappe Desk.</p>
+
+<p align="center">
+  <a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-c99a9b112f05"><img src="docs/assets/readme/overview-en.png" alt="Document catalog and PDF preview of the selected revision in the Document Management Console." width="960"></a>
+</p>
+<p align="center"><sub>Document catalog and PDF preview of the selected revision in the Document Management Console.</sub></p>
+
+<p align="center">
+  <a href="https://dinext.pro">Website</a> · <a href="https://docs.dinext.ru">Documentation</a>
+</p>
+<!-- dinext-presentation:end -->
 
 # Dinext DMS
-
-Manage document revisions, approvals and acknowledgment in Frappe Desk.
-
-<a href="https://dinext-screenshots.ikhmel.chatgpt.site/?group=document-management&amp;image=screen-c99a9b112f05"><img src="https://dinext-screenshots.ikhmel.chatgpt.site/originals/document-preview-en-light-c99a9b112f.png" alt="Document Management Console with the document catalog, revision selector and PDF preview" width="960"></a>
-
-A document revision open in the console. Click the image to view it in the Dinext gallery.
-
-[Dinext website](https://dinext.pro) · [Dinext documentation](https://docs.dinext.ru)
 
 [Features](#-features) · [Installation](#-installation) · [Usage](#-usage) · [Configuration](#-configuration) · [Repository structure](#-repository-structure) · [Documentation](#-documentation)
 
@@ -142,6 +152,7 @@ dinext-dms/
 │   ├── public/        Desk adapter, styles and client assets
 │   ├── tests/         Server tests and synthetic browser fixtures
 │   └── translations/ Localized strings
+├── docs/              README logo and screenshots
 ├── openspec/          Pointer to the shared specification store
 ├── scripts/           Installer and local acceptance entry points
 ├── apps.lock          Installed dependency sources and commit SHAs
