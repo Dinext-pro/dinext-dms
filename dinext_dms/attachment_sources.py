@@ -82,7 +82,7 @@ def attached_document(file):
         return None
     if doctype == c.DOCUMENT:
         return name, None
-    if doctype == "Document Version":
+    if doctype == c.VERSION:
         row = frappe.db.get_value(
             doctype, {"name": name, "parenttype": c.DOCUMENT, "parentfield": "versions"},
             ["name", "parent", "attachment", "preview_attachment"], as_dict=True,
@@ -91,10 +91,6 @@ def attached_document(file):
             return row.parent, row.name
     elif doctype == c.REVISION:
         return frappe.db.get_value(c.REVISION, name, ["document", "name"])
-    elif doctype == c.VERSION:
-        if document := frappe.db.get_value(c.VERSION, name, "document"):
-            revision = frappe.db.get_value(c.REVISION, {"document": document, "source_version_id": name}, "name")
-            return document, revision
     return None
 
 

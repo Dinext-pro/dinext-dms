@@ -13,6 +13,7 @@ from frappe.utils import get_datetime, now_datetime
 
 from dinext_dms import constants as c
 from dinext_dms.storage import read_blob, version_for, write_blob
+from dinext_dms.versions import attachment_url, version_fields, version_filters
 
 _OFFICE = {".docx", ".xlsx", ".pptx"}
 _IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
@@ -23,8 +24,8 @@ _FAILURE = {"ocr_status": "Failed", "preview_status": "Failed"}
 def _job_fields(document, version_name):
     values = frappe.db.get_value(
         c.VERSION,
-        {"name": version_name, "document": document},
-        ["ocr_status", "processing_started_at", "lease", "preview_checksum"],
+        version_filters(document, name=version_name),
+        ["ocr_status", "ocr_started_at", "ocr_lease_token", "preview_checksum"],
         for_update=True,
         as_dict=True,
     )
@@ -45,8 +46,8 @@ def _lease_cutoff():
 def _active(values):
     return (
         values.ocr_status == "Processing"
-        and values.processing_started_at
-        and get_datetime(values.processing_started_at) >= _lease_cutoff()
+        and values.ocr_started_at
+        and get_datetime(values.ocr_started_at) >= _lease_cutoff()
     )
 
 
@@ -59,9 +60,9 @@ def enqueue_processing(document, version_name, *, retry=False):
     if retry:
         frappe.db.set_value(
             c.VERSION,
-            version_name,
+            version_filters(document, name=version_name),
             {"ocr_status": "Pending", "preview_status": "Completed" if values.preview_checksum else "Pending",
-             "lease": None, "processing_started_at": None},
+             "ocr_lease_token": None, "ocr_started_at": None},
         )
     elif values.ocr_status == "Completed":
         return
@@ -149,19 +150,19 @@ def process_version(document, version_name):
         return
     lease = frappe.generate_hash(length=24)
     frappe.db.set_value(
-        c.VERSION, version_name,
-        {"ocr_status": "Processing", "processing_started_at": now_datetime(), "lease": lease},
+        c.VERSION, version_filters(document, name=version_name),
+        {"ocr_status": "Processing", "ocr_started_at": now_datetime(), "ocr_lease_token": lease},
     )
     frappe.db.commit()
     preview = None
     try:
         version = version_for(document, version_name)
-        content = read_blob(version.name, "original", version.file_checksum)
+        content = read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)
         text, preview = _process_original(version.file_name, content)
         result = {
             "ocr_status": "Completed",
             "ocr_content": text,
-            "preview_status": "Completed" if preview or version.file_name.lower().endswith(".pdf") else "Skipped",
+            "preview_status": "Completed",
         }
     except (OSError, RuntimeError, ValueError, frappe.ValidationError, frappe.DoesNotExistError, subprocess.SubprocessError):
         frappe.logger("dinext_dms").warning("Processing failed for document version %s", version_name, exc_info=True)
@@ -170,17 +171,22 @@ def process_version(document, version_name):
         current = _job_fields(document, version_name)
     except frappe.DoesNotExistError:
         return
-    if current.lease != lease:
+    if current.ocr_lease_token != lease:
         return
     if result["ocr_status"] == "Completed":
         try:
             result["preview_checksum"] = (
                 write_blob(version_name, "preview", preview) if preview is not None else current.preview_checksum
             )
+            if result["preview_checksum"] or version.file_name.lower().endswith(".pdf"):
+                result["preview_attachment"] = attachment_url(version_name, "preview")
         except (OSError, frappe.ValidationError):
             frappe.logger("dinext_dms").warning("Could not write preview for version %s", version_name, exc_info=True)
             result = dict(_FAILURE)
-    frappe.db.set_value(c.VERSION, version_name, {**result, "lease": None, "processing_started_at": None})
+    frappe.db.set_value(
+        c.VERSION, version_filters(document, name=version_name),
+        {**result, "ocr_lease_token": None, "ocr_started_at": None},
+    )
     if result["ocr_status"] == "Completed":
         enqueue_effective_tags(document, version=version_name)
     frappe.db.commit()
@@ -193,12 +199,12 @@ def recover_stale_versions():
     recovered = []
     for version in frappe.get_all(
         c.VERSION,
-        filters={"ocr_status": "Processing"},
+        filters=version_filters(ocr_status="Processing"),
         or_filters=[
-            [c.VERSION, "processing_started_at", "<", _lease_cutoff()],
-            [c.VERSION, "processing_started_at", "is", "not set"],
+            [c.VERSION, "ocr_started_at", "<", _lease_cutoff()],
+            [c.VERSION, "ocr_started_at", "is", "not set"],
         ],
-        fields=["name", "document"],
+        fields=version_fields("name", "document"),
     ):
         state = _job_fields(version.document, version.name)
         if state.ocr_status == "Processing" and not _active(state):

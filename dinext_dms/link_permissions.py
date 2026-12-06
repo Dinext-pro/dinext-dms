@@ -31,6 +31,11 @@ def _fallback(method, original):
 
 
 def _check_record(doctype, name):
+    if doctype in {"Document Chat Session", "Document Chat Message"}:
+        from dinext_dms.chat_storage import record_provider
+
+        if record_provider(doctype, name):
+            raise frappe.PermissionError
     if frappe.session.user != "Administrator" and doctype == c.DOCUMENT and is_managed_name(name):
         raise frappe.PermissionError
     if not _protected(doctype):

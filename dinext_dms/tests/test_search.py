@@ -40,6 +40,7 @@ class TestEffectiveSearch(TestCase):
             docstatus=1, workflow_state=c.APPROVED,
             sealed_at="2026-11-18",
             source_version_id=source,
+            original_file=source,
             original_sha256=source,
         )
 
@@ -51,7 +52,9 @@ class TestEffectiveSearch(TestCase):
                 return self.effective
             return frappe._dict({c.EFFECTIVE: self.effective, "is_deleted": 0, c.OWNER_FIELD: c.PROVIDER})
         if doctype == c.VERSION:
-            return self.originals.get(name["name"])
+            if name.get("attachment") == name.get("name"):
+                return self.originals.get(name["name"])
+            return None
         raise AssertionError(doctype)
 
     def test_id_fragments_are_literal_without_ocr(self):

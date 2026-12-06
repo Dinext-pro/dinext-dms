@@ -68,9 +68,12 @@ describe("DMS access without primary record read permission", () => {
         const data = fixture();
         setMode(true);
         openRevision(data.editor, data).its("statusCode").should("eq", 200);
-        cy.intercept("POST", "**/api/method/dinext_dms.acknowledgment.start").as("startAcknowledgment");
-        cy.get(`${sidebar} button[data-action="acknowledgment"]`).should("be.visible").click();
-        cy.wait("@startAcknowledgment").its("response.statusCode").should("eq", 200);
+        cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("startAcknowledgment");
+        cy.window().then(win => {
+            const title = win.__("Request Document Acknowledgment");
+            cy.get(`${sidebar} button[data-action^="vote-"][aria-label="${title}"]`).should("be.visible").click();
+        });
+        cy.wait("@startAcknowledgment").its("response.body.message.reference_name").should("eq", data.revision);
 
         setMode(false);
         openRevision(data.reader, data).its("statusCode").should("be.oneOf", [403, 404]);

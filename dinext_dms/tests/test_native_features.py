@@ -88,7 +88,7 @@ class TestNativeFeatures(FrappeTestCase):
     def test_processing_cannot_recreate_preview_after_purge(self):
         from dinext_dms import processing
 
-        started = frappe._dict(ocr_status="Pending", processing_started_at=None)
+        started = frappe._dict(ocr_status="Pending", ocr_started_at=None)
         version = frappe._dict(name="synthetic-version", file_name="test.pdf", file_checksum="original")
         with (
             patch.object(processing, "_job_fields", side_effect=[started, frappe.DoesNotExistError]),

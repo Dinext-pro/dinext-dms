@@ -26,10 +26,8 @@ REVISION_PRIMARY_FIELDS = (
     "primary_doctype", "primary_name", "primary_creation",
     "metadata_snapshot", "source_evidence", "source_attachment_key",
 )
-CHAT_DOCTYPES = ("Dinext Chat Session", "Dinext Chat Message")
 PROTECTED_DOCTYPES = (
-    c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.VERSION, c.TAG_LINK, "Dinext Document Acknowledgment",
-    *CHAT_DOCTYPES,
+    c.LEGACY_DOCUMENT, c.REVISION, c.REFERENCE, c.TAG_LINK,
 )
 
 
@@ -527,14 +525,23 @@ def is_managed_name(name):
 
 
 def validate_document_attachment(doc, method=None):
-    if doc.attached_to_doctype == c.DOCUMENT and is_managed_name(doc.attached_to_name):
+    from dinext_dms.versions import is_managed_version
+
+    if (
+        doc.attached_to_doctype == c.DOCUMENT and is_managed_name(doc.attached_to_name)
+        or doc.attached_to_doctype == c.VERSION and is_managed_version(doc.attached_to_name)
+    ):
         frappe.throw(_("Document is unavailable."), frappe.PermissionError)
 
 
 def validate_native_share(doc, method=None):
+    from dinext_dms.versions import is_managed_version
+
     if doc.share_doctype in PROTECTED_DOCTYPES or (
         doc.share_doctype == c.DOCUMENT and is_managed_name(doc.share_name)
     ) or (
         doc.share_doctype == "Document Saved View" and (doc.share_name or "").startswith("dinext-")
+    ) or (
+        doc.share_doctype == c.VERSION and is_managed_version(doc.share_name)
     ):
         frappe.throw(_("Protected document records cannot be shared."), frappe.PermissionError)

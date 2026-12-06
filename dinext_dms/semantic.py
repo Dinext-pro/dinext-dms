@@ -22,6 +22,7 @@ from dinext_dms.rag_config import configured, embed, get_config
 from dinext_dms.revisions import is_published_revision, revision_text
 from dinext_dms.search_models import SearchReference, SemanticSearchFormInput, SemanticSearchItem, SemanticSearchResponse
 from dinext_dms.storage import version_content
+from dinext_dms.versions import version_fields, version_filters
 
 
 def parse_filters(raw, *, include_query=False):
@@ -144,8 +145,8 @@ def binding(document, revision, *, effective, physical_folders=None):
             or not revision_allowed(record, frappe.session.user, parent=parent)):
         return None
     version = frappe.db.get_value(
-        c.VERSION, {"name": record.source_version_id, "document": document},
-        ["file_checksum", "original_id", "ocr_content"], as_dict=True,
+        c.VERSION, version_filters(document, name=record.source_version_id),
+        version_fields("file_checksum", "original_id", "ocr_content"), as_dict=True,
     )
     if (not version or not record.original_sha256 or version.file_checksum != record.original_sha256
             or version.original_id != record.original_file):
@@ -235,8 +236,10 @@ def index_revision(revision_name):
     record = frappe.get_doc(c.REVISION, record.name, for_update=True)
     if parent.is_deleted or not _is_effective(parent, record) or parent.get(c.OWNER_FIELD) != c.PROVIDER:
         return False
-    version = frappe.db.get_value(c.VERSION, {"name": record.source_version_id, "document": record.document},
-                                  ["original_id", "file_checksum", "ocr_content"], as_dict=True, for_update=True)
+    version = frappe.db.get_value(
+        c.VERSION, version_filters(record.document, name=record.source_version_id),
+        version_fields("original_id", "file_checksum", "ocr_content"), as_dict=True, for_update=True,
+    )
     if (not version or version.original_id != record.original_file or version.file_checksum != record.original_sha256
             or _text_snapshot(record, version.ocr_content) != source["text_snapshot"]):
         return False

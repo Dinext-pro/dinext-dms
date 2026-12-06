@@ -116,8 +116,6 @@ class CardRevision(RevisionSummary, RevisionFileMetadata):
     review_workflow: NotRequired[str | None]
     review_transition: NotRequired[ReviewTransition]
     review_transitions: NotRequired[list[ReviewTransition]]
-    acknowledgment_workflow: NotRequired[str]
-    acknowledgment_transitions: NotRequired[list[ReviewTransition]]
     approval_actions: NotRequired[list[RevisionActionResponse]]
     routing_error: NotRequired[str]
 

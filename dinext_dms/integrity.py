@@ -4,6 +4,7 @@ import frappe
 
 from dinext_dms import constants as c
 from dinext_dms.revisions import is_published_revision, verify_snapshot
+from dinext_dms.versions import version_fields, version_filters
 
 
 def verify_recovery():
@@ -82,9 +83,11 @@ def recovery_manifest(documents):
             if row.sealed_at:
                 verify_snapshot(parent, frappe.get_doc(c.REVISION, row.name))
         source = {"reference_doctype": c.REVISION, "reference_name": ("in", [row.name for row in revisions])}
-        versions = frappe.get_all(c.VERSION, filters={"document": name}, fields=[
-            "name", "original_id", "file_name", "file_checksum", "preview_checksum",
-        ], order_by="name")
+        versions = frappe.get_all(
+            c.VERSION, filters=version_filters(name),
+            fields=version_fields("name", "original_id", "file_name", "file_checksum", "preview_checksum"),
+            order_by="name",
+        )
         for version in versions:
             for kind, checksum in (("original", version.file_checksum), ("preview", version.preview_checksum)):
                 if checksum:
@@ -109,7 +112,9 @@ def recovery_manifest(documents):
 
 
 def _managed_files():
-    for version in frappe.get_all(c.VERSION, fields=["name", "document", "file_checksum", "preview_checksum"]):
+    for version in frappe.get_all(
+        c.VERSION, filters=version_filters(), fields=version_fields("name", "document", "file_checksum", "preview_checksum"),
+    ):
         for kind, digest in (("original", version.file_checksum), ("preview", version.preview_checksum)):
             if digest:
                 yield version, kind, digest
@@ -136,7 +141,7 @@ def check_managed_archive():
                                      "message": frappe._("Document content failed its integrity check.")})
     return {
         "documents_checked": frappe.db.count(c.DOCUMENT, {c.OWNER_FIELD: c.PROVIDER}),
-        "versions_checked": frappe.db.count(c.VERSION),
+        "versions_checked": frappe.db.count(c.VERSION, version_filters()),
         "issues": issues,
     }
 

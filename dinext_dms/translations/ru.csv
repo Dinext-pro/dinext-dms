@@ -243,7 +243,9 @@ Your action required,Требуется ваше действие
 Protected document records cannot be shared.,Нельзя предоставлять общий доступ к защищённым записям документов.
 Remove existing shares for protected document records.,Удалите существующие разрешения общего доступа к защищённым записям документов.
 Dinext Document,Документ Dinext
-Dinext Document Version,Версия файла Dinext
+Managed File Versions,Управляемые версии файла
+Managed File Name,Имя управляемого файла
+Managed File SHA-256,SHA-256 управляемого файла
 Dinext Document Tag,Тег документа Dinext
 Original Identifier,Идентификатор оригинала
 Preview SHA-256,SHA-256 предпросмотра
@@ -806,8 +808,6 @@ Conversation is unavailable.,Беседа недоступна.
 Current Version,Текущая версия
 Departments with Access,Подразделения с доступом
 Digital PDF Text Threshold,Порог текста для цифрового PDF
-Dinext Chat Message,Сообщение чата Dinext
-Dinext Chat Session,Беседа в чате Dinext
 Dinext DMS Approval Group,Группа согласующих Dinext DMS
 Dinext DMS Category Field Rule,Правило поля категории Dinext DMS
 Dinext DMS Link Rule,Правило привязки Dinext DMS
@@ -1034,20 +1034,8 @@ Versions,Версии
 "Set a company field path only on a rule for a specific DocType.","Укажите путь к полю компании в правиле для конкретного типа записи."
 "Company field path for {0} must end in a Link to Company and may follow one Link.","Путь к полю компании для типа записи «{0}» должен вести к ссылке на компанию и может проходить через одну промежуточную ссылку."
 "Unsupported field condition for {0}. Use a field reference, a comparison, membership in a literal list, or a named server validator.","Условие поля «{0}» не поддерживается. Используйте ссылку на поле, сравнение, проверку вхождения в список значений или именованный серверный валидатор."
-"Dinext Document Acknowledgment","Ознакомление с редакцией"
 "Dinext Document Acknowledgment Workflow","Маршрут ознакомления с редакцией"
-"Acknowledgment Operation Key","Ключ операции ознакомления"
 "Enter a full document or revision ID to open it. Use id: for exact lookup.","Введите полный ID документа или редакции, чтобы открыть карточку. Для точного поиска используйте id:."
 "The original must be between 1 byte and {0} bytes.","Размер оригинала должен быть от 1 до {0} байт."
-"Configure a Workflow for document acknowledgment.","Настройте маршрут ознакомления с документом."
-"Acknowledgment Workflow states must keep Doc Status 0 and leave record fields unchanged.","В состояниях маршрута ознакомления укажите Doc Status 0 и оставьте поле обновления пустым."
-"Only the effective submitted revision can be sent for acknowledgment.","На ознакомление можно отправить только действующую проведённую редакцию."
-"Acknowledgment has already started for this revision.","Ознакомление с этой редакцией уже запущено."
-"The acknowledgment route has changed. Reload the document before continuing.","Маршрут ознакомления изменился. Заново откройте карточку документа."
-"Select an available starting action for this acknowledgment route.","Выберите действие запуска ознакомления."
-"Start acknowledgment from the Documents page.","Запускайте ознакомление из консоли документов."
-"Document acknowledgments are kept with their history.","Запись ознакомления хранится вместе с историей."
-"An acknowledgment identifier cannot be changed.","Идентификатор ознакомления нельзя изменить."
-"Keep Workflow history with the document acknowledgment.","История маршрута хранится вместе с записью ознакомления."
-You cannot receive a task for the starting action of this acknowledgment Workflow.,Вам нельзя назначить задание для запуска этого маршрута ознакомления.
+"Set Doc Status to 1 and leave Update Field blank in every acknowledgment state.","Для всех состояний ознакомления укажите Doc Status 1 и оставьте Update Field пустым."
 Allow DMS Access Without Primary Record Read,Разрешить доступ к DMS-документам без доступа к основному объекту

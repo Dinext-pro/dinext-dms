@@ -1,16 +1,19 @@
 """Issue short-lived fixture sessions for the installed DMS browser contract."""
 
 import json
+import re
 import sys
 from io import BytesIO
 from pathlib import Path
 
 import frappe
+from frappe.model.delete_doc import check_if_doc_is_dynamically_linked, check_if_doc_is_linked
 from document_management.frappe_document_management.page.document_management_console.document_management_console import (
     create_document_from_bytes,
 )
 
 from dinext_dms import approvals, constants as c
+from dinext_dms.catalog import unlink
 from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
@@ -62,11 +65,41 @@ def seed_layout_fixtures(project):
     }
 
 
+def close_custom_form_target(fixture):
+    doctype = fixture["doctype"]
+    if fixture["name"] != doctype or not re.fullmatch(r"DMS Acceptance Link [A-Z0-9]{8}", doctype):
+        raise ValueError("Expected a synthetic DMS acceptance DocType")
+
+    meta = frappe.db.get_value("DocType", doctype, ["custom", "issingle", "module"], as_dict=True)
+    if not meta:
+        return
+    if not (meta.custom and meta.issingle and meta.module == "Dinext DMS"):
+        raise ValueError(f"Unexpected metadata for test DocType {doctype}")
+
+    references = frappe.get_all(
+        c.REFERENCE,
+        filters={"target_doctype": doctype, "target_name": doctype},
+        fields=["name", "document", "relation"],
+    )
+    if any(row.document != fixture["document"] or row.relation != "Related" for row in references):
+        raise ValueError(f"Unexpected references for test DocType {doctype}")
+
+    for row in references:
+        unlink(row.document, row.name)
+    meta = frappe.get_doc("DocType", doctype)
+    check_if_doc_is_linked(meta)
+    check_if_doc_is_dynamically_linked(meta)
+    frappe.delete_doc(doctype, doctype)
+    frappe.delete_doc("DocType", doctype)
+    frappe.db.commit()
+
+
 def main():
     import pikepdf
 
     action, target = sys.argv[1:]
     path = Path(target)
+    custom_form_path = path.with_suffix(".custom-form.json")
     frappe.init(site=acceptance_site(), sites_path=".")
     frappe.connect()
     try:
@@ -74,15 +107,22 @@ def main():
         assert frappe.conf.allow_tests
         assert frappe.utils.get_site_url(frappe.local.site).rstrip("/") == acceptance_url()
         if action == "close":
-            if path.exists():
-                data = json.loads(path.read_text())
+            data = json.loads(path.read_text()) if path.exists() else {}
+            try:
                 if primary := data.get("dmsPrimaryContextAccess"):
                     frappe.db.set_single_value(c.SETTINGS, c.ALLOW_WITHOUT_PRIMARY_READ, primary["initial"])
                     frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
-                close_tracked_sessions(data["dmsSessions"])
-                path.unlink()
+                if custom_form_path.exists():
+                    close_custom_form_target(json.loads(custom_form_path.read_text()))
+                    custom_form_path.unlink()
+            except Exception:
+                frappe.db.rollback()
+                raise
+            finally:
+                close_tracked_sessions(data.get("dmsSessions", {}))
+            path.unlink(missing_ok=True)
             return
-        assert action in {"seed", "primary"} and not path.exists()
+        assert action in {"seed", "primary"} and not (path.exists() or custom_form_path.exists())
         frappe.flags.mute_emails = True
         if action == "primary":
             primary = seed_primary_context_access()
@@ -127,7 +167,11 @@ def main():
         frappe.set_user("Administrator")
         frappe.db.commit()
         acknowledgment = seed_configured_acknowledgment(publish_successor=True)
-        custom_form = seed_custom_form_target(layout["dmsSearchToolbar"]["document"])
+        doctype = "DMS Acceptance Link " + frappe.generate_hash(length=8).upper()
+        document = layout["dmsSearchToolbar"]["document"]
+        custom_form = {"doctype": doctype, "name": doctype, "document": document}
+        persist_manifest(custom_form_path, custom_form)
+        seed_custom_form_target(document, doctype)
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
         frappe.set_user("Administrator")
@@ -138,11 +182,11 @@ def main():
         create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user])
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
+        data["dmsCustomTarget"] = custom_form
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
         data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
-        data["dmsCustomTarget"] = custom_form
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
                     dmsProviders={"native": {"document": native["docname"], "title": native_title},

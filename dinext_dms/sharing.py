@@ -29,6 +29,7 @@ from dinext_dms.models import (
     ShareLinkResponse,
 )
 from dinext_dms.storage import read_blob, remove_blob, version_for, write_blob
+from dinext_dms.versions import attachment_url, version_filters
 
 DOCTYPE = "Document Share Link"
 PUBLISHER = "Dinext DMS External Publisher"
@@ -122,7 +123,7 @@ def _checked_version(revision, *, for_update=False):
 
 
 def _original_bytes(version):
-    content = read_blob(version.name, "original", version.file_checksum)
+    content = read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)
     if len(content) != version.file_size:
         _denied()
     return content
@@ -178,7 +179,10 @@ def _persist_rendered_preview(version, original):
         return None
     checksum = write_blob(version.name, "preview", content)
     frappe.db.after_rollback.add(lambda: remove_blob(version.name, "preview", checksum))
-    frappe.db.set_value(c.VERSION, version.name, "preview_checksum", checksum)
+    frappe.db.set_value(c.VERSION, version_filters(name=version.name), {
+        "preview_checksum": checksum,
+        "preview_attachment": attachment_url(version.name, "preview"),
+    })
     version.preview_checksum = checksum
     return checksum
 

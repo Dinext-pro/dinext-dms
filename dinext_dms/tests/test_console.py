@@ -10,8 +10,9 @@ from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
 from dinext_dms.target_picker import search_types
-from dinext_dms.trash import move_to_trash
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed, seed_attachment_project
+from dinext_dms.trash import move_to_trash
+from dinext_dms.versions import version_filters
 
 
 class TestConsole(FrappeTestCase):
@@ -148,7 +149,9 @@ class TestConsole(FrappeTestCase):
         for revision in (matching, other):
             console.update_tags(revision.document, add=[tag])
         phrase = '"Synthetic railroad inspection"'
-        frappe.db.set_value(c.VERSION, matching.source_version_id, "ocr_content", phrase.strip('"'))
+        frappe.db.set_value(
+            c.VERSION, version_filters(matching.document, name=matching.source_version_id), "ocr_content", phrase.strip('"'),
+        )
         frappe.set_user(READER)
         with patch.object(frappe, "get_doc", wraps=frappe.get_doc) as load:
             result = console.list_documents({"query": phrase, "tags": [tag]})
@@ -205,10 +208,10 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(revisions(scope="working"), [working.name])
         self.assertEqual(revisions(processing_errors=True), [])
         self.assertEqual(revisions(scope="working", processing_errors=True), [])
-        frappe.db.set_value(c.VERSION, working.source_version_id, "preview_status", "Failed")
+        frappe.db.set_value(c.VERSION, version_filters(working.document, name=working.source_version_id), "preview_status", "Failed")
         self.assertEqual(revisions(processing_errors=True), [])
         self.assertEqual(revisions(scope="working", processing_errors=True), [working.name])
-        frappe.db.set_value(c.VERSION, effective.source_version_id, "ocr_status", "Failed")
+        frappe.db.set_value(c.VERSION, version_filters(effective.document, name=effective.source_version_id), "ocr_status", "Failed")
         self.assertEqual(revisions(processing_errors=True), [effective.name])
         self.assertEqual(revisions(scope="processing_errors"), [effective.name])
         frappe.set_user(READER)

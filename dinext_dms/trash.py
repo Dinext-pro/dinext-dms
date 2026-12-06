@@ -15,6 +15,7 @@ from dinext_dms.console_models import TrashCatalogFormInput, TrashCatalogRespons
 from dinext_dms.file_markers import refresh_registered_sources
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
+from dinext_dms.versions import version_fields, version_filters
 
 _ACTIVE_ROUNDS = ("Open", "Stalled", "Finalizing", "Conflicted")
 _PAGE_LENGTH = 25
@@ -41,11 +42,6 @@ def _workflow_sources(document, revisions):
     yield {"reference_doctype": c.DOCUMENT, "reference_name": document}
     if revisions:
         yield {"reference_doctype": c.REVISION, "reference_name": ("in", [row.name for row in revisions])}
-    from dinext_dms.acknowledgment import DOCTYPE
-
-    acknowledgments = frappe.get_all(DOCTYPE, filters={"document": document}, pluck="name")
-    if acknowledgments:
-        yield {"reference_doctype": DOCTYPE, "reference_name": ("in", acknowledgments)}
 
 
 def _workflow_task(document, revisions, *, active=False):
@@ -205,7 +201,7 @@ def purge(document: str):
     parent = _locked(document, deleted=True)
     revisions = _revisions(document)
     versions = frappe.db.get_values(
-        c.VERSION, {"document": document}, ["name", "file_checksum", "preview_checksum"],
+        c.VERSION, version_filters(document), version_fields("name", "file_checksum", "preview_checksum"),
         as_dict=True, for_update=True,
     )
     contexts = _disposable_contexts(document, revisions)
@@ -219,7 +215,7 @@ def purge(document: str):
     if contexts:
         frappe.db.delete("Workflow Document Context", {"name": ("in", contexts)})
     frappe.db.delete(c.TAG_LINK, {"parent": document, "parenttype": c.DOCUMENT})
-    frappe.db.delete(c.VERSION, {"document": document})
+    frappe.db.delete(c.VERSION, version_filters(document))
     frappe.db.delete(c.REVISION, {"document": document})
     frappe.db.delete(c.DOCUMENT, {"name": document, c.OWNER_FIELD: c.PROVIDER})
     # This purge deletes revision rows directly, without invoking their after_delete hook.

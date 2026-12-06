@@ -34,6 +34,31 @@ class TestWorkflowSetup(TestCase):
         )
 
     @patch.object(workflow_setup, "frappe")
+    def test_acknowledgment_route_runs_on_the_effective_submitted_revision(self, frappe):
+        frappe.db.exists.side_effect = lambda doctype, name: doctype != "Workflow"
+        frappe.get_all.return_value = [1, 20]
+
+        workflow_setup.configure_acknowledgment_route()
+
+        route = frappe.get_doc.call_args.args[0]
+        self.assertEqual(route["document_type"], c.REVISION)
+        self.assertEqual(route["workflow_state_field"], c.ACK_STATE)
+        self.assertEqual({row["doc_status"] for row in route["states"]}, {"1"})
+        self.assertEqual(route["custom_selection_order"], 30)
+        condition = route["custom_activation_condition"]
+        effective = _dict(docstatus=1, publication_status="Effective", acknowledgment_state=None)
+        frappe.db.get_value.return_value = "Ready to circulate"
+        globals_ = {"frappe": frappe}
+        self.assertTrue(safe_eval(condition, globals_, {"doc": effective}))
+        for status in (0, 2):
+            self.assertFalse(safe_eval(condition, globals_, {"doc": _dict(effective, docstatus=status)}))
+        for state, selected in (("Ready to circulate", True), ("Custom completed state", False)):
+            with self.subTest(state=state):
+                self.assertEqual(safe_eval(condition, globals_, {"doc": _dict(effective, acknowledgment_state=state)}),
+                                 selected)
+        self.assertEqual(route["transitions"][-1]["custom_parallel_approval_policy"], "All")
+
+    @patch.object(workflow_setup, "frappe")
     def test_assigned_route_uses_saved_membership_for_both_review_decisions(self, frappe):
         frappe.db.exists.side_effect = lambda doctype, name: doctype != "Workflow"
         frappe.db.get_values.return_value = []

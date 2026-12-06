@@ -12,8 +12,8 @@ from frappe.utils.file_manager import save_file
 from werkzeug.wrappers import Response
 
 from dinext_common.workflow_approval import notifications
-from dinext_common.workflow_approval.api import vote
-from dinext_dms import acknowledgment, api, approvals, attachments, catalog, console, document_desk, portability, sharing
+from dinext_common.workflow_approval.api import apply_workflow, vote
+from dinext_dms import api, approvals, attachments, catalog, console, document_desk, portability, sharing
 from dinext_dms import constants as c
 from dinext_dms.access import check_target, document_allowed
 from dinext_dms.ingestion import ingest, resolve_destination
@@ -272,8 +272,9 @@ class TestPrimaryContextAccess(FrappeTestCase):
         revision = self._revision(category=category)
         self._set_independent_access(True)
 
-        source_name = acknowledgment.start(revision.name, self.token())["name"]
-        source = frappe.get_doc(acknowledgment.DOCTYPE, source_name)
+        started = apply_workflow({"doctype": c.REVISION, "name": revision.name}, c.ACK_START, request_id=self.token())
+        self.assertTrue(started["transitioned"])
+        source = revision.reload()
         task_name = frappe.db.get_value("Workflow Task", {
             "reference_doctype": source.doctype, "reference_name": source.name,
             "approver": READER, "status": "Working", "round_status": "Open",

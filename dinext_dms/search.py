@@ -9,6 +9,7 @@ from filelock import FileLock
 
 from dinext_dms import constants as c
 from dinext_dms.revisions import is_published_revision, revision_text
+from dinext_dms.versions import version_fields, version_filters
 
 INDEX_GENERATION = "2"
 INDEX_FIELDS = {"title": 4.0, "title_normalized": 4.0, "content": 1.0, "content_normalized": 1.0}
@@ -18,6 +19,7 @@ REVISION_FIELDS = (
     "title",
     "document_number",
     "source_version_id",
+    "original_file",
     "metadata_snapshot",
     "current_field_values",
     "original_sha256",
@@ -98,8 +100,8 @@ def index_revision(revision_name):
             return False
         original = frappe.db.get_value(
             c.VERSION,
-            {"name": revision.source_version_id, "document": revision.document},
-            ["file_checksum", "ocr_content"],
+            version_filters(revision.document, name=revision.source_version_id, attachment=revision.original_file),
+            version_fields("file_checksum", "ocr_content"),
             as_dict=True,
             for_update=True,
         )
@@ -192,8 +194,8 @@ def match_revision_batch(revision_names, matcher, *, include_content, candidates
         if source_ids:
             sources = {
                 row.name: row for row in frappe.get_all(
-                    c.VERSION, filters={"name": ("in", sorted(source_ids))},
-                    fields=["name", "document", "original_id", "file_checksum", "ocr_content"],
+                    c.VERSION, filters=version_filters(name=("in", sorted(source_ids))),
+                    fields=version_fields("name", "document", "original_id", "file_checksum", "ocr_content"),
                 )
             }
     return {
@@ -215,8 +217,8 @@ def revision_search_excerpt(matcher, record, *, include_content, candidate=None,
     if sources is None:
         source = frappe.db.get_value(
             c.VERSION,
-            {"name": record.source_version_id, "document": record.document, "original_id": record.original_file},
-            ["file_checksum", "ocr_content"], as_dict=True,
+            version_filters(record.document, name=record.source_version_id, attachment=record.original_file),
+            version_fields("file_checksum", "ocr_content"), as_dict=True,
         )
     else:
         source = sources.get(record.source_version_id)

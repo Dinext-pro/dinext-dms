@@ -12,6 +12,7 @@ from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
 from dinext_dms.storage import remove_blob, write_blob
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
+from dinext_dms.versions import version_filters
 
 
 def sample_pdf(first_page=(255, 0, 0), second_page=(0, 0, 255)):
@@ -81,7 +82,7 @@ class TestRevisionThumbnail(FrappeTestCase):
         before = api.read_revision(revision.name, "thumbnail").get_data()
         checksum = write_blob(revision.source_version_id, "preview", sample_pdf((0, 175, 0)))
         frappe.db.after_rollback.add(lambda: remove_blob(revision.source_version_id, "preview", checksum))
-        frappe.db.set_value(c.VERSION, revision.source_version_id, "preview_checksum", checksum)
+        frappe.db.set_value(c.VERSION, version_filters(revision.document, name=revision.source_version_id), "preview_checksum", checksum)
         after = api.read_revision(revision.name, "thumbnail").get_data()
 
         self.assertNotEqual(after, before)

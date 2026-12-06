@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Coalesce, Lower
 
-from dinext_dms import acknowledgment, constants as c
+from dinext_dms import constants as c
 from dinext_dms.access import (
     category_allowed,
     can_create_document,
@@ -29,6 +29,7 @@ from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.models import RevisionSummary, TargetRecord
 from dinext_dms.revisions import can_discard_revision, display_state, was_published
+from dinext_dms.versions import version_filters
 from dinext_dms.target_records import target_creation
 
 SCOPES = {"effective", "working", "archive", "processing_errors", "related"}
@@ -59,10 +60,7 @@ def revision_view(revision) -> RevisionSummary:
         "publication_status": revision.get("publication_status"),
         "effective_date": revision.get("effective_date"),
         "superseded_by": revision.get("superseded_by"),
-        "acknowledgment_state": (
-            frappe.db.get_value(acknowledgment.DOCTYPE, {"revision": revision.name}, c.ACK_STATE)
-            or revision.get(c.ACK_STATE)
-        ),
+        "acknowledgment_state": revision.get(c.ACK_STATE),
         "sealed_at": revision.sealed_at,
     }
 
@@ -87,7 +85,6 @@ def detail(name) -> ManagedDocumentResponse:
         history.append(summary)
         if item.name == parent.get(c.EFFECTIVE):
             effective = summary
-            summary.update(acknowledgment.start_options(parent, item))
         if item.name == parent.get(c.WORKING):
             working = summary
             summary.update(draft_lifecycle_actions(parent, item))
@@ -342,14 +339,6 @@ def personal_revision_transitions(reference_names):
     for start in range(0, len(names), MAX_BULK_DOCUMENTS):
         batch = names[start:start + MAX_BULK_DOCUMENTS]
         transitions.update(get_my_source_transitions(c.REVISION, batch))
-        notices = {
-            row.name: row.revision for row in frappe.get_all(
-                acknowledgment.DOCTYPE, filters={"revision": ("in", batch)}, fields=["name", "revision"],
-            )
-        }
-        if notices:
-            for source, actions in get_my_source_transitions(acknowledgment.DOCTYPE, list(notices)).items():
-                transitions.setdefault(notices[source], []).extend(actions)
     return transitions
 
 
@@ -360,7 +349,7 @@ def can_take_sidebar_action(transition, user_roles, *, include_editor_actions=Fa
     workflow = target.get("workflow") or transition.get("workflow")
     if workflow:
         route = frappe.get_cached_doc("Workflow", workflow)
-        if acknowledgment_workflow(route) or acknowledgment.workflow_matches(route):
+        if acknowledgment_workflow(route):
             if not target.get("name") or not target.get("task_name"):
                 return False
             source = read_catalog_record(route.document_type, target["name"])
@@ -391,30 +380,19 @@ def _personal_approval_revisions(reference_names=None):
 
     user_roles = roles(frappe.session.user)
     if reference_names is None:
-        revisions = get_personal_queue({"reference_doctype": c.REVISION}, include_transitions=True)
-        acknowledgments = get_personal_queue({"reference_doctype": acknowledgment.DOCTYPE}, include_transitions=True)
-        notices = _acknowledgment_revisions([task.reference_name for task in acknowledgments])
-        tasks = [
-            *((task.reference_name, task) for task in revisions),
-            *((notices[task.reference_name], task) for task in acknowledgments if task.reference_name in notices),
-        ]
-        assignments = ((name, [dict(row, workflow=task.workflow) for row in task.available_transitions])
-                       for name, task in tasks)
+        tasks = get_personal_queue({"reference_doctype": c.REVISION}, include_transitions=True)
+        assignments = (
+            (task.reference_name, [
+                dict(row, targets=[{"workflow": task.workflow, "name": task.reference_name, "task_name": task.name}])
+                for row in task.available_transitions
+            ])
+            for task in tasks
+        )
     else:
         assignments = personal_revision_transitions(sorted(reference_names)).items()
     return {
         name for name, actions in assignments
         if any(can_take_sidebar_action(action, user_roles) for action in actions)
-    }
-
-
-def _acknowledgment_revisions(names):
-    if not names:
-        return {}
-    return {
-        row.name: row.revision for row in frappe.get_all(
-            acknowledgment.DOCTYPE, filters={"name": ("in", names)}, fields=["name", "revision"],
-        )
     }
 
 
@@ -425,19 +403,12 @@ def _matching_approval_revisions(query):
     # These names are candidates only. Workflow still checks the assignment,
     # source permission and available transitions before anything enters the list.
     user = frappe.session.user
-    tasks = frappe.get_all(
-        "Workflow Task", filters={"reference_doctype": ("in", (c.REVISION, acknowledgment.DOCTYPE)),
-                                  "approver": user, "status": "Working", "round_status": "Open"},
-        fields=["reference_doctype", "reference_name"],
+    assignments = frappe.get_all(
+        "Workflow Task", filters={"reference_doctype": c.REVISION, "approver": user,
+                                  "status": "Working", "round_status": "Open"},
+        pluck="reference_name",
     )
-    notices = _acknowledgment_revisions([
-        task.reference_name for task in tasks if task.reference_doctype == acknowledgment.DOCTYPE
-    ])
-    assignments = [
-        task.reference_name if task.reference_doctype == c.REVISION else notices.get(task.reference_name)
-        for task in tasks
-    ]
-    task_revisions = {name for name in assignments if name}
+    task_revisions = set(assignments)
     if not task_revisions:
         return set()
     revisions = frappe.get_all(c.REVISION, filters={"name": ("in", sorted(task_revisions))},
@@ -464,25 +435,20 @@ def _matching_approval_revisions(query):
 
 
 def add_page_actions(items, parents):
-    """Read assignments for the visible documents, including older revisions still awaiting acknowledgment."""
+    """Read assignments for the visible documents and their assigned revisions."""
     if not items:
         return
     user = frappe.session.user
     task = frappe.qb.DocType("Workflow Task")
     revision = frappe.qb.DocType(c.REVISION)
-    notice = frappe.qb.DocType(acknowledgment.DOCTYPE)
     assigned = (task.approver == user) & (task.status == "Working") & (task.round_status == "Open")
     open_revision_tasks = frappe.qb.from_(task).select(task.reference_name).where(
         (task.reference_doctype == c.REVISION) & assigned
     )
-    open_acknowledgment_revisions = (
-        frappe.qb.from_(notice).join(task).on(task.reference_name == notice.name).select(notice.revision)
-        .where((task.reference_doctype == acknowledgment.DOCTYPE) & assigned)
-    )
     candidates = (
         frappe.qb.from_(revision).select(revision.name, revision.document, revision.revision_number)
         .where(revision.document.isin(list(parents)))
-        .where(revision.name.isin(open_revision_tasks) | revision.name.isin(open_acknowledgment_revisions))
+        .where(revision.name.isin(open_revision_tasks))
         .orderby(revision.revision_number, order=frappe.qb.desc).orderby(revision.name).run(as_dict=True)
     )
     assigned = _personal_approval_revisions({row.name for row in candidates})
@@ -549,9 +515,10 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
     if previews_only:
         version = frappe.qb.DocType(c.VERSION)
         candidates = candidates.join(version).on(
-            (version.name == revision.source_version_id) & (version.document == revision.document)
-            & (version.original_id == revision.original_file)
-        ).where((Coalesce(version.preview_checksum, "") != "") | Lower(version.file_name).like("%.pdf"))
+            (version.name == revision.source_version_id) & (version.parent == revision.document)
+            & (version.parenttype == c.DOCUMENT) & (version.parentfield == c.VERSIONS_FIELD)
+            & (version.attachment == revision.original_file) & (version[c.VERSION_SHA256] == revision.original_sha256)
+        ).where((Coalesce(version.preview_checksum, "") != "") | Lower(version[c.VERSION_FILE_NAME]).like("%.pdf"))
     if sort_by in DOCUMENT_ORDERS and not simple_selection:
         candidates = candidates.orderby(revision.name)
     if sort_by in REVISION_ORDERS:
@@ -754,7 +721,8 @@ def list_documents(
                 if processing_errors or scope == "processing_errors":
                     status = frappe.db.get_value(
                         c.VERSION,
-                        {"name": record.source_version_id, "document": name, "original_id": record.original_file},
+                        version_filters(name, name=record.source_version_id, attachment=record.original_file,
+                                        **{c.VERSION_SHA256: record.original_sha256}),
                         ["ocr_status", "preview_status"],
                     )
                     if not status or "Failed" not in status:

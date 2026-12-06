@@ -10,6 +10,7 @@ from dinext_dms.folders import manage_folder
 from dinext_dms.rag_config import ChatConfig
 from dinext_dms.tests.fixtures import READER, seed
 from dinext_dms.tests.test_native_features import make_revision, register
+from dinext_dms.versions import version_filters
 
 
 class TestFolderChat(FrappeTestCase):
@@ -63,7 +64,10 @@ class TestFolderChat(FrappeTestCase):
         matching = []
         for folder in (self.child, ""):
             revision = make_revision(field_values={"folder": folder}, content=b"Unique synthetic cobalt ledger")
-            frappe.db.set_value(c.VERSION, revision.source_version_id, "ocr_content", "Unique synthetic cobalt ledger")
+            frappe.db.set_value(
+                c.VERSION, version_filters(revision.document, name=revision.source_version_id),
+                "ocr_content", "Unique synthetic cobalt ledger",
+            )
             register(revision)
             matching.append(revision.name)
         frappe.set_user(READER)

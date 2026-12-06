@@ -89,7 +89,7 @@ def _file_documents(file):
     if file.is_folder:
         return
     attachment = attached_document(file)
-    if attachment and (file.attached_to_doctype != c.VERSION or attachment[1]):
+    if attachment:
         yield attachment
 
     if local_attachment(file) and (mapping := find_registration(file)):
@@ -292,7 +292,7 @@ def resolve_file(file: str) -> ResolveFileResponse | None:
     user = frappe.session.user
     if (
         source.attached_to_doctype and source.attached_to_name
-        and source.attached_to_doctype not in {c.DOCUMENT, c.REVISION, c.VERSION, "Document Version"}
+        and source.attached_to_doctype not in {c.DOCUMENT, c.REVISION, c.VERSION}
         and not check_target(source.attached_to_doctype, source.attached_to_name, user=user)
     ):
         return None

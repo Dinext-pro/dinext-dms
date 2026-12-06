@@ -42,10 +42,25 @@ def employee_gender():
     return frappe.get_doc(doctype="Gender", gender="Male").insert(ignore_if_duplicate=True).name
 
 
+def _isolate_ci_workflow_users():
+    import os
+
+    if os.environ.get("CI") != "true" or not frappe.local.site.endswith(".test"):
+        return
+    # ERPNext's generic test account has the DMS Workflow roles.
+    # The DMS scenarios exercise the default role-based quorum with their own users.
+    account = "test@erpnext.com"
+    roles = {"parenttype": "User", "parent": account, "role": ("in", [c.APPROVER, c.ACKNOWLEDGER])}
+    if frappe.db.exists("Has Role", roles):
+        frappe.db.delete("Has Role", roles)
+        frappe.clear_cache(user=account)
+
+
 def seed(password=None, *, with_workflow=True):
     if not frappe.conf.allow_tests:
         frappe.throw(frappe._("Use a dedicated test site."), frappe.PermissionError)
     frappe.only_for("System Manager")
+    _isolate_ci_workflow_users()
     if not frappe.db.exists("Warehouse Type", "Transit"):
         frappe.get_doc({"doctype": "Warehouse Type", "name": "Transit"}).insert()
     if not frappe.db.exists("Company", COMPANY):
@@ -198,27 +213,31 @@ def seed_workflow_diagram_scenario():
         frappe.set_user(actor)
 
 
-def create_configured_acknowledgment(name, category, role, selection_order, done, *, legacy=False):
-    from dinext_dms.acknowledgment import DOCTYPE
+def first_free_revision_workflow_order():
+    orders = set(frappe.get_all("Workflow", filters={"document_type": c.REVISION}, pluck="custom_selection_order"))
+    return next(order for order in range(1, len(orders) + 2) if order not in orders)
+
+
+def create_configured_acknowledgment(name, category, role, selection_order, done):
     from dinext_dms.workflow_setup import _ensure_workflow_records
 
     ready, reading, training = "Notice prepared", "Read the policy", "Confirm training"
     start, confirm, finish = "Issue notices", "Record reading", "Record training"
     _ensure_workflow_records((ready, reading, training, done), (start, confirm, finish))
     return frappe.get_doc({
-        "doctype": "Workflow", "workflow_name": name, "document_type": c.REVISION if legacy else DOCTYPE,
+        "doctype": "Workflow", "workflow_name": name, "document_type": c.REVISION,
         "is_active": 1, "workflow_state_field": c.ACK_STATE, "custom_selection_order": selection_order,
         "custom_activation_condition": (
-            ("doc.docstatus == 1 and " if legacy else "")
-            + f"doc.category == {category!r} and doc.{c.ACK_STATE} != {done!r}"
+            f"doc.docstatus == 1 and doc.publication_status == {c.EFFECTIVE_STATUS!r} "
+            f"and doc.category == {category!r} and doc.{c.ACK_STATE} != {done!r}"
         ),
         "states": [
-            {"state": state, "doc_status": "1" if legacy else "0", "allow_edit": c.EDITOR if state == ready else role,
+            {"state": state, "doc_status": "1", "allow_edit": c.EDITOR if state == ready else role,
              "is_optional_state": int(state == ready), "send_email": int(state in (reading, training))}
             for state in (ready, reading, training, done)
         ],
         "transitions": [
-            _action(ready, start, reading, c.REGISTRAR, allow_self_approval=1),
+            _action(ready, start, reading, c.EDITOR, allow_self_approval=1),
             _action(reading, confirm, training, role, allow_self_approval=1,
                     custom_parallel_approval_policy="All", custom_comment_is_required=1),
             _action(training, finish, done, role, condition=f"frappe.session.user == {READER!r}"),
@@ -274,30 +293,28 @@ def seed_primary_context_access():
 
 
 def seed_configured_acknowledgment(password=None, *, publish_successor=False):
-    """Prepare a running two-stage notice on an isolated project for the console scenario."""
-    from dinext_dms.acknowledgment import DOCTYPE, start
+    """Seed a two-stage acknowledgment for the console scenario."""
+    from dinext_common.workflow_approval.api import apply_workflow
+
     from dinext_dms.api import submit_revision
     from dinext_dms.ingestion import ingest
 
     seed(password, with_workflow=False)
     run = frappe.generate_hash(length=12)
     project = seed_attachment_project("DMS-LOCAL-DEMO Configured Notice " + run)
-    category = "DMS-LOCAL-DEMO Configured Notices"
+    category = "DMS-LOCAL-DEMO Configured Notices " + run
     role = "DMS-LOCAL-DEMO Notice Recipient"
-    if not frappe.db.exists(c.CATEGORY, category):
-        frappe.get_doc({"doctype": c.CATEGORY, "category_name": category,
-                        "roles_with_access": [{"role": c.READER}]}).insert()
+    frappe.get_doc({"doctype": c.CATEGORY, "category_name": category,
+                    "roles_with_access": [{"role": c.READER}]}).insert()
     if not frappe.db.exists("Role", role):
         frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
     for user in (READER, REVIEWER_1):
         frappe.share.add("Project", project, user, read=1)
         if role not in frappe.get_roles(user):
             frappe.get_doc("User", user).add_roles(role)
-    workflow = category + " (acknowledgment)"
-    if not frappe.db.exists("Workflow", workflow):
-        orders = frappe.get_all("Workflow", filters={"document_type": DOCTYPE}, pluck="custom_selection_order")
-        first_free = next(order for order in range(1, len(orders) + 2) if order not in orders)
-        create_configured_acknowledgment(workflow, category, role, first_free, c.ACK_COMPLETED)
+    workflow = create_configured_acknowledgment(
+        category + " (acknowledgment)", category, role, first_free_revision_workflow_order(), "Receipt filed",
+    ).name
     previous = frappe.session.user
     try:
         frappe.set_user(AUTHOR)
@@ -307,9 +324,13 @@ def seed_configured_acknowledgment(password=None, *, publish_successor=False):
             company=COMPANY, category=category, primary_doctype="Project", primary_name=project,
         )
         submit_revision(revision.name, frappe.generate_hash(length=25))
-        start(revision.name, frappe.generate_hash(length=25), expected_workflow=workflow)
         fixture = {"document": revision.document, "revision": revision.name, "title": revision.title}
         if publish_successor:
+            started = apply_workflow(
+                {"doctype": c.REVISION, "name": revision.name}, "Issue notices",
+                request_id=frappe.generate_hash(length=25), workflow=workflow,
+            )
+            assert started["transitioned"]
             successor = ingest(
                 document=revision.document,
                 title=revision.title,
@@ -324,13 +345,12 @@ def seed_configured_acknowledgment(password=None, *, publish_successor=False):
         frappe.set_user(previous)
 
 
-def seed_custom_form_target(document):
+def seed_custom_form_target(document, name):
     """Link a synthetic document to an installed custom form for browser acceptance."""
     from unittest.mock import patch
 
     from dinext_dms import api, link_rules
 
-    name = "DMS Acceptance Link " + frappe.generate_hash(length=8).upper()
     frappe.get_doc({
         "doctype": "DocType", "name": name, "module": "Dinext DMS", "custom": 1, "issingle": 1,
         "fields": [{"fieldname": "title", "label": "Title", "fieldtype": "Data"}],
@@ -342,7 +362,6 @@ def seed_custom_form_target(document):
     # Build a historical link without changing the site's creation allowlist.
     with patch.object(link_rules, "allowed_link_doctypes", return_value={name}):
         api.link(document, name, name)
-    return {"doctype": name, "name": name, "document": document}
 
 
 def seed_revision_workflow_scenarios(password=None):

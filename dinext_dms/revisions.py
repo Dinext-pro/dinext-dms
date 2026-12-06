@@ -132,7 +132,7 @@ def read_original(revision):
     version = version_for(revision.document, revision.source_version_id)
     if version.file_checksum != revision.original_sha256 or version.original_id != revision.original_file:
         frappe.throw(_("The original does not match this revision."))
-    return version.file_name, read_blob(version.name, "original", version.file_checksum)
+    return version.file_name, read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)
 
 
 def verify_snapshot(parent, revision):

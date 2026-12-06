@@ -9,6 +9,7 @@ from dinext_dms import approvals, catalog, constants as c, release
 from dinext_dms.ingestion import ingest
 from dinext_dms.storage import write_blob
 from dinext_dms.tests.fixtures import AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1, REVIEWER_2, seed, seed_attachment_project
+from dinext_dms.versions import version_filters
 
 COMMENT = "Synthetic recovery decision"
 
@@ -46,7 +47,7 @@ def prepare(*, partial=True, scheduled=True):
         stream = BytesIO()
         pdf.save(stream)
         preview = write_blob(old.source_version_id, "preview", stream.getvalue())
-    frappe.db.set_value(c.VERSION, old.source_version_id, "preview_checksum", preview)
+    frappe.db.set_value(c.VERSION, version_filters(old.document, name=old.source_version_id), "preview_checksum", preview)
     approvals.request_review(old.name, frappe.generate_hash())
     for user in (REVIEWER_1, REVIEWER_2):
         cast(old.name, user)

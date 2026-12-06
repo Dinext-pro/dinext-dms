@@ -17,6 +17,7 @@ from dinext_dms.storage import read_blob, remove_blob, write_blob
 
 _LEGACY_DOCUMENT = "Document"
 _LEGACY_VERSION = "Document Version"
+_INTERMEDIATE_VERSION = "Dinext Document Version"
 _LEGACY_TAG = "Document Tag Link"
 _LEGACY_URL = "/private/files/.frappe-managed/"
 _LEGACY_KEY = re.compile(r"[0-9a-f]{32}(?:\.[a-z0-9]{1,16})?")
@@ -89,7 +90,7 @@ def _transfer_documents(documents, phase):
     _check_references(retired, revisions, [file.file_url for file in files.values()])
 
     if phase != "plan":
-        for doctype in (c.LEGACY_DOCUMENT, c.VERSION, c.TAG_LINK):
+        for doctype in (c.LEGACY_DOCUMENT, _INTERMEDIATE_VERSION, c.TAG_LINK):
             if not frappe.db.table_exists(doctype):
                 raise frappe.ValidationError(f"Install the {doctype} schema before copying legacy records.")
 
@@ -121,7 +122,7 @@ def _transfer_documents(documents, phase):
                 _copy_blob(version.name, kind, version.get(digest), content, verify=verify)
             moves.append((source, backup))
 
-        _copy_row(c.VERSION, values, phase)
+        _copy_row(_INTERMEDIATE_VERSION, values, phase)
 
     for document in documents:
         _copy_row(c.LEGACY_DOCUMENT, document, phase)
@@ -357,13 +358,13 @@ def _reject_reference(doctype, filters, retired, preserve):
 
 def _copy_blob(version_name, kind, checksum, content, *, verify):
     try:
-        stored = read_blob(version_name, kind, checksum)
+        stored = read_blob(version_name, kind, checksum, expected_size=len(content))
     except frappe.DoesNotExistError:
         if verify:
             raise
         actual_checksum = write_blob(version_name, kind, content)
         frappe.db.after_rollback.add(lambda: remove_blob(version_name, kind, actual_checksum))
-        stored = read_blob(version_name, kind, checksum)
+        stored = read_blob(version_name, kind, checksum, expected_size=len(content))
     if stored != content:
         raise frappe.ValidationError(f"Copied blob differs for {version_name}.")
 

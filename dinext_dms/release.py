@@ -141,12 +141,28 @@ def before_submit(record):
         return
     from dinext_common.workflow_approval.scenarios import service
 
+    reason = _("The document revision was superseded.")
     process = service.active_process(old)
     if process:
-        service._retire_process(process, _("The document revision was superseded."))
+        service._retire_process(process, reason)
         frappe.db.set_value(service.CONTEXT, process.source_key, {
             "active_process": None, "last_process": process.name,
         }, update_modified=False)
+    else:
+        from dinext_common.workflow_approval.engine import _cancel_round
+        from dinext_dms.approvals import acknowledgment_workflow
+
+        legacy_tasks = service._legacy_active_tasks(old)
+        routes = {task.workflow for task in legacy_tasks if task.workflow}
+        acknowledgment_routes = {
+            name for name in routes if frappe.db.exists("Workflow", name)
+            and acknowledgment_workflow(frappe.get_cached_doc("Workflow", name))
+        }
+        for round_id in sorted({
+            task.approval_round_id for task in legacy_tasks
+            if task.approval_round_id and task.workflow in acknowledgment_routes
+        }):
+            _cancel_round(round_id, reason)
     old.superseded_by = record.name
     old.publication_status = c.SUPERSEDED
     old.flags.ignore_permissions = True

@@ -17,6 +17,7 @@ from dinext_dms.document_fields import (
 def configure():
     from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
     from dinext_dms.document_states import configure_document_states
+    from dinext_dms.versions import configure_fields as configure_version_fields
     from dinext_dms.workflow_setup import configure_acknowledgment_route, configure_approval_route
 
     require_no_protected_shares(PROTECTED_DOCTYPES)
@@ -53,6 +54,9 @@ def configure():
                 options="Document Department Access",
                 insert_after=c.APPROVAL_GROUPS, hidden=0, read_only=0, no_copy=1,
             ),
+        ],
+        "Document Chat Session": [
+            _field(c.OWNER_FIELD, "Document Provider", "Data", no_copy=1, insert_after="user"),
         ],
         c.SETTINGS: [
             _field(
@@ -102,6 +106,7 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    configure_version_fields()
     configure_file_marker()
     configure_folder_indexes()
     configure_link_doctypes()

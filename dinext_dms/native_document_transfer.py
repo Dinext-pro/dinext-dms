@@ -4,6 +4,7 @@ import frappe
 from frappe.model.dynamic_links import get_dynamic_links, invalidate_distinct_link_doctypes
 
 from dinext_dms import constants as c
+from dinext_dms.legacy_storage import _INTERMEDIATE_VERSION
 from dinext_dms.storage import read_blob
 
 _FIELDS = (
@@ -36,7 +37,7 @@ def _verify_content(documents):
         c.REVISION, filters={"document": ("in", list(documents))}, fields=list(_REVISION_FIELDS), order_by="name",
     )
     versions = frappe.get_all(
-        c.VERSION,
+        _INTERMEDIATE_VERSION,
         filters={"document": ("in", list(documents))},
         fields=["name", "document", "original_id", "file_checksum", "file_size", "preview_checksum"],
         order_by="name",
@@ -56,7 +57,7 @@ def _verify_content(documents):
         ):
             raise frappe.ValidationError(f"File identity differs for {revision.name}.")
     for version in versions:
-        if len(read_blob(version.name, "original", version.file_checksum)) != version.file_size:
+        if len(read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)) != version.file_size:
             raise frappe.ValidationError(f"File size differs for {version.name}.")
         if version.preview_checksum:
             read_blob(version.name, "preview", version.preview_checksum)

@@ -557,14 +557,14 @@
 	}
 
 	const operationIds = new Map();
-	function revisionOperation(detail, revision, afterSave, name, routeArgs = null, module = "api") {
+	function revisionOperation(detail, revision, afterSave, name, routeArgs = null) {
 		return async () => {
 			const key = `${revision.name}:${name}:${routeArgs?.transition_uuid || routeArgs?.expected_workflow || ""}`;
 			if (!operationIds.has(key)) operationIds.set(key, crypto.randomUUID());
 			try {
 				const args = { revision: revision.name, operation_id: operationIds.get(key), ...routeArgs };
 				if (routeArgs) {
-					await cardRequest(`dinext_dms.${module}.${name}`, args, { write: true });
+					await cardRequest(`dinext_dms.api.${name}`, args, { write: true });
 				} else {
 					await api(name, args, "POST");
 				}
@@ -672,14 +672,6 @@
 			}
 			actions.unshift({ key, label, html: styled.prop("outerHTML"), run });
 		};
-		const acknowledgment = item.acknowledgment_transitions || [];
-		for (const transition of [...acknowledgment].reverse()) {
-			const key = acknowledgment.length === 1 ? "acknowledgment" : "acknowledgment-" + transition.transition_uuid;
-			addLifecycle(key, __(transition.action), transition, "fa-paper-plane-o",
-				workflowCommand(transition, comment => revisionOperation(detail, item, refresh, "start", {
-					expected_workflow: item.acknowledgment_workflow, transition_uuid: transition.transition_uuid, comment,
-				}, "acknowledgment")(), report, __("The workflow could not be started. Try again.")));
-		}
 		if (item.can_request_review) {
 			const starts = item.review_transitions || [item.review_transition];
 			for (const transition of [...starts].reverse()) {

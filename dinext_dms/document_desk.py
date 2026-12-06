@@ -18,6 +18,7 @@ from dinext_dms.access import (
 )
 from dinext_dms.link_permissions import _fallback
 from dinext_dms.revisions import display_state
+from dinext_dms.versions import deny_native_version, is_managed_version
 
 # Desk needs these arrays even when a document has no native timeline or attachments.
 DOCINFO_LISTS = (
@@ -63,6 +64,14 @@ def form_document(name):
 @frappe.whitelist()
 def client_get(doctype: str, name: str | int | None = None, filters=None, parent: str | None = None):
     native = _fallback(client_get, client.get)
+    if doctype == c.VERSION:
+        if not name and filters is not None:
+            matches = client.get_list(doctype, filters=filters, fields=["name"], parent=parent, limit_page_length=1)
+            if not matches:
+                frappe.throw(_("Document version is unavailable."), frappe.DoesNotExistError)
+            name, filters = matches[0].name, None
+        if is_managed_version(name):
+            deny_native_version()
     if doctype == c.REVISION and not name and filters is not None:
         # Resolve predicates through the native permission query, including the primary-record check.
         matches = frappe.get_list(
@@ -144,6 +153,8 @@ def _extend_docinfo():
 
 @frappe.whitelist()
 def getdoc(doctype: str, name: str | int):
+    if doctype == c.VERSION and is_managed_version(name):
+        deny_native_version()
     if doctype != c.DOCUMENT or not is_managed_name(name):
         result = _fallback(getdoc, load.getdoc)(doctype=doctype, name=name)
         _extend_docinfo()
@@ -165,6 +176,10 @@ def get_docinfo(doctype: str | None = None, name: str | int | None = None, doc=N
         supplied = frappe.parse_json(doc)
     if hasattr(supplied, "get") and supplied.get("doctype") == c.DOCUMENT:
         doctype, name = c.DOCUMENT, supplied.get("name")
+    elif hasattr(supplied, "get") and supplied.get("doctype") == c.VERSION:
+        doctype, name = c.VERSION, supplied.get("name")
+    if doctype == c.VERSION and is_managed_version(name):
+        deny_native_version()
     if doctype == c.DOCUMENT and name and is_managed_name(name):
         _, info = form_document(name)
         frappe.response["docinfo"] = info
