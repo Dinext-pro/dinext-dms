@@ -29,6 +29,7 @@ def is_due(effective_date):
 
 
 def prepare_confirmation(record):
+    record.review_requested = 0
     record.workflow_state = c.SUBMITTED
     record.sealed_at = now_datetime()
     record.effective_date = sealed_date(record)
@@ -45,7 +46,12 @@ def guard_release_fields(record, old, finalizing, mode):
     if (record.get("superseded_by") or "") != (previous.get("superseded_by") or ""):
         _deny_change()
     if (record.get("publication_status") or "") != (previous.get("publication_status") or ""):
-        if mode not in {"request", "confirm", "activate", "discard"}:
+        draft_request = (
+            mode == "draft" and old and revisions.is_unsealed_draft(old) and revisions.is_unsealed_draft(record)
+            and record.has_value_changed(c.REVIEW_REQUESTED)
+            and (record.get("publication_status") or "") == (c.RELEASE_IN_REVIEW if record.review_requested else "")
+        )
+        if not draft_request and mode not in {"request", "confirm", "activate", "discard"}:
             _deny_change()
     if old and not old.sealed_at and record.sealed_at and mode:
         expected_date = sealed_date(record)
@@ -141,12 +147,28 @@ def before_submit(record):
         return
     from dinext_common.workflow_approval.scenarios import service
 
+    reason = _("The document revision was superseded.")
     process = service.active_process(old)
     if process:
-        service._retire_process(process, _("The document revision was superseded."))
+        service._retire_process(process, reason)
         frappe.db.set_value(service.CONTEXT, process.source_key, {
             "active_process": None, "last_process": process.name,
         }, update_modified=False)
+    else:
+        from dinext_common.workflow_approval.engine import _cancel_round
+        from dinext_dms.approvals import acknowledgment_workflow
+
+        legacy_tasks = service._legacy_active_tasks(old)
+        routes = {task.workflow for task in legacy_tasks if task.workflow}
+        acknowledgment_routes = {
+            name for name in routes if frappe.db.exists("Workflow", name)
+            and acknowledgment_workflow(frappe.get_cached_doc("Workflow", name))
+        }
+        for round_id in sorted({
+            task.approval_round_id for task in legacy_tasks
+            if task.approval_round_id and task.workflow in acknowledgment_routes
+        }):
+            _cancel_round(round_id, reason)
     old.superseded_by = record.name
     old.publication_status = c.SUPERSEDED
     old.flags.ignore_permissions = True

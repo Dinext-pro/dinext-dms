@@ -156,6 +156,7 @@ def discard_draft(revision: str) -> RevisionSummary:
     if not record.approval_outcome:
         record.workflow_state = c.WITHDRAWN
     record.publication_status = c.WITHDRAWN
+    record.review_requested = 0
     with allow_revision_write(mode="discard"):
         record.save(ignore_permissions=True)
     return catalog.revision_view(record)
@@ -179,9 +180,13 @@ def unlink(document: str, reference: str) -> None:
 
 
 @frappe.whitelist(methods=["GET"])
-def read_revision(revision: str, representation: str = "original"):
+def read_revision(revision: str | None = None, representation: str = "original", source_version_id: str | None = None):
+    if not revision:
+        frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
     record = frappe.get_doc(c.REVISION, revision)
     require_revision(record)
+    if source_version_id is not None and source_version_id != record.source_version_id:
+        frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
     if representation in ("original", "inline"):
         filename, content = read_original(record)
         content_type = "application/octet-stream"

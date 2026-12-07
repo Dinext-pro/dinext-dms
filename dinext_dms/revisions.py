@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 
 from dinext_dms import constants as c
-from dinext_dms.access import require_document, require_revision
+from dinext_dms.access import dms_submit_permissions, require_document, require_revision
 from dinext_dms.identity import canonical_json, fingerprint
 
 _WRITE = ContextVar("dinext_dms_revision_write", default=False)
@@ -84,14 +84,17 @@ def can_edit_current_fields(parent, revision):
     )
 
 
-def save_current_fields(parent, revision, fields):
+def save_current_fields(parent, revision, fields, *, requests=None):
     """Update permitted mutable metadata after the caller locks and checks both records."""
     if not can_edit_current_fields(parent, revision):
         frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
 
     if "folder" in fields:
         revision.folder = fields["folder"] or None
-    revision.current_field_values = canonical_json({**_current_field_values(revision), **fields})
+    if fields:
+        revision.current_field_values = canonical_json({**_current_field_values(revision), **fields})
+    if requests:
+        revision.update(requests)
     with allow_revision_write(mode="current_fields"):
         revision.save(ignore_permissions=True)
     if "folder" in fields:
@@ -109,6 +112,11 @@ def save_current_fields(parent, revision, fields):
 def guard_current_fields(revision):
     """Protect the field even through the native update-after-submit entry point."""
     before = revision.get_doc_before_save()
+    if before and revision.docstatus == before.docstatus == 1 and (
+        any(revision.has_value_changed(key) for key in c.WORKFLOW_REQUEST_FIELDS)
+        and _WRITE.get() != "current_fields"
+    ):
+        frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     if before and revision.get("folder") != before.get("folder") and _WRITE.get() not in {"current_fields", "draft"}:
         frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     previous = before.get("current_field_values") if before else None
@@ -132,7 +140,7 @@ def read_original(revision):
     version = version_for(revision.document, revision.source_version_id)
     if version.file_checksum != revision.original_sha256 or version.original_id != revision.original_file:
         frappe.throw(_("The original does not match this revision."))
-    return version.file_name, read_blob(version.name, "original", version.file_checksum)
+    return version.file_name, read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)
 
 
 def verify_snapshot(parent, revision):
@@ -159,12 +167,27 @@ def display_state(revision):
     return publication or revision.workflow_state
 
 
+def is_unsealed_draft(revision):
+    return (
+        not revision.docstatus and not revision.sealed_at and not revision.get("approval_outcome")
+        and revision.get("publication_status") in (None, "", c.RELEASE_IN_REVIEW)
+    )
+
+
+def update_draft_requests(revision, requests):
+    revision.update(requests)
+    if c.REVIEW_REQUESTED in requests:
+        revision.publication_status = c.RELEASE_IN_REVIEW if revision.review_requested else None
+        if not revision.review_requested:
+            revision.workflow_state = c.DRAFT
+
+
 def can_discard_revision(revision):
-    if revision.docstatus or revision.get("review_requested"):
+    if revision.docstatus or (revision.review_requested and revision.sealed_at):
         return False
     if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
         return bool(revision.sealed_at)
-    return not revision.get("publication_status") and revision.workflow_state == c.DRAFT and not revision.sealed_at
+    return is_unsealed_draft(revision)
 
 
 def is_published_revision(revision):
@@ -233,10 +256,8 @@ def validate_revision(revision):
         "source_attachment_key",
         c.ACK_STATE,
     )
-    if (
-        _WRITE.get() == "draft" and old.workflow_state == revision.workflow_state == c.DRAFT
-        and not old.sealed_at and not old.review_requested and not old.docstatus and not revision.docstatus
-    ):
+    draft_edit = _WRITE.get() == "draft" and is_unsealed_draft(old) and is_unsealed_draft(revision)
+    if draft_edit:
         approver_selection.sync_draft(revision)
         protected = tuple(field for field in protected if field not in {
             "title", "document_number", "metadata_snapshot", "content_fingerprint",
@@ -253,6 +274,8 @@ def validate_revision(revision):
         protected = tuple(field for field in protected if field != c.ACK_STATE)
     if any(revision.get(field) != old.get(field) for field in protected):
         frappe.throw(_("Create a new revision to change the file or its approval details."))
+    if revision.has_value_changed(c.ACK_REQUESTED) and _WRITE.get() != "draft":
+        frappe.throw(_("Use the Documents page to change a revision."), frappe.PermissionError)
     if old.sealed_at and revision.sealed_at != old.sealed_at:
         frappe.throw(_("A sealed revision cannot be reopened."))
     if outcome_process:
@@ -263,7 +286,7 @@ def validate_revision(revision):
             else:
                 revision.publication_status = c.WITHDRAWN if revision.approval_outcome == c.WITHDRAWN else None
         return
-    if _WRITE.get() in {"activate", "confirm", "discard"} or (
+    if draft_edit or _WRITE.get() in {"activate", "confirm", "discard"} or (
         _WRITE.get() == "request" and revision.publication_status == c.RELEASE_IN_REVIEW
     ):
         return
@@ -320,7 +343,7 @@ def prepare_direct_submit(parent, record):
 
     require_revision(record, parent=parent)
     assert_working(parent, record)
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+    if not is_unsealed_draft(record):
         frappe.throw(_("Only a working draft can be submitted."))
     record.check_permission("write")
     record.check_permission("submit")
@@ -346,15 +369,16 @@ def submit_revision(revision, request_id):
     require_revision(record, parent=parent)
     if record.register_key == key:
         return record
-    prepare_direct_submit(parent, record)
     from dinext_dms.release import prepare_confirmation
 
-    prepare_confirmation(record)
-    with allow_revision_write(mode="confirm"):
-        if record.publication_status == c.AWAITING_EFFECTIVE_DATE:
-            record.save()
-        else:
-            record.submit()
+    with dms_submit_permissions(record):
+        prepare_direct_submit(parent, record)
+        prepare_confirmation(record)
+        with allow_revision_write(mode="confirm"):
+            if record.publication_status == c.AWAITING_EFFECTIVE_DATE:
+                record.save()
+            else:
+                record.submit()
     # Frappe checks the caller's field permissions during Submit. The key belongs to the server.
     frappe.db.set_value(c.REVISION, record.name, "register_key", key, update_modified=False)
     record.register_key = key
@@ -372,9 +396,9 @@ def standard_submit(revision):
         yield
         return
     prepare_direct_submit(parent, source)
-    if revision.workflow_state not in {c.DRAFT, c.SUBMITTED} or any(
+    if revision.workflow_state not in {source.workflow_state, c.SUBMITTED} or any(
         revision.get(field) != source.get(field)
-        for field in ("review_requested", "sealed_at", "review_key", "register_key",
+        for field in (*c.WORKFLOW_REQUEST_FIELDS, "sealed_at", "review_key", "register_key",
                       "approval_outcome", "publication_status", "effective_date", "superseded_by")
     ):
         frappe.throw(_("Submit the unchanged working draft."))

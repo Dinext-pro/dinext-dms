@@ -1,9 +1,10 @@
 """Revision-scoped projections for the native Document form and Desk list."""
 
+import json
 import re
 
 import frappe
-from frappe import _
+from frappe import _, client
 from frappe.desk import reportview
 from frappe.desk.form import load
 from frappe.model import get_permitted_fields
@@ -11,9 +12,13 @@ from frappe.permissions import rights
 from frappe.utils import cint, evaluate_filters, get_filter
 
 from dinext_dms import console, constants as c, desk_attachments
-from dinext_dms.access import catalog_target_reads, document_allowed, is_managed_name, revision_allowed, roles
+from dinext_dms.access import (
+    REVISION_PRIMARY_FIELDS, catalog_target_reads, document_allowed, is_managed_name, revision_allowed,
+    revision_primary_is_visible, roles, visible_primary_context,
+)
 from dinext_dms.link_permissions import _fallback
 from dinext_dms.revisions import display_state
+from dinext_dms.versions import deny_native_version, is_managed_version
 
 # Desk needs these arrays even when a document has no native timeline or attachments.
 DOCINFO_LISTS = (
@@ -27,12 +32,13 @@ ORDER = re.compile(r"(.+?)(?:\s+(asc|desc))?\Z", re.I)
 
 def _project(parent, revision):
     # The parent's technical fields can refer to a draft the reader cannot see.
+    context = visible_primary_context(parent, frappe.session.user) or {}
     return frappe._dict(
         doctype=c.DOCUMENT, name=parent.name, docstatus=0, title=revision.title,
         document_code=revision.document_number, status=display_state(revision),
         current_version=str(revision.revision_number), category=parent.category,
         creation=parent.creation, modified=revision.modified,
-        party_type=parent.get(c.TARGET_DOCTYPE), party_name=parent.get(c.TARGET_NAME),
+        party_type=context.get("doctype"), party_name=context.get("name"),
         expiry_date=parent.expiry_date, review_date=parent.review_date,
         **{c.OWNER_FIELD: c.PROVIDER, c.COMPANY: parent.get(c.COMPANY)},
     )
@@ -53,6 +59,72 @@ def form_document(name):
     record = _project(parent, revision)
     record["__onload"] = {"dinext_document": detail}
     return record, _docinfo(name)
+
+
+@frappe.whitelist()
+def client_get(doctype: str, name: str | int | None = None, filters=None, parent: str | None = None):
+    native = _fallback(client_get, client.get)
+    if doctype == c.VERSION:
+        if not name and filters is not None:
+            matches = client.get_list(doctype, filters=filters, fields=["name"], parent=parent, limit_page_length=1)
+            if not matches:
+                frappe.throw(_("Document version is unavailable."), frappe.DoesNotExistError)
+            name, filters = matches[0].name, None
+        if is_managed_version(name):
+            deny_native_version()
+    if doctype == c.REVISION and not name and filters is not None:
+        # Resolve predicates through the native permission query, including the primary-record check.
+        matches = frappe.get_list(
+            doctype, filters=client.get_safe_filters(filters), pluck="name", limit_page_length=1,
+        )
+        if not matches:
+            frappe.throw(_("You do not have access to this revision."), frappe.DoesNotExistError)
+        name, filters = matches[0], None
+    return native(doctype=doctype, name=name, filters=filters, parent=parent)
+
+
+def redact_native_revision_response(request, response):
+    """Legacy controller RPCs may serialize raw documents without applying read permlevels."""
+    if response.mimetype != "application/json" or response.is_streamed or response.direct_passthrough:
+        return
+    user = frappe.session.user
+    if user == "Administrator":
+        return
+    raw = response.get_data()
+    if c.REVISION.encode() not in raw or not any(f'"{key}"'.encode() in raw for key in REVISION_PRIMARY_FIELDS):
+        return
+
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return
+    if not isinstance(payload, dict):
+        return
+    changed = False
+    failure = None
+    with catalog_target_reads():
+        for key in ("docs", "data", "message"):
+            section = payload.get(key)
+            records = section if isinstance(section, list) else [section]
+            for revision in records:
+                if not isinstance(revision, dict) or revision.get("doctype") != c.REVISION:
+                    continue
+                fields = revision.keys() & REVISION_PRIMARY_FIELDS
+                if not fields:
+                    continue
+                try:
+                    if revision_primary_is_visible(revision.get("document"), user):
+                        continue
+                except Exception as error:
+                    failure = error
+                for field in fields:
+                    del revision[field]
+                changed = True
+    if changed:
+        response.set_data(json.dumps(payload, ensure_ascii=False))
+    if failure:
+        # Frappe logs after-request errors and sends the response already built.
+        raise failure
 
 
 @frappe.whitelist()
@@ -81,6 +153,8 @@ def _extend_docinfo():
 
 @frappe.whitelist()
 def getdoc(doctype: str, name: str | int):
+    if doctype == c.VERSION and is_managed_version(name):
+        deny_native_version()
     if doctype != c.DOCUMENT or not is_managed_name(name):
         result = _fallback(getdoc, load.getdoc)(doctype=doctype, name=name)
         _extend_docinfo()
@@ -102,6 +176,10 @@ def get_docinfo(doctype: str | None = None, name: str | int | None = None, doc=N
         supplied = frappe.parse_json(doc)
     if hasattr(supplied, "get") and supplied.get("doctype") == c.DOCUMENT:
         doctype, name = c.DOCUMENT, supplied.get("name")
+    elif hasattr(supplied, "get") and supplied.get("doctype") == c.VERSION:
+        doctype, name = c.VERSION, supplied.get("name")
+    if doctype == c.VERSION and is_managed_version(name):
+        deny_native_version()
     if doctype == c.DOCUMENT and name and is_managed_name(name):
         _, info = form_document(name)
         frappe.response["docinfo"] = info

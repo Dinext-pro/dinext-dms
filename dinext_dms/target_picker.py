@@ -52,7 +52,7 @@ def _related_targets(trashed):
             targets[doctype].add(name)
 
     # A link to a File also makes the record that holds the attachment searchable.
-    file_contexts = [["attached_to_doctype", "in", [c.DOCUMENT, c.REVISION, c.VERSION, "Document Version"]]]
+    file_contexts = [["attached_to_doctype", "in", [c.DOCUMENT, c.REVISION, c.VERSION]]]
     if files := targets.get("File"):
         file_contexts.append(["name", "in", sorted(files)])
     for doctype, name in frappe.get_all(

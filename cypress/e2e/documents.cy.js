@@ -1,4 +1,4 @@
-import { confirmUpload, login, selectDeskLink, selectUploadFiles, uploadModal, visitDesk } from "../support/desk";
+import { confirmUpload, login, selectDeskLink, selectUploadFiles, uploadModal, visitDesk, prepareReviewRequest } from "../support/desk";
 
 const api = "/api/method/dinext_dms.api.";
 const consolePath = "/app/document-management-console";
@@ -204,6 +204,7 @@ describe("Dinext document actions in the native console", () => {
 
 	it("sends a fixed revision to the existing approval queue", () => {
 		newDraft("Controlled console " + Date.now(), controlled, fixture.project);
+		prepareReviewRequest();
 		cy.get(sidebar).find('button[data-action="review"]').click();
 		cy.get(revision).should("contain", "Revision 1 · Pending Approval");
 		cy.get("#dms-console-revision").invoke("val").then((revisionId) => {

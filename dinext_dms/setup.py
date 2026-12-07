@@ -17,6 +17,7 @@ from dinext_dms.document_fields import (
 def configure():
     from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
     from dinext_dms.document_states import configure_document_states
+    from dinext_dms.versions import configure_fields as configure_version_fields
     from dinext_dms.workflow_setup import configure_acknowledgment_route, configure_approval_route
 
     require_no_protected_shares(PROTECTED_DOCTYPES)
@@ -38,11 +39,19 @@ def configure():
             _field(c.EFFECTIVE_DATE, "Effective Date", "Date", insert_after="review_date",
                    hidden=0, read_only=0, no_copy=1,
                    depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'"),
-            _field(c.TAGS_FIELD, "Tags", "Table", options=c.TAG_LINK, no_copy=1),
-            _field(c.APPROVAL_TAB, "Approvers", "Tab Break", insert_after="ocr_content", read_only=0),
+            _field(
+                c.APPROVAL_TAB, "Workflow", "Tab Break", insert_after="ocr_content", hidden=0, read_only=0,
+                depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'",
+            ),
+            _field(c.REVIEW_REQUESTED, "Request Review", "Check", insert_after=c.APPROVAL_TAB,
+                   is_virtual=1, no_copy=1, hidden=0, read_only=0),
+            _field(c.ACK_REQUESTED, "Request Acknowledgment", "Check", insert_after=c.REVIEW_REQUESTED,
+                   is_virtual=1, no_copy=1, hidden=0, read_only=0),
+            _field(c.APPROVAL_SECTION, "Approvers", "Section Break", insert_after=c.ACK_REQUESTED,
+                   depends_on="eval:doc.__dinext_approver_selection_enabled", hidden=0, read_only=0),
             _field(
                 c.APPROVAL_USERS, "Approver Users", "Table MultiSelect", options="User Group Member",
-                insert_after=c.APPROVAL_TAB, hidden=0, read_only=0, no_copy=1,
+                insert_after=c.APPROVAL_SECTION, hidden=0, read_only=0, no_copy=1,
             ),
             _field(
                 c.APPROVAL_GROUPS, "Approver Groups", "Table MultiSelect", options="Dinext DMS Approval Group",
@@ -53,6 +62,9 @@ def configure():
                 options="Document Department Access",
                 insert_after=c.APPROVAL_GROUPS, hidden=0, read_only=0, no_copy=1,
             ),
+        ],
+        "Document Chat Session": [
+            _field(c.OWNER_FIELD, "Document Provider", "Data", no_copy=1, insert_after="user"),
         ],
         c.SETTINGS: [
             _field(
@@ -68,8 +80,12 @@ def configure():
                 insert_after="custom_dinext_link_rules_section", hidden=0, read_only=0,
             ),
             _field(
+                c.ALLOW_WITHOUT_PRIMARY_READ, "Allow DMS Access Without Primary Record Read", "Check",
+                default="0", insert_after=c.LINK_RULES, hidden=0, read_only=0,
+            ),
+            _field(
                 "custom_dinext_field_version_section", "Document Field Versioning", "Section Break",
-                insert_after=c.LINK_RULES, hidden=0, read_only=0,
+                insert_after=c.ALLOW_WITHOUT_PRIMARY_READ, hidden=0, read_only=0,
             ),
             _field(
                 FIELD_VERSION_RULES, "Document Field Versioning", "Table", options=FIELD_VERSION_RULE,
@@ -98,11 +114,12 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    configure_version_fields()
     configure_file_marker()
     configure_folder_indexes()
     configure_link_doctypes()
     configure_field_versioning()
-    _set_document_layout_defaults()
+    _set_document_field_defaults()
     configure_document_states()
     from dinext_dms.sharing import configure as configure_sharing
 
@@ -178,11 +195,19 @@ def configure_field_versioning():
     frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
 
 
-def _set_document_layout_defaults():
-    for fieldname in ("tab_versions", "sb_party"):
-        settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": "hidden"}
-        if not frappe.db.exists("Property Setter", settings):
-            make_property_setter(c.DOCUMENT, fieldname, "hidden", 1, "Check")
+def _set_document_field_defaults():
+    checks = {
+        "hidden": ("tab_versions", "sb_party"),
+        "allow_on_submit": (
+            "expiry_date", "review_date", c.ACK_REQUESTED, "ocr_content", "folder",
+            "only_me", "roles_with_access", "departments_with_access",
+        ),
+    }
+    for property_name, fieldnames in checks.items():
+        for fieldname in fieldnames:
+            settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": property_name}
+            if not frappe.db.exists("Property Setter", settings):
+                make_property_setter(c.DOCUMENT, fieldname, property_name, 1, "Check")
 
 
 def _field(fieldname, label, fieldtype, **options):

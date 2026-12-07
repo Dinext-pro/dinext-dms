@@ -7,6 +7,7 @@ from dinext_dms.approver_selection import assigned_users
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import allow_revision_write, snapshot_fields
 from dinext_dms.tests.assigned_approvers_browser import make_user
+from dinext_dms.tests.fixtures import set_workflow_request
 from dinext_dms.tests.fixtures import COMPANY, READER, REVIEWER_1, REVIEWER_2, employee_gender, seed, seed_attachment_project
 from dinext_dms.workflow_setup import ASSIGNED_APPROVAL
 
@@ -72,7 +73,8 @@ class TestAssignedApprovalConfiguration(FrappeTestCase):
     def test_disabling_selection_after_save_invalidates_the_previous_review_action(self):
         draft = self._draft("stale-review", {c.APPROVAL_USERS: [{"user": REVIEWER_1}]})
         parent = frappe.get_doc(c.DOCUMENT, draft.document)
-        before = approvals.draft_lifecycle_actions(parent, draft)
+        set_workflow_request(draft, c.REVIEW_REQUESTED)
+        before = approvals.draft_lifecycle_actions(parent, draft.reload())
         self.assertEqual(before["review_workflow"], ASSIGNED_APPROVAL)
         self.assertTrue(before["can_request_review"])
 
@@ -87,10 +89,12 @@ class TestAssignedApprovalConfiguration(FrappeTestCase):
 
         draft.reload()
         self.assertEqual(draft.workflow_state, c.DRAFT)
-        self.assertFalse(draft.sealed_at or draft.review_requested)
+        self.assertTrue(draft.review_requested)
+        self.assertFalse(draft.sealed_at)
         self.assertEqual(assigned_users(draft), [REVIEWER_1])
         self.assertFalse(frappe.db.exists(
-            "Workflow Task", {"reference_doctype": c.REVISION, "reference_name": draft.name},
+            "Workflow Task", {"reference_doctype": c.REVISION, "reference_name": draft.name,
+                              "workflow_state": ("!=", c.DRAFT)},
         ))
         current = approvals.draft_lifecycle_actions(parent, draft)
         self.assertTrue(current["can_submit"])
@@ -158,6 +162,7 @@ class TestAssignedApprovalConfiguration(FrappeTestCase):
         self.assertEqual(snapshot_fields(draft.reload())[c.APPROVAL_USERS], direct)
         expected_roster = sorted((REVIEWER_1, REVIEWER_2))
         self.assertEqual(assigned_users(draft), expected_roster)
+        set_workflow_request(draft, c.REVIEW_REQUESTED)
         started = api.request_review(draft.name, self._request_id(), expected_workflow=ASSIGNED_APPROVAL)
         self.assertTrue(started["sealed_at"])
 

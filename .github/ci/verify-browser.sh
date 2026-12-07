@@ -46,10 +46,16 @@ report=(--reporter junit --reporter-options "mochaFile=$raw/browser-[hash].xml,t
 ui_config="baseUrl=http://localhost:$port,viewportWidth=1440,viewportHeight=900,defaultCommandTimeout=45000,pageLoadTimeout=90000,responseTimeout=90000,screenshotOnRunFailure=false,video=false"
 catalog_specs=(
     cypress/e2e/installed_providers.cy.js
+    cypress/e2e/native_tags.cy.js
+    cypress/e2e/original_preview.cy.js
+    cypress/e2e/apps_launcher.cy.js
     cypress/e2e/sidebar_workflow_help.cy.js
+    cypress/e2e/workflow_requests.cy.js
+    cypress/e2e/required_workflow_tasks.cy.js
     cypress/e2e/workflow_diagram.cy.js
     cypress/e2e/workspace_skeleton.cy.js
     cypress/e2e/configured_acknowledgment.cy.js
+    cypress/e2e/primary_context_access.cy.js
     cypress/e2e/ai_system_health.cy.js
     cypress/e2e/custom_form_documents.cy.js
     cypress/e2e/semantic_rebuild.cy.js

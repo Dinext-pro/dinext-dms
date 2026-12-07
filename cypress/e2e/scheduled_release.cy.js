@@ -1,4 +1,4 @@
-import { impersonateDeskUser, loginDeskSession, searchDeskDocuments, visitDesk } from "../support/desk";
+import { impersonateDeskUser, loginDeskSession, searchDeskDocuments, visitDesk, prepareReviewRequest } from "../support/desk";
 
 const consolePath = "/app/document-management-console";
 const sidebar = ".managed-sidebar";
@@ -58,6 +58,7 @@ function setDateAndStartReview(case_, date, start, legalState) {
 		cy.get(dateField).should("contain.text", formatted);
 	});
 	cy.intercept("POST", "**/api/method/dinext_dms.api.request_review").as("startReview");
+	prepareReviewRequest();
 	button("review").should("contain.text", start).click();
 	cy.wait("@startReview").its("response.statusCode").should("eq", 200);
 	cy.get(selected).should("contain.text", legalState);

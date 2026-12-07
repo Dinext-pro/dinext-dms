@@ -4,7 +4,6 @@ import frappe
 from frappe import _
 
 from dinext_dms import constants as c
-from dinext_dms.acknowledgment import DOCTYPE as ACKNOWLEDGMENT
 
 DEFAULT_APPROVAL = "Dinext Document Revision Approval"
 ASSIGNED_APPROVAL = "Dinext Document Revision Assigned Approvers"
@@ -171,11 +170,17 @@ def configure_acknowledgment_route():
         {
             "doctype": "Workflow",
             "workflow_name": INDEPENDENT_ACKNOWLEDGMENT,
-            "document_type": ACKNOWLEDGMENT,
+            "document_type": c.REVISION,
             "is_active": 1,
             "workflow_state_field": c.ACK_STATE,
-            "custom_activation_condition": f"doc.{c.ACK_STATE} != {c.ACK_COMPLETED!r}",
-            "custom_selection_order": next_selection_order(ACKNOWLEDGMENT),
+            "custom_activation_condition": (
+                f"doc.{c.ACK_REQUESTED} == 1 and doc.docstatus == 1 and (doc.publication_status == {c.EFFECTIVE_STATUS!r} "
+                f"or (not doc.publication_status and not doc.review_requested and not doc.approval_outcome "
+                f"and doc.workflow_state in ({c.SUBMITTED!r}, {c.APPROVED!r}))) "
+                f"and (not doc.{c.ACK_STATE} or doc.{c.ACK_STATE} == frappe.db.get_value("
+                f"'Workflow Document State', {{'parent': {INDEPENDENT_ACKNOWLEDGMENT!r}, 'idx': 1}}, 'state'))"
+            ),
+            "custom_selection_order": next_selection_order(),
             "send_email_alert": 1,
             "custom_group_workflow_action_emails": 1,
             "custom_group_interval_unit": "Days",
@@ -185,7 +190,7 @@ def configure_acknowledgment_route():
             "states": [
                 {
                     "state": state,
-                    "doc_status": "0",
+                    "doc_status": "1",
                     "send_email": int(state == c.ACK_PENDING),
                     "allow_edit": c.EDITOR if state == c.ACK_READY else c.ACKNOWLEDGER,
                     "is_optional_state": int(state == c.ACK_READY),

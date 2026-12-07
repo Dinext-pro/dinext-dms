@@ -15,6 +15,14 @@ ATTACHMENT_PAGE = "dinext-attachments"
 ATTACHMENT_SHORTCUT = "Add from Dinext Attachments"
 
 
+def update_apps_page_context(context):
+    if context.get("path") != "apps":
+        return
+    for app in context.get("apps") or ():
+        if app.get("name") == "document_management":
+            app["route"] = CONSOLE_ROUTE
+
+
 def configure_navigation():
     if frappe.db.exists("Workspace", DOCUMENTS_WORKSPACE):
         # Keep the Workspace identity, its assigned roles and user preferences.

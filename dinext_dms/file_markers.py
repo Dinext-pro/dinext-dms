@@ -101,14 +101,13 @@ def document_changed(doc, method=None):
     before = _native_versions(old) if old else {}
     after = {} if method == "after_delete" else _native_versions(doc)
     changed = {name for name in before.keys() | after.keys() if owner_changed or before.get(name) != after.get(name)}
-    _refresh_attachments("Document Version", changed)
+    _refresh_attachments(c.VERSION, changed)
     if owner_changed or _has_attach_value(doc):
         # Frappe can claim an unattached File directly in SQL when saving an Attach field.
         _refresh_attachments(c.DOCUMENT, {doc.name})
     if owner_changed:
         revisions = frappe.get_all(c.REVISION, {"document": doc.name}, ["name", "source_evidence"])
         _refresh_attachments(c.REVISION, {row.name for row in revisions})
-        _refresh_attachments(c.VERSION, set(frappe.get_all(c.VERSION, {"document": doc.name}, pluck="name")))
         refresh_registered_sources(revisions)
 
 
@@ -116,11 +115,8 @@ def version_changed(doc, method=None):
     if not frappe.get_meta("File").has_field(IS_DMS):
         return
     old = doc.get_doc_before_save()
-    if doc.doctype == "Document Version":
-        if doc.parenttype == c.DOCUMENT and (is_managed_name(doc.parent) or (old and is_managed_name(old.parent))):
-            _refresh_attachments(doc.doctype, {doc.name})
-    elif method == "after_delete" or (old and old.document != doc.document) or _has_attach_value(doc):
-        _refresh_attachments(c.VERSION, {doc.name})
+    if doc.parenttype == c.DOCUMENT and (is_managed_name(doc.parent) or (old and is_managed_name(old.parent))):
+        _refresh_attachments(doc.doctype, {doc.name})
 
 
 def reconcile(dry_run=True, file_names=None):

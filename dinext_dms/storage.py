@@ -2,18 +2,20 @@
 
 import hashlib
 import os
-from io import BytesIO
 import re
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import frappe
 from frappe import _
-from frappe.core.api.file import get_max_file_size
 from document_management.frappe_document_management.utils import file_crypto
 from document_management.frappe_document_management.utils.document_provider import provider_write
+from frappe.core.api.file import get_max_file_size
+from frappe.utils import nowdate
 
 from dinext_dms import constants as c
+from dinext_dms.versions import allow_version_insert, attachment_url, version_fields, version_filters
 
 _KINDS = ("original", "preview")
 MAX_PREVIEW_SIZE = 100 * 1024 * 1024
@@ -48,7 +50,7 @@ def read_verified_blob(version_name, kind, checksum, *, expected_size=None):
     path = _blob_path(version_name, kind, checksum)
     if kind == "original" and expected_size is None:
         expected_size = frappe.db.get_value(
-            c.VERSION, {"name": version_name, "file_checksum": checksum}, "file_size"
+            c.VERSION, version_filters(name=version_name, **{c.VERSION_SHA256: checksum}), "file_size"
         )
     limit = expected_size if expected_size is not None else (
         get_max_file_size() if kind == "original" else MAX_PREVIEW_SIZE
@@ -115,11 +117,15 @@ def remove_blob(version_name, kind, checksum):
 
 
 def version_for(document, version_name, *, for_update=False):
+    if not document or not version_name:
+        raise frappe.DoesNotExistError(_("Document version is unavailable."))
     version = frappe.db.get_value(
         c.VERSION,
-        {"name": version_name, "document": document},
-        ["name", "file_name", "file_checksum", "file_size", "original_id", "preview_checksum",
-         "preview_status", "ocr_status", "ocr_content"],
+        version_filters(document, name=version_name),
+        version_fields(
+            "name", "file_name", "file_checksum", "file_size", "original_id", "preview_checksum",
+            "preview_status", "ocr_status", "ocr_content",
+        ),
         as_dict=True,
         for_update=for_update,
     )
@@ -135,28 +141,32 @@ def append_version(document, filename, content):
             document.insert(ignore_permissions=True, set_name=document.name)
 
     checksum = hashlib.sha256(content).hexdigest()
-    version_name = frappe.db.get_value(
-        c.VERSION, {"document": document.name, "file_checksum": checksum}, "name", for_update=True
-    )
-    if version_name:
-        version = version_for(document.name, version_name)
-        read_blob(version.name, "original", version.file_checksum)
-        return version
+    # Ingestion locks and loads the parent before appending. Its child rows
+    # include files added by the transaction that last held that lock.
+    stored = document.get(c.VERSIONS_FIELD) or ()
+    for row in stored:
+        if row.get(c.VERSION_SHA256) == checksum:
+            version = version_for(document.name, row.name, for_update=True)
+            read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)
+            return version
 
-    version = frappe.get_doc({
-        "doctype": c.VERSION,
-        "document": document.name,
-        "file_name": filename,
-        "file_checksum": checksum,
+    name = frappe.generate_hash(length=24)
+    version = document.append(c.VERSIONS_FIELD, {
+        c.VERSION_FILE_NAME: filename,
+        c.VERSION_SHA256: checksum,
+        "attachment": attachment_url(name, "original"),
+        "version_number": str(len(stored) + 1),
+        "release_date": nowdate(),
         "file_size": len(content),
-        "original_id": frappe.generate_hash(length=24),
         "ocr_status": "Pending",
         "preview_status": "Pending",
-    }).insert(ignore_permissions=True, set_name=frappe.generate_hash(length=24))
+    })
+    with allow_version_insert():
+        version.insert(ignore_permissions=True, set_name=name)
     write_blob(version.name, "original", content)
     # Each fresh version has its own identity, including when two documents share the same bytes.
     frappe.db.after_rollback.add(lambda: remove_blob(version.name, "original", checksum))
-    return version
+    return version_for(document.name, version.name)
 
 
 def version_content(document, version_name):

@@ -80,14 +80,21 @@ class TestFileMarkers(FrappeTestCase):
 
     def test_direct_attachments_recalculate_after_reassignment(self):
         revision = self.draft()
-        for doctype, name in ((c.REVISION, revision.name), (c.VERSION, revision.source_version_id)):
-            with self.subTest(doctype=doctype):
-                file = self.attachment(doctype, name)
-                self.assertEqual(marker(file), 1)
-                file.db_set(IS_DMS, 0)
-                self.assertEqual(marker(file), 1)
-                file.db_set({"attached_to_doctype": None, "attached_to_name": None})
-                self.assertEqual(marker(file), 0)
+        file = self.attachment(c.REVISION, revision.name)
+        self.assertEqual(marker(file), 1)
+        file.db_set(IS_DMS, 0)
+        self.assertEqual(marker(file), 1)
+        file.db_set({"attached_to_doctype": None, "attached_to_name": None})
+        self.assertEqual(marker(file), 0)
+
+    def test_protected_versions_reject_native_frappe_file_attachments(self):
+        revision = self.draft()
+        with self.assertRaises(frappe.PermissionError):
+            frappe.get_doc({
+                "doctype": "File", "file_name": "synthetic-marker.txt",
+                "file_url": "https://example.test/synthetic-marker.txt",
+                "attached_to_doctype": c.VERSION, "attached_to_name": revision.source_version_id,
+            }).insert()
 
     def test_registration_marks_only_the_original_file_and_checks_its_current_source(self):
         other = self.attachment("Project", self.project)

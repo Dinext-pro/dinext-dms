@@ -18,7 +18,6 @@
   "management_mode",
   "company",
   "category",
-  "document",
   "folder",
   "primary_doctype",
   "primary_name",
@@ -26,19 +25,22 @@
   "predecessor",
   "sealed_at",
   "review_requested",
+  "ack_requested",
   "assigned_approvers",
-  "source_version_id",
-  "original_file",
-  "original_sha256",
-  "metadata_snapshot",
   "current_field_values",
-  "content_fingerprint",
   "ingest_key",
   "ingest_fingerprint",
   "register_key",
   "review_key",
   "source_evidence",
-  "source_attachment_key"
+  "source_attachment_key",
+  "revision_storage_section",
+  "document",
+  "source_version_id",
+  "original_file",
+  "original_sha256",
+  "metadata_snapshot",
+  "content_fingerprint"
  ],
  "fields": [
   {
@@ -137,16 +139,6 @@
    "reqd": 1
   },
   {
-   "fieldname": "document",
-   "label": "Document",
-   "fieldtype": "Link",
-   "read_only": 1,
-   "options": "Document",
-   "reqd": 1,
-   "hidden": 1,
-   "search_index": 1
-  },
-  {
    "fieldname": "folder",
    "label": "Folder",
    "fieldtype": "Link",
@@ -200,7 +192,18 @@
    "fieldtype": "Check",
    "read_only": 1,
    "default": "0",
-   "hidden": 1
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "ack_requested",
+   "label": "Request Acknowledgment",
+   "fieldtype": "Check",
+   "read_only": 1,
+   "default": "0",
+   "hidden": 1,
+   "no_copy": 1,
+   "allow_on_submit": 1
   },
   {
    "fieldname": "assigned_approvers",
@@ -213,42 +216,6 @@
    "no_copy": 1
   },
   {
-   "fieldname": "source_version_id",
-   "label": "File Version Row",
-   "fieldtype": "Data",
-   "permlevel": 1,
-   "hidden": 1,
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "original_file",
-   "label": "Original Identifier",
-   "fieldtype": "Data",
-   "permlevel": 1,
-   "hidden": 1,
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "original_sha256",
-   "label": "Original SHA-256",
-   "fieldtype": "Data",
-   "permlevel": 1,
-   "hidden": 1,
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
-   "fieldname": "metadata_snapshot",
-   "label": "Metadata Snapshot",
-   "fieldtype": "Long Text",
-   "permlevel": 1,
-   "hidden": 1,
-   "read_only": 1,
-   "reqd": 1
-  },
-  {
    "fieldname": "current_field_values",
    "label": "Current Revision Field Values",
    "fieldtype": "Long Text",
@@ -258,15 +225,6 @@
    "allow_on_submit": 1,
    "ignore_xss_filter": 1,
    "no_copy": 1
-  },
-  {
-   "fieldname": "content_fingerprint",
-   "label": "Content Fingerprint",
-   "fieldtype": "Data",
-   "permlevel": 1,
-   "hidden": 1,
-   "read_only": 1,
-   "reqd": 1
   },
   {
    "fieldname": "ingest_key",
@@ -317,6 +275,61 @@
    "hidden": 1,
    "read_only": 1,
    "unique": 1
+  },
+  {
+   "fieldname": "revision_storage_section",
+   "fieldtype": "Section Break",
+   "label": "Revision Storage",
+   "hidden": 1
+  },
+  {
+   "fieldname": "document",
+   "label": "Document",
+   "fieldtype": "Link",
+   "read_only": 1,
+   "options": "Document",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "source_version_id",
+   "label": "File Version Row",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_file",
+   "label": "Original Identifier",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "original_sha256",
+   "label": "Original SHA-256",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "metadata_snapshot",
+   "label": "Metadata Snapshot",
+   "fieldtype": "Long Text",
+   "permlevel": 1,
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "content_fingerprint",
+   "label": "Content Fingerprint",
+   "fieldtype": "Data",
+   "permlevel": 1,
+   "read_only": 1,
+   "reqd": 1
   }
  ],
  "permissions": [

@@ -99,10 +99,12 @@ class TestEffectiveRelease(TestCase):
         self.assertEqual(revisions.display_state(revision), c.APPROVED)
         self.assertFalse(revisions.can_discard_revision(revision))
 
-    def test_only_unsealed_unreviewed_draft_can_be_discarded_without_a_decision(self):
+    def test_prepared_draft_can_be_discarded_until_the_review_starts(self):
         draft = frappe._dict(workflow_state=c.DRAFT, docstatus=0)
         self.assertTrue(revisions.can_discard_revision(draft))
-        draft.review_requested = 1
+        draft.update(review_requested=1, publication_status=c.RELEASE_IN_REVIEW)
+        self.assertTrue(revisions.can_discard_revision(draft))
+        draft.sealed_at = "2026-12-02"
         self.assertFalse(revisions.can_discard_revision(draft))
 
     def test_no_decision_can_be_injected_on_draft_creation(self):

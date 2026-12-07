@@ -1,23 +1,29 @@
 """Issue short-lived fixture sessions for the installed DMS browser contract."""
 
 import json
+import re
 import sys
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import frappe
+from frappe.model.delete_doc import check_if_doc_is_dynamically_linked, check_if_doc_is_linked
 from document_management.frappe_document_management.page.document_management_console.document_management_console import (
     create_document_from_bytes,
 )
 
 from dinext_dms import approvals, constants as c
+from dinext_dms.catalog import unlink
 from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
+from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
-    seed_document_metadata_scenarios, seed_workflow_diagram_scenario,
+    seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_exit_scenarios,
+    seed_workflow_diagram_scenario, seed_workflow_request_cards,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
 from dinext_dms.tests.test_thumbnails import sample_pdf
@@ -62,11 +68,86 @@ def seed_layout_fixtures(project):
     }
 
 
+def seed_original_preview_fixtures():
+    from PIL import Image
+
+    seed(with_workflow=False)
+    token = frappe.generate_hash(length=10)
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Original Preview {token}")
+    frappe.share.add("Project", project, READER, read=1, notify=0)
+    empty = frappe.get_doc({"doctype": c.DOCUMENT, "title": f"DMS Empty Original Preview {token}"}).insert().name
+    previous = frappe.session.user
+    content = f"File content <strong>{token}</strong>"
+    with BytesIO() as png, BytesIO() as tiff:
+        image = Image.new("RGB", (24, 16), (41, 101, 167))
+        image.save(png, format="PNG")
+        image.save(tiff, format="TIFF")
+        image_bytes, tiff_bytes = png.getvalue(), tiff.getvalue()
+
+    def draft(filename, data, document=None):
+        return ingest(
+            title=f"DMS Original Preview {token} {filename}", filename=filename, content=data,
+            document=document, operation_id=frappe.generate_hash(length=24),
+            company=None if document else COMPANY, category=None if document else ARCHIVE_CATEGORY,
+            primary_doctype=None if document else "Project", primary_name=None if document else project,
+        )
+
+    try:
+        frappe.set_user(AUTHOR)
+        with patch.object(frappe, "enqueue"):
+            original = draft("original.txt", content.encode())
+            submit_revision(original.name, frappe.generate_hash(length=24))
+            working = draft("working.png", image_bytes, original.document)
+            pdf = draft("ready.pdf", sample_pdf())
+            submit_revision(pdf.name, frappe.generate_hash(length=24))
+            unsupported = draft("unsupported.tiff", tiff_bytes)
+            submit_revision(unsupported.name, frappe.generate_hash(length=24))
+    finally:
+        frappe.set_user(previous)
+    return {
+        "editor": AUTHOR, "reader": READER, "document": original.document,
+        "effective": original.name, "working": working.name, "text": content,
+        "pdf": {"document": pdf.document, "revision": pdf.name},
+        "unsupported": {"document": unsupported.document, "revision": unsupported.name},
+        "empty": empty,
+    }
+
+
+def close_custom_form_target(fixture):
+    doctype = fixture["doctype"]
+    if fixture["name"] != doctype or not re.fullmatch(r"DMS Acceptance Link [A-Z0-9]{8}", doctype):
+        raise ValueError("Expected a synthetic DMS acceptance DocType")
+
+    meta = frappe.db.get_value("DocType", doctype, ["custom", "issingle", "module"], as_dict=True)
+    if not meta:
+        return
+    if not (meta.custom and meta.issingle and meta.module == "Dinext DMS"):
+        raise ValueError(f"Unexpected metadata for test DocType {doctype}")
+
+    references = frappe.get_all(
+        c.REFERENCE,
+        filters={"target_doctype": doctype, "target_name": doctype},
+        fields=["name", "document", "relation"],
+    )
+    if any(row.document != fixture["document"] or row.relation != "Related" for row in references):
+        raise ValueError(f"Unexpected references for test DocType {doctype}")
+
+    for row in references:
+        unlink(row.document, row.name)
+    meta = frappe.get_doc("DocType", doctype)
+    check_if_doc_is_linked(meta)
+    check_if_doc_is_dynamically_linked(meta)
+    frappe.delete_doc(doctype, doctype)
+    frappe.delete_doc("DocType", doctype)
+    frappe.db.commit()
+
+
 def main():
     import pikepdf
 
     action, target = sys.argv[1:]
     path = Path(target)
+    custom_form_path = path.with_suffix(".custom-form.json")
     frappe.init(site=acceptance_site(), sites_path=".")
     frappe.connect()
     try:
@@ -74,12 +155,38 @@ def main():
         assert frappe.conf.allow_tests
         assert frappe.utils.get_site_url(frappe.local.site).rstrip("/") == acceptance_url()
         if action == "close":
-            if path.exists():
-                close_tracked_sessions(json.loads(path.read_text())["dmsSessions"])
-                path.unlink()
+            data = json.loads(path.read_text()) if path.exists() else {}
+            try:
+                if primary := data.get("dmsPrimaryContextAccess"):
+                    frappe.db.set_single_value(c.SETTINGS, c.ALLOW_WITHOUT_PRIMARY_READ, primary["initial"])
+                    frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
+                if custom_form_path.exists():
+                    close_custom_form_target(json.loads(custom_form_path.read_text()))
+                    custom_form_path.unlink()
+            except Exception:
+                frappe.db.rollback()
+                raise
+            finally:
+                close_tracked_sessions(data.get("dmsSessions", {}))
+            path.unlink(missing_ok=True)
             return
-        assert action == "seed" and not path.exists()
+        assert action in {"seed", "primary", "required-tasks", "original-preview"} and not (path.exists() or custom_form_path.exists())
         frappe.flags.mute_emails = True
+        if action == "primary":
+            primary = seed_primary_context_access()
+            frappe.db.commit()
+            create_sessions(primary, path, key="dmsPrimaryContextAccess", users=["Administrator", AUTHOR, READER])
+            return
+        if action == "required-tasks":
+            exits = seed_revision_exit_scenarios()
+            frappe.db.commit()
+            create_sessions(exits, path, key="dmsRevisionExit", users=[AUTHOR, REVIEWER_1])
+            return
+        if action == "original-preview":
+            originals = seed_original_preview_fixtures()
+            frappe.db.commit()
+            create_sessions(originals, path, key="dmsOriginalPreviews", users=["Administrator", AUTHOR, READER])
+            return
         seed()
         if frappe.local.site == "ci.test" and not frappe.is_setup_complete():
             from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
@@ -113,29 +220,47 @@ def main():
                               operation_id=frappe.generate_hash(), company=COMPANY, category=category,
                               primary_doctype="Project", primary_name=project)
             rows[category] = {"document": revision.document, "revision": revision.name, "title": revision.title}
-        approvals.request_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
+        start_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
         layout = seed_layout_fixtures(project)
         frappe.set_user("Administrator")
         frappe.db.commit()
         acknowledgment = seed_configured_acknowledgment(publish_successor=True)
-        custom_form = seed_custom_form_target(layout["dmsSearchToolbar"]["document"])
+        doctype = "DMS Acceptance Link " + frappe.generate_hash(length=8).upper()
+        document = layout["dmsSearchToolbar"]["document"]
+        custom_form = {"doctype": doctype, "name": doctype, "document": document}
+        persist_manifest(custom_form_path, custom_form)
+        seed_custom_form_target(document, doctype)
         metadata = seed_document_metadata_scenarios()
         diagram = seed_workflow_diagram_scenario()
+        requests = seed_workflow_request_cards()
+        exits = seed_revision_exit_scenarios()
+        originals = seed_original_preview_fixtures()
+        frappe.set_user("Administrator")
+        primary = seed_primary_context_access()
         frappe.set_user("Administrator")
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
         create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user])
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
+        data["dmsCustomTarget"] = custom_form
         data["dmsLocalizationUser"] = localization_user
         data["dmsWorkflowDiagram"] = diagram
+        data["dmsWorkflowRequests"] = requests
+        data["dmsRevisionExit"] = exits
+        data["dmsOriginalPreviews"] = originals
+        data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
-        data["dmsCustomTarget"] = custom_form
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
                     dmsProviders={"native": {"document": native["docname"], "title": native_title},
                                   "managed": rows[CONTROLLED_CATEGORY]})
         persist_manifest(path, data)
+    except Exception:
+        frappe.db.rollback()
+        # A failed metadata fixture can roll back its Server Script after Frappe cached the event map.
+        frappe.cache.delete_value("server_script_map")
+        raise
     finally:
         frappe.destroy()
 

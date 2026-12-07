@@ -1,7 +1,6 @@
 """Project authorized DMS links into Desk's existing attachment section."""
 
 from pathlib import PurePath
-from urllib.parse import urlencode
 
 import frappe
 from frappe import _
@@ -19,6 +18,7 @@ from dinext_dms.access import (
     company_allowed,
     document_allowed,
     document_role_permission,
+    require_primary_record_read,
     revision_allowed,
     target_company,
     target_permission,
@@ -88,7 +88,7 @@ def _file_documents(file):
     if file.is_folder:
         return
     attachment = attached_document(file)
-    if attachment and (file.attached_to_doctype != c.VERSION or attachment[1]):
+    if attachment:
         yield attachment
 
     if local_attachment(file) and (mapping := find_registration(file)):
@@ -178,15 +178,8 @@ def _add_previews(entries, parents):
         revision = item["revision"]
         if item["managed"]:
             row = metadata[revision]
-            extension = PurePath(row.get("filename") or "").suffix.lstrip(".").lower()
-            if row.get("preview_ready"):
-                extension, representation = "pdf", "preview"
-            elif extension in c.INLINE_PREVIEW_TYPES:
-                representation = "inline"
-            else:
-                continue
-            params = urlencode({"revision": revision, "representation": representation})
-            item["preview"] = {"url": "/api/method/dinext_dms.api.read_revision?" + params, "format": extension}
+            if preview := console.revision_preview(revision, row.get("filename"), row.get("preview_ready")):
+                item["preview"] = preview
         elif revision:
             parent = parents[item["document"]]
             version = next(row for row in parent.get("versions") if row.name == revision)
@@ -204,7 +197,8 @@ def _add_previews(entries, parents):
 
 def _can_edit_document(parent, user):
     if parent.get(c.OWNER_FIELD) == c.PROVIDER:
-        return document_allowed(parent, user, "edit")
+        with require_primary_record_read():
+            return document_allowed(parent, user, "edit")
     return not parent.get(c.OWNER_FIELD) and not parent.is_deleted and parent.has_permission("write", user=user)
 
 
@@ -290,7 +284,7 @@ def resolve_file(file: str) -> ResolveFileResponse | None:
     user = frappe.session.user
     if (
         source.attached_to_doctype and source.attached_to_name
-        and source.attached_to_doctype not in {c.DOCUMENT, c.REVISION, c.VERSION, "Document Version"}
+        and source.attached_to_doctype not in {c.DOCUMENT, c.REVISION, c.VERSION}
         and not check_target(source.attached_to_doctype, source.attached_to_name, user=user)
     ):
         return None

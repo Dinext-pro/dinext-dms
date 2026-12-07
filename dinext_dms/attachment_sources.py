@@ -82,7 +82,7 @@ def attached_document(file):
         return None
     if doctype == c.DOCUMENT:
         return name, None
-    if doctype == "Document Version":
+    if doctype == c.VERSION:
         row = frappe.db.get_value(
             doctype, {"name": name, "parenttype": c.DOCUMENT, "parentfield": "versions"},
             ["name", "parent", "attachment", "preview_attachment"], as_dict=True,
@@ -91,10 +91,6 @@ def attached_document(file):
             return row.parent, row.name
     elif doctype == c.REVISION:
         return frappe.db.get_value(c.REVISION, name, ["document", "name"])
-    elif doctype == c.VERSION:
-        if document := frappe.db.get_value(c.VERSION, name, "document"):
-            revision = frappe.db.get_value(c.REVISION, {"document": document, "source_version_id": name}, "name")
-            return document, revision
     return None
 
 
@@ -154,7 +150,7 @@ def source_file(revision):
     return None
 
 
-def origin_allowed(document, target, user):
+def origin_allowed(document, target, user, *, require_target_read=True):
     if not document.get("name"):
         return True
     revision = frappe.db.get_value(
@@ -184,6 +180,6 @@ def origin_allowed(document, target, user):
         and (not revision.source_attachment_key or revision.source_attachment_key == source_key(file))
         and (file.attached_to_doctype, file.attached_to_name) == (target.doctype, target.name)
         and local_attachment(file)
-        and frappe.has_permission(target.doctype, "read", doc=target, user=user)
+        and (not require_target_read or frappe.has_permission(target.doctype, "read", doc=target, user=user))
         and has_permission(file, "read", user=user)
     )

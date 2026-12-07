@@ -8,6 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 from dinext_dms import catalog, console, constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
+from dinext_dms.tests.fixtures import set_workflow_request
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
 from dinext_dms.tests.test_thumbnails import sample_pdf
 
@@ -170,6 +171,7 @@ class TestFolderCatalog(FrappeTestCase):
                             document=v1.document, operation_id=frappe.generate_hash(),
                             field_values={"folder": b, c.EFFECTIVE_DATE: str(date),
                                           c.APPROVAL_USERS: [{"user": REVIEWER_1}]})
+                set_workflow_request(v2, c.REVIEW_REQUESTED)
                 api.request_review(v2.name, frappe.generate_hash(), ASSIGNED_APPROVAL)
                 frappe.set_user(REVIEWER_1)
                 tasks = self.page(b, my_approvals=True, query=v1.document)["items"]

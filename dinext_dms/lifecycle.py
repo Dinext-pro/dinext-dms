@@ -45,7 +45,9 @@ def set_document_dates(document, expiry_date, review_date):
     require_document(parent, "edit")
     revision = frappe.get_doc(c.REVISION, parent.get(c.EFFECTIVE) or parent.get(c.WORKING))
     dates = document_dates(expiry_date, review_date)
-    edit_managed(document, revision.name, dates, stamp(parent, revision), operation_id=frappe.generate_hash(length=24))
+    previous = document_dates(parent.expiry_date, parent.review_date)
+    updates = {field: value for field, value in dates.items() if value != previous[field]}
+    edit_managed(document, revision.name, updates, stamp(parent, revision), operation_id=frappe.generate_hash(length=24))
     return {"document": document, **dates}
 
 

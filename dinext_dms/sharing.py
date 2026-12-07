@@ -16,7 +16,10 @@ from pypika.terms import ExistsCriterion
 
 from document_management.frappe_document_management.utils.document_sharing import _share_url, _token_hash, share_controls
 from dinext_dms import constants as c
-from dinext_dms.access import document_allowed, guest_card_grant, is_managed_name, permission_user, revision_allowed, roles
+from dinext_dms.access import (
+    document_allowed, guest_card_grant, is_managed_name, permission_user,
+    require_primary_record_read, revision_allowed, roles,
+)
 from dinext_dms.models import (
     CreateShareLinkFormInput,
     CreateShareLinkResponse,
@@ -26,6 +29,7 @@ from dinext_dms.models import (
     ShareLinkResponse,
 )
 from dinext_dms.storage import read_blob, remove_blob, version_for, write_blob
+from dinext_dms.versions import attachment_url, version_filters
 
 DOCTYPE = "Document Share Link"
 PUBLISHER = "Dinext DMS External Publisher"
@@ -78,7 +82,7 @@ def _denied():
 def _can_manage(parent, user):
     if user in (None, "Guest") or not frappe.db.get_value("User", user, "enabled"):
         return False
-    with permission_user(user):
+    with permission_user(user), require_primary_record_read():
         return PUBLISHER in roles(user) and document_allowed(parent, user)
 
 
@@ -101,7 +105,7 @@ def _eligible_revision(parent, user, revision_name=None):
 
     if not revision.sealed_at or not is_published_revision(revision):
         return None
-    with permission_user(user):
+    with permission_user(user), require_primary_record_read():
         return revision if revision_allowed(revision, user, parent=parent) else None
 
 
@@ -119,7 +123,7 @@ def _checked_version(revision, *, for_update=False):
 
 
 def _original_bytes(version):
-    content = read_blob(version.name, "original", version.file_checksum)
+    content = read_blob(version.name, "original", version.file_checksum, expected_size=version.file_size)
     if len(content) != version.file_size:
         _denied()
     return content
@@ -175,7 +179,10 @@ def _persist_rendered_preview(version, original):
         return None
     checksum = write_blob(version.name, "preview", content)
     frappe.db.after_rollback.add(lambda: remove_blob(version.name, "preview", checksum))
-    frappe.db.set_value(c.VERSION, version.name, "preview_checksum", checksum)
+    frappe.db.set_value(c.VERSION, version_filters(name=version.name), {
+        "preview_checksum": checksum,
+        "preview_attachment": attachment_url(version.name, "preview"),
+    })
     version.preview_checksum = checksum
     return checksum
 

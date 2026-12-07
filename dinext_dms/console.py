@@ -2,6 +2,7 @@
 
 import json
 from pathlib import PurePath
+from urllib.parse import urlencode
 
 import frappe
 from document_management.frappe_document_management.page.document_management_console.document_management_console import (
@@ -45,6 +46,7 @@ from dinext_dms.ingestion import ALLOWED_EXTENSIONS
 from dinext_dms.models import (
     CreationFieldsFormInput,
     CreationFieldsResponse,
+    DeskAttachmentPreview,
     DocumentFormInput,
     DocumentRevisionFormInput,
     DocumentRevisionTargetFormInput,
@@ -54,6 +56,7 @@ from dinext_dms.models import (
     RevisionActionResponse,
     RevisionFieldsResponse,
 )
+from dinext_dms.versions import version_fields, version_filters
 
 TAG = "Document Tag"
 VIEW = "Document Saved View"
@@ -185,31 +188,49 @@ def _add_file_metadata(rows):
     revisions = frappe.get_all(
         c.REVISION,
         filters={"name": ("in", list(visible))},
-        fields=["name", "document", "source_version_id", "original_file", "creation"],
+        fields=["name", "document", "source_version_id", "original_file", "original_sha256", "creation"],
     )
     sources = [row.source_version_id for row in revisions if row.source_version_id]
     versions = {
         row.name: row
         for row in frappe.get_all(
             c.VERSION,
-            filters={"name": ("in", sources)},
-            fields=["name", "document", "file_name", "original_id", "preview_checksum", "preview_status", "ocr_status"],
+            filters=version_filters(name=("in", sources)),
+            fields=version_fields("name", "document", "file_name", "original_id", "file_checksum",
+                                  "preview_checksum", "preview_status", "ocr_status"),
         )
     } if sources else {}
     for revision in revisions:
         version = versions.get(revision.source_version_id)
-        if version and (version.document != revision.document or version.original_id != revision.original_file):
+        if version and (
+            version.document != revision.document or version.original_id != revision.original_file
+            or version.file_checksum != revision.original_sha256
+        ):
             version = None
         filename = version.file_name if version else None
+        preview_ready = bool(
+            version and (version.preview_checksum or PurePath(filename or "").suffix.lower() == ".pdf")
+        )
+        preview_status = version.preview_status if version else None
         visible[revision.name].update(
             document_date=revision.creation,
             filename=filename,
-            preview_ready=bool(
-                version and (version.preview_checksum or PurePath(filename or "").suffix.lower() == ".pdf")
-            ),
-            preview_status=version.preview_status if version else None,
+            preview_ready=preview_ready,
+            preview_status="Skipped" if preview_status == "Completed" and not preview_ready else preview_status,
             ocr_status=version.ocr_status if version else None,
         )
+
+
+def revision_preview(revision, filename, preview_ready) -> DeskAttachmentPreview | None:
+    extension = PurePath(filename or "").suffix.lstrip(".").lower()
+    if preview_ready:
+        extension, representation = "pdf", "preview"
+    elif extension in c.INLINE_PREVIEW_TYPES:
+        representation = "inline"
+    else:
+        return None
+    params = urlencode({"revision": revision, "representation": representation})
+    return {"url": "/api/method/dinext_dms.api.read_revision?" + params, "format": extension}
 
 
 def _filter_options():
@@ -346,6 +367,8 @@ def _catalog_parameters(selected, revision=None, exact_document=None):
 def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browser=None,
                   exact_document=None) -> ConsolePageResponse:
     start = max(0, min(cint(start), 100000))
+    if selected["scope"] == "effective":
+        selected = {**selected, "scope": "catalog"}
     # The opaque continuation contains an internal row offset, which may include
     # records outside the user's access. Older callers can still use visible offsets.
     scan_start = _scan_position(cursor, selected, start) if cursor is not None and frappe.conf.encryption_key else None
@@ -494,6 +517,9 @@ def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResp
         "tags": _with_tags((parent.name,), _tag_options())[parent.name],
     }
     _add_file_metadata(card["history"])
+    for item in card["history"]:
+        if not item.get("preview_ready") and (preview := revision_preview(item["name"], item.get("filename"), False)):
+            item["inline_preview"] = preview
     return card
 
 

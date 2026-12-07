@@ -15,20 +15,23 @@
 	function layoutFields(payload, editing, withPreview, meta) {
 		const readable = new Set(payload.fields);
 		const writable = new Set(payload.editable);
-		const showApprovers = approverFields.some(field => readable.has(field));
-		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype])
-			.filter(df => showApprovers || df.fieldname !== "custom_dinext_approvers_tab");
+		const definitions = frappe.meta.sort_docfields(frappe.meta.docfield_map[doctype]);
 		const fields = definitions.filter(df => structures.has(df.fieldtype) || (readable.has(df.fieldname)
 			&& (!withPreview || !dedicatedDetails.has(df.fieldname)))).map(df => {
 			const rule = payload.rules[df.fieldname];
 			const field = { ...df, parent: doctype };
-			if (rule?.show || df.fieldname === "custom_dinext_approvers_tab") field.hidden = 0;
+			if (rule?.show) field.hidden = 0;
 			if (rule?.required) field.reqd = 1;
 			if (editing && payload.provider === "dinext_dms" && df.fieldname === "folder") {
 				field.only_select = 1;
 				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery });
 			}
-			if (!editing || !writable.has(df.fieldname)) field.read_only = 1;
+			if (editing && writable.has(df.fieldname)) {
+				// Frappe makes virtual fields read-only. This layout saves projected values through DMS.
+				field.is_virtual = 0;
+			} else {
+				field.read_only = 1;
+			}
 			if (withPreview && df.fieldname === "status") {
 				field.formatter = value => {
 					if (!value) return "";

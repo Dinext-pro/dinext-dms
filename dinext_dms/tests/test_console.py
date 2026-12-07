@@ -10,8 +10,9 @@ from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
 from dinext_dms.target_picker import search_types
-from dinext_dms.trash import move_to_trash
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed, seed_attachment_project
+from dinext_dms.trash import move_to_trash
+from dinext_dms.versions import version_filters
 
 
 class TestConsole(FrappeTestCase):
@@ -148,7 +149,9 @@ class TestConsole(FrappeTestCase):
         for revision in (matching, other):
             console.update_tags(revision.document, add=[tag])
         phrase = '"Synthetic railroad inspection"'
-        frappe.db.set_value(c.VERSION, matching.source_version_id, "ocr_content", phrase.strip('"'))
+        frappe.db.set_value(
+            c.VERSION, version_filters(matching.document, name=matching.source_version_id), "ocr_content", phrase.strip('"'),
+        )
         frappe.set_user(READER)
         with patch.object(frappe, "get_doc", wraps=frappe.get_doc) as load:
             result = console.list_documents({"query": phrase, "tags": [tag]})
@@ -173,8 +176,12 @@ class TestConsole(FrappeTestCase):
             {item["name"] for item in console.list_documents(selected)["items"]},
             {draft.name, registered.name},
         )
-        self.assertEqual(
+        self.assertCountEqual(
             [item["name"] for item in console.list_documents({**selected, "scope": "effective"})["items"]],
+            [draft.name, registered.name],
+        )
+        self.assertEqual(
+            [item["name"] for item in catalog.list_documents(scope="effective", **context)["items"]],
             [registered.name],
         )
 
@@ -189,6 +196,45 @@ class TestConsole(FrappeTestCase):
         self.assertFalse(console.has_related_documents(**context))
         self.assertEqual(console.list_documents(selected), {"items": [], "next": None, "unavailable": True})
         self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
+
+    def test_default_catalog_includes_readable_unpublished_documents(self):
+        tag = self.make_tag()
+        effective = self.make_document()
+        draft = ingest(
+            title="DMS unpublished example", filename="draft.txt", content=b"Synthetic draft",
+            operation_id=frappe.generate_hash(length=20), company=COMPANY, category=ARCHIVE_CATEGORY,
+        )
+        replacement = ingest(
+            document=effective.document, title="DMS working replacement", filename="working.txt",
+            content=b"Synthetic replacement", operation_id=frappe.generate_hash(length=20),
+        )
+        for revision in (effective, draft):
+            console.update_tags(revision.document, add=[tag])
+        frappe.db.set_value(
+            c.VERSION, version_filters(draft.document, name=draft.source_version_id),
+            "ocr_content", "unpublishedocr",
+        )
+        filters = {"tags": [tag], "sort_by": "title_asc"}
+
+        def names(**more):
+            return [row["name"] for row in console.list_documents({**filters, **more})["items"]]
+
+        self.assertEqual(names(), [effective.name, draft.name])
+        self.assertEqual(names(scope="working"), [draft.name, replacement.name])
+        self.assertEqual(names(query="unpublished example -unpublishedocr"), [draft.name])
+        self.assertEqual(names(query="unpublishedocr"), [])
+        self.assertEqual(names(query=f"id:{draft.document}"), [draft.name])
+        with patch.object(catalog, "PAGE_SIZE", 1):
+            first = console.list_documents(filters, cursor="")
+            self.assertEqual(first["next"], 1)
+            second = console.list_documents(filters, start=first["next"], cursor=first.get("next_cursor"))
+        self.assertEqual([row["name"] for row in first["items"] + second["items"]], [effective.name, draft.name])
+        self.assertIsNone(second["next"])
+
+        frappe.set_user(READER)
+        self.assertEqual(names(), [effective.name])
+        self.assertEqual(names(scope="working"), [])
+        self.assertEqual(names(query=f"id:{draft.document}"), [])
 
     def test_working_and_processing_errors_filter_the_same_selected_revision(self):
         effective = self.make_document()
@@ -205,10 +251,10 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(revisions(scope="working"), [working.name])
         self.assertEqual(revisions(processing_errors=True), [])
         self.assertEqual(revisions(scope="working", processing_errors=True), [])
-        frappe.db.set_value(c.VERSION, working.source_version_id, "preview_status", "Failed")
+        frappe.db.set_value(c.VERSION, version_filters(working.document, name=working.source_version_id), "preview_status", "Failed")
         self.assertEqual(revisions(processing_errors=True), [])
         self.assertEqual(revisions(scope="working", processing_errors=True), [working.name])
-        frappe.db.set_value(c.VERSION, effective.source_version_id, "ocr_status", "Failed")
+        frappe.db.set_value(c.VERSION, version_filters(effective.document, name=effective.source_version_id), "ocr_status", "Failed")
         self.assertEqual(revisions(processing_errors=True), [effective.name])
         self.assertEqual(revisions(scope="processing_errors"), [effective.name])
         frappe.set_user(READER)
@@ -498,6 +544,88 @@ class TestConsole(FrappeTestCase):
             [row["document"] for row in console.list_documents({"tags": [second_tag]})["items"]],
             [second.document],
         )
+
+    def test_managed_and_autonomous_tags_use_the_native_table(self):
+        from document_management.frappe_document_management.page.document_management_console import (
+            document_management_console as native,
+        )
+
+        tag = self.make_tag()
+        revision = self.make_document()
+        console.update_tags(revision.document, add=[tag])
+        frappe.set_user("Administrator")
+        standalone = frappe.get_doc({
+            "doctype": c.DOCUMENT, "title": "Standalone tag fixture",
+        }).insert()
+        native.update_document_metadata(standalone.name, tags=[tag])
+
+        self.assertCountEqual(frappe.get_all(
+            "Document Tag Link", filters={"tag": tag, "parenttype": "Document", "parentfield": "tags"},
+            pluck="parent",
+        ), [revision.document, standalone.name])
+        self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, revision.document).tags], [tag])
+
+        frappe.set_user(READER)
+        self.assertEqual(
+            [row["document"] for row in console.list_documents({"tags": [tag]})["items"]],
+            [revision.document],
+        )
+        self.assertEqual([row.name for row in native.get_documents(tags=[tag])], [standalone.name])
+
+        frappe.set_user(AUTHOR)
+        console.update_tags(revision.document, remove=[tag])
+        self.assertFalse(frappe.get_doc(c.DOCUMENT, revision.document).tags)
+        self.assertEqual(console.get_document(revision.document)["effective"]["name"], revision.name)
+        self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, standalone.name).tags], [tag])
+
+    def test_managed_tag_links_are_protected_from_direct_api_access(self):
+        from document_management.frappe_document_management.utils.document_provider import provider_write
+        from frappe import client
+
+        from dinext_dms import document_desk, link_permissions
+
+        tag = self.make_tag()
+        replacement = self.make_tag()
+        revision = self.make_document()
+        parent = frappe.get_doc(c.DOCUMENT, revision.document)
+        managed_link = parent.append("tags", {"tag": tag})
+        with provider_write(c.PROVIDER):
+            parent.save(ignore_permissions=True)
+
+        frappe.set_user("Administrator")
+        standalone = frappe.get_doc({
+            "doctype": c.DOCUMENT, "title": "Standalone tag access fixture", "tags": [{"tag": tag}],
+        }).insert()
+        ordinary_link, = standalone.tags
+        frappe.set_user(READER)
+        self.assertEqual(
+            [row.name for row in client.get_list("Document Tag Link", filters={"tag": tag}, parent="Document")],
+            [ordinary_link.name],
+        )
+        self.assertEqual(
+            document_desk.client_get("Document Tag Link", ordinary_link.name, parent="Document")["tag"], tag,
+        )
+        for read in (
+            lambda: document_desk.client_get("Document Tag Link", managed_link.name, parent="Document"),
+            lambda: document_desk.client_get("Document Tag Link", filters={"name": managed_link.name},
+                                             parent="Document"),
+            lambda: link_permissions.get_link_title("Document Tag Link", managed_link.name),
+        ):
+            with self.assertRaises((frappe.PermissionError, frappe.DoesNotExistError)):
+                read()
+
+        frappe.set_user("Administrator")
+        with self.assertRaises(frappe.PermissionError):
+            frappe.share.add("Document Tag Link", managed_link.name, user=READER)
+        row = frappe.get_doc("Document Tag Link", managed_link.name)
+        row.tag = replacement
+        with self.assertRaises(frappe.PermissionError):
+            row.save()
+        with self.assertRaises(frappe.PermissionError):
+            standalone.append("tags", {"name": managed_link.name, "tag": tag})
+            standalone.save()
+        self.assertEqual(frappe.db.get_value("Document Tag Link", managed_link.name, ["parent", "tag"]),
+                         (revision.document, tag))
 
     def test_filter_management_follows_create_and_record_permissions(self):
         shared = self.make_tag()
