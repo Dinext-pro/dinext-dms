@@ -94,16 +94,27 @@ describe("Workflow requests on the selected DMS revision", () => {
 		finishAsReviewer(assigned, "Approve", "Effective Revision");
 	});
 
-	it("prepares acknowledgment on the effective revision with access according to the current user", () => {
+	it("saves both dates and prepares acknowledgment on the same submitted revision", () => {
 		const { acknowledgment, reader } = fixture();
+		const dates = { expiry_date: "2032-03-08", review_date: "2032-02-15" };
 		open(acknowledgment, reader);
 		cy.get(sidebar + ' button[data-action="edit"]').should("not.exist");
 		cy.get(sidebar + ' button[data-action="workflow-help"]').should("not.exist");
 		open(acknowledgment);
 		button("edit").click();
 		cy.get(field("review_requested")).should("be.visible").find("input:enabled:visible").should("not.exist");
+		cy.get(sidebar + ' [role="tab"][data-fieldname="tab_details"]').click();
+		cy.window().then(win => {
+			for (const [name, value] of Object.entries(dates)) {
+				const displayed = win.frappe.datetime.str_to_user(value, false, true);
+				cy.get(field(name)).find("input").should("be.enabled").type("{selectall}" + displayed).blur();
+			}
+		});
+		cy.get(tab).click();
 		saveRequest("ack_requested");
-		cy.get("#dms-console-revision").should("have.value", acknowledgment.revision);
+		cy.get("#dms-console-revision").should("have.value", acknowledgment.revision).find("option").should("have.length", 1);
+		cy.request({ url: "/api/method/dinext_dms.console.get_revision_fields", qs: acknowledgment })
+			.its("body.message.values").should("include", { ...dates, ack_requested: 1 });
 		openHelp(acknowledgment.revision);
 		cy.intercept("POST", "**/api/method/dinext_common.workflow_approval.api.vote").as("startAcknowledgment");
 		cy.get(sidebar + ' button[data-action^="vote-"][aria-label="Request Document Acknowledgment"]').click();

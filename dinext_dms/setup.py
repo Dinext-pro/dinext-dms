@@ -119,7 +119,7 @@ def configure():
     configure_folder_indexes()
     configure_link_doctypes()
     configure_field_versioning()
-    _set_document_layout_defaults()
+    _set_document_field_defaults()
     configure_document_states()
     from dinext_dms.sharing import configure as configure_sharing
 
@@ -195,11 +195,19 @@ def configure_field_versioning():
     frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
 
 
-def _set_document_layout_defaults():
-    for fieldname in ("tab_versions", "sb_party"):
-        settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": "hidden"}
-        if not frappe.db.exists("Property Setter", settings):
-            make_property_setter(c.DOCUMENT, fieldname, "hidden", 1, "Check")
+def _set_document_field_defaults():
+    checks = {
+        "hidden": ("tab_versions", "sb_party"),
+        "allow_on_submit": (
+            "expiry_date", "review_date", c.ACK_REQUESTED, "ocr_content", "folder",
+            "only_me", "roles_with_access", "departments_with_access",
+        ),
+    }
+    for property_name, fieldnames in checks.items():
+        for fieldname in fieldnames:
+            settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": property_name}
+            if not frappe.db.exists("Property Setter", settings):
+                make_property_setter(c.DOCUMENT, fieldname, property_name, 1, "Check")
 
 
 def _field(fieldname, label, fieldtype, **options):

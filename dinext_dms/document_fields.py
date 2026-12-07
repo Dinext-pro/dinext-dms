@@ -386,6 +386,8 @@ def stamp(parent, revision=None, *, current_fields=None):
         if current_fields is None:
             current_fields = _current_revision_fields()
         values.append(sorted(current_fields))
+    if revision or parent.docstatus == 1:
+        values.append(sorted(df.fieldname for df in parent.meta.fields if cint(df.allow_on_submit)))
     # Native File renames update Link values without touching the Document/Revision timestamp.
     if folder := (revision or parent).get("folder"):
         values.append(folder)
@@ -406,13 +408,23 @@ def _withdrawn(revision):
     return not revision.review_requested and revision.workflow_state == c.WITHDRAWN
 
 
-def can_change_revision(parent, revision):
+def _is_working_draft(parent, revision):
     from dinext_dms.revisions import is_unsealed_draft
 
-    return bool(
-        is_unsealed_draft(revision) and parent.get(c.WORKING) == revision.name
-        or _can_start_working_revision(parent, revision)
-    )
+    return parent.get(c.WORKING) == revision.name and is_unsealed_draft(revision)
+
+
+def _has_submitted_effective_revision(parent, revision=None):
+    effective = parent.get(c.EFFECTIVE)
+    if not effective:
+        return False
+    if revision and effective == revision.name:
+        return revision.docstatus == 1
+    return frappe.db.get_value(c.REVISION, effective, "docstatus") == 1
+
+
+def _allows_direct_update(df, *, submitted):
+    return not submitted or bool(cint(df.allow_on_submit))
 
 
 def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldProjection:
@@ -428,16 +440,28 @@ def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldPr
         current_fields = _current_revision_fields()
     editable = {}
     if not _withdrawn(revision) and revision.docstatus != 2 and document_allowed(parent, user, "edit"):
-        edit_revision = can_change_revision(parent, revision)
+        edit_working = _is_working_draft(parent, revision)
+        start_working = _can_start_working_revision(parent, revision)
         edit_current = can_edit_current_fields(parent, revision)
         permitted_requests = editable_requests(parent, revision)
-        editable = {
-            key: df for key, df in _fields(parent, rules, "write", include_requests=True).items()
-            if key in fields and _table_editable(df, "write")
-            and (key not in c.APPROVAL_FIELDS or not revision.sealed_at)
-            and (key not in c.WORKFLOW_REQUEST_FIELDS or key in permitted_requests)
-            and (edit_revision or key in SHARED_FIELDS or edit_current and key in current_fields)
-        }
+        submitted_card = _has_submitted_effective_revision(parent, revision)
+        for key, df in _fields(parent, rules, "write", include_requests=True).items():
+            if key not in fields or not _table_editable(df, "write"):
+                continue
+            if key in c.APPROVAL_FIELDS and revision.sealed_at:
+                continue
+            if key in c.WORKFLOW_REQUEST_FIELDS and key not in permitted_requests:
+                continue
+            if key in SHARED_FIELDS:
+                allowed = _allows_direct_update(df, submitted=submitted_card)
+            elif edit_working:
+                allowed = True
+            elif key in current_fields:
+                allowed = edit_current and _allows_direct_update(df, submitted=revision.docstatus == 1)
+            else:
+                allowed = start_working
+            if allowed:
+                editable[key] = df
     values = _revision_values(parent, revision, {
         key: parent.get(key) for key in SHARED_FIELDS | READ_ONLY if key in fields
     })
@@ -465,7 +489,7 @@ def standalone_payload(document, version_name=None) -> FieldProjection:
         editable = {
             key: df for key, df in _fields(document, {}, "write", managed=False).items()
             if key in fields and key not in {"versions", "ocr_status", "ocr_content", "current_version"}
-            and _table_editable(df, "write")
+            and _table_editable(df, "write") and _allows_direct_update(df, submitted=document.docstatus == 1)
         }
     values = document.as_dict()
     values["versions"] = []
@@ -482,6 +506,11 @@ def _unchanged(value, previous):
     return value == previous or (value in (None, "") and previous in (None, ""))
 
 
+def _deny_field_edit(fieldname):
+    frappe.throw(_("Field {0} cannot be edited.").format(frappe.bold(frappe.utils.escape_html(fieldname))),
+                 frappe.PermissionError)
+
+
 def _normalized(parent, changes, editable, right, *, previous, importing=False):
     changes = frappe.parse_json(changes) if changes is not None else {}
     if not isinstance(changes, dict):
@@ -492,8 +521,7 @@ def _normalized(parent, changes, editable, right, *, previous, importing=False):
         if key not in editable:
             if importing and df and supported_field(df) and (df.read_only or df.fieldtype == "Read Only"):
                 continue
-            frappe.throw(_("Field {0} cannot be edited.").format(frappe.bold(frappe.utils.escape_html(key))),
-                         frappe.PermissionError)
+            _deny_field_edit(key)
         if key == "folder" and parent.get(c.OWNER_FIELD) == c.PROVIDER and (
             importing or not _unchanged(value, previous.get(key))
         ):
@@ -692,9 +720,11 @@ def creation_payload(category=None, company=None, document=None, reuse_original=
 
 
 def _creation_fields(parent, rules, *, right="create"):
+    submitted = _has_submitted_effective_revision(parent)
     return {
         key: df for key, df in _fields(parent, rules, right).items()
         if key not in {"title", "document_code"} and key not in ACCESS_FIELDS and _table_editable(df, right)
+        and (key not in SHARED_FIELDS or _allows_direct_update(df, submitted=submitted))
     }
 
 
@@ -718,6 +748,13 @@ def prepare_ingest(parent, title, number, field_values, *, original_sha256, carr
     }
     previous = parent.as_dict() if parent.is_new() else {**{key: parent.get(key) for key in SHARED_FIELDS}, **carried}
     entered = _normalized(parent, field_values, fields, right, previous=previous, importing=importing)
+    if SHARED_FIELDS.intersection(entered) and _has_submitted_effective_revision(parent):
+        for key in SHARED_FIELDS.intersection(entered):
+            df = fields[key]
+            if not _allows_direct_update(df, submitted=True):
+                if not _unchanged(_value(df, entered[key]), _value(df, previous.get(key))):
+                    _deny_field_edit(key)
+                entered.pop(key)
     extras = {
         key: value for key, value in {**carried, **entered}.items()
         if parent.meta.has_field(key) and key not in SHARED_FIELDS | READ_ONLY | {"title", "document_code"}
@@ -807,7 +844,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         changes=changes, previous={**previous, "title": revision.title, "document_code": revision.document_number},
     )
     identity_changed = title != revision.title or number != (revision.document_number or "")
-    if parent.get(c.WORKING) == revision.name and can_change_revision(parent, revision):
+    if _is_working_draft(parent, revision):
         if revised or identity_changed:
             revision.title, revision.document_number = title, number
             write_snapshot(parent, revision, snapshot_values(proposed, old_values.keys() | revised.keys()))

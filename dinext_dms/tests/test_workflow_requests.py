@@ -23,6 +23,7 @@ class TestWorkflowRequests(FrappeTestCase):
         frappe.set_user("Administrator")
         frappe.db.rollback(save_point="workflow_requests")
         frappe.clear_cache(doctype=c.REVISION)
+        frappe.clear_cache(doctype=c.DOCUMENT)
         frappe.clear_document_cache("Workflow", "DMS Acceptance All")
 
     def _draft(self, category=CONTROLLED_CATEGORY, *, document=None, date=None):
@@ -140,6 +141,52 @@ class TestWorkflowRequests(FrappeTestCase):
         self._edit(draft, {c.ACK_REQUESTED: 1})
         self.assertEqual(self._context(draft)["process_status"], "Prepared")
         self.assertEqual(draft.docstatus, 1)
+
+    def test_submitted_fields_follow_document_allow_on_submit(self):
+        from dinext_dms.lifecycle import set_document_dates
+
+        draft = self._draft(ARCHIVE_CATEGORY)
+        api.submit_revision(draft.name, frappe.generate_hash(length=20))
+        document = draft.document
+        values = {"review_date": "2032-02-15", "expiry_date": "2032-03-08", c.ACK_REQUESTED: 1}
+        self.assertTrue(set(values).issubset(self._fields(draft)["editable"]))
+        self.assertEqual(self._edit(draft, values)["revision"], draft.name)
+        self.assertEqual(draft.reload().docstatus, 1)
+        self.assertTrue(draft.ack_requested)
+        self.assertFalse(frappe.db.get_value(c.DOCUMENT, document, c.WORKING))
+
+        old = self._fields(draft)["stamp"]
+        frappe.set_user("Administrator")
+        for fieldname in ("expiry_date", c.ACK_REQUESTED, "ocr_content"):
+            make_property_setter(c.DOCUMENT, fieldname, "allow_on_submit", 0, "Check")
+        frappe.set_user(AUTHOR)
+        self.assertNotEqual(self._fields(draft)["stamp"], old)
+        with self.assertRaises(frappe.TimestampMismatchError):
+            self._edit(draft, {"review_date": "2032-02-16"}, expected=old)
+        fresh = self._fields(draft)
+        self.assertIn("review_date", fresh["editable"])
+        self.assertIn("description", fresh["new_revision_fields"])
+        for key, value in (("expiry_date", "2032-04-01"), (c.ACK_REQUESTED, 0), ("ocr_content", "Changed OCR")):
+            self.assertIn(key, fresh["fields"])
+            self.assertNotIn(key, fresh["editable"])
+            with self.assertRaises(frappe.PermissionError):
+                self._edit(draft, {key: value}, expected=fresh["stamp"])
+        set_document_dates(document, "2032-03-08", "2032-02-16")
+        self.assertEqual(self._fields(draft)["values"]["review_date"], "2032-02-16")
+
+        with self.assertRaises(frappe.PermissionError):
+            ingest(
+                title="DMS workflow requests", filename="blocked-date.txt", content=b"New original",
+                document=document, operation_id=frappe.generate_hash(length=20),
+                field_values={"expiry_date": "2032-04-01"},
+            )
+
+        next_revision = self._edit(draft, {"description": "<p>A working revision</p>"})["revision"]
+        working = frappe.get_doc(c.REVISION, next_revision)
+        self.assertNotIn("expiry_date", self._fields(working)["editable"])
+        self.assertIn(c.ACK_REQUESTED, self._fields(working)["editable"])
+        self.assertIn("ocr_content", self._fields(working)["editable"])
+        self.assertEqual(self._fields(draft)["values"]["expiry_date"], "2032-03-08")
 
     def test_defaults_and_version_rules_are_read_from_settings(self):
         for value in ("0", "1"):
