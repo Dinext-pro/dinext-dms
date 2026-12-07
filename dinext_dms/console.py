@@ -42,7 +42,7 @@ from dinext_dms.console_models import (
     StandaloneDocumentResponse,
 )
 from dinext_dms.identity import fingerprint
-from dinext_dms.ingestion import ALLOWED_EXTENSIONS
+from dinext_dms.preview_handlers import allowed_upload_extensions, handler_for
 from dinext_dms.models import (
     CreationFieldsFormInput,
     CreationFieldsResponse,
@@ -233,6 +233,28 @@ def revision_preview(revision, filename, preview_ready) -> DeskAttachmentPreview
     return {"url": "/api/method/dinext_dms.api.read_revision?" + params, "format": extension}
 
 
+def _extend_revision_previews(item):
+    revision, filename = item["name"], item.get("filename")
+    if not filename or item.get("preview_ready"):
+        return
+    if preview := revision_preview(revision, filename, False):
+        item["inline_preview"] = preview
+        return
+    extension = PurePath(filename).suffix.lower()
+    if not (handler := handler_for(extension)):
+        return
+    if handler.mode == "inline":
+        params = urlencode({"revision": revision, "representation": "inline"})
+        item["inline_preview"] = {
+            "url": "/api/method/dinext_dms.api.read_revision?" + params,
+            "format": extension[1:],
+            "viewer": handler.viewer,
+            "bundle": handler.bundle,
+        }
+    else:
+        item["prepares_preview"] = True
+
+
 def _filter_options():
     can_use = _can_use_console()
     return {
@@ -265,7 +287,7 @@ def options() -> ConsoleOptionsResponse:
     settings["semantic_available"] = settings["can_save_view"] and rag_config.configured()
     upload_limit = get_max_file_size()
     settings["upload_limits"] = {
-        "managed": {"allowed_file_types": sorted(ALLOWED_EXTENSIONS), "max_file_size": upload_limit},
+        "managed": {"allowed_file_types": sorted(allowed_upload_extensions()), "max_file_size": upload_limit},
         "native": {"allowed_file_types": sorted(NATIVE_FILE_EXTENSIONS), "max_file_size": upload_limit},
         "zip": {"allowed_file_types": [".zip"], "max_file_size": max_import_size()},
     }
@@ -518,8 +540,7 @@ def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResp
     }
     _add_file_metadata(card["history"])
     for item in card["history"]:
-        if not item.get("preview_ready") and (preview := revision_preview(item["name"], item.get("filename"), False)):
-            item["inline_preview"] = preview
+        _extend_revision_previews(item)
     return card
 
 

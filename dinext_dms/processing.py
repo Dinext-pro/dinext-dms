@@ -12,6 +12,7 @@ from frappe import _
 from frappe.utils import get_datetime, now_datetime
 
 from dinext_dms import constants as c
+from dinext_dms.preview_handlers import handler_for
 from dinext_dms.storage import read_blob, version_for, write_blob
 from dinext_dms.versions import attachment_url, version_fields, version_filters
 
@@ -101,6 +102,13 @@ def _process_original(file_name, content):
     extension = Path(file_name).suffix.lower()
     if extension == ".txt":
         return content.decode("utf-8")[:2_000_000], None
+    if handler := handler_for(extension):
+        if handler.mode == "inline":
+            return "", None
+        preview = handler.convert(content)
+        if not preview.startswith(b"%PDF-"):
+            raise ValueError("The preview handler returned an invalid PDF")
+        return "", preview
 
     with TemporaryDirectory(prefix="dinext-dms-") as directory:
         scratch = Path(directory)

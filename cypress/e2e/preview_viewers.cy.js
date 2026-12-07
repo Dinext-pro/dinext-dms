@@ -1,0 +1,97 @@
+import { loginDeskSession, visitDesk } from "../support/desk";
+
+const sidebar = ".managed-sidebar";
+const picker = "#dms-console-revision";
+const toolbar = sidebar + " .loan-pdf-toolbar";
+const preview = sidebar + " .dms-interactive-preview";
+const readRevision = "/api/method/dinext_dms.api.read_revision";
+
+function open(reference) {
+	const { query, editor } = Cypress.env("dmsPilotViewers");
+	loginDeskSession(editor);
+	visitDesk("/app/document-management-console?" + new URLSearchParams({ ...reference, query }));
+	cy.get(picker).should("have.value", reference.revision);
+}
+
+function screenshot(selector, name) {
+	if (Cypress.env("dmsPilotScreenshots")) cy.get(selector).screenshot(name, { disableTimersAndAnimations: false });
+}
+
+function useTheme(theme) {
+	cy.window().then(win => win.frappe.ui.set_theme(theme));
+	cy.get("html").should("have.attr", "data-theme", theme);
+}
+
+function waitForModel(selector = preview) {
+	cy.get(selector).should("have.attr", "aria-busy", "false");
+	return cy.get(selector + " model-viewer").should($model => {
+		expect($model[0].loaded, "GLB loaded on WebGL").to.equal(true);
+	});
+}
+
+describe("DXF and GLB previews in the DMS console", () => {
+	it("opens the two DXF print sheets in the PDF viewer", () => {
+		const { sheets } = Cypress.env("dmsPilotViewers");
+		open(sheets);
+		useTheme("light");
+		cy.get(toolbar).should("be.visible").and("contain.text", "/ 2");
+		cy.get(toolbar + " input[type=number]").should("have.value", "1");
+		screenshot(sidebar, "dms-dxf-sheet-one");
+		cy.get(toolbar).find("button").eq(1).click();
+		cy.get(toolbar + " input[type=number]").should("have.value", "2");
+		screenshot(sidebar, "dms-dxf-sheet-two");
+		cy.get(sidebar + ' a[href*="representation=original"]').should("exist");
+	});
+
+	it("shows one DXF model-space page when the print sheets are empty", () => {
+		open(Cypress.env("dmsPilotViewers").modelSpace);
+		cy.get(toolbar).should("be.visible").and("contain.text", "/ 1");
+	});
+
+	it("shows a failed DXF conversion with the original and retry action", () => {
+		open(Cypress.env("dmsPilotViewers").failedDrawing);
+		cy.get(sidebar + ' [data-preview-status="Failed"]').should("be.visible");
+		cy.get(sidebar + ' a[href*="representation=original"]').should("exist");
+		cy.get(sidebar + ' button[data-action="retry-processing"]').should("be.enabled");
+	});
+
+	it("changes the camera and expands the same interactive GLB model in both Desk themes", () => {
+		const { model } = Cypress.env("dmsPilotViewers");
+		open({ document: model.document, revision: model.revision });
+		useTheme("light");
+		let initial;
+		waitForModel().then($model => {
+			initial = $model[0].getCameraOrbit().theta;
+		});
+		waitForModel().shadow().find(".userInput").trigger("keydown", {
+			eventConstructor: "KeyboardEvent", key: "ArrowLeft", bubbles: true, cancelable: true,
+		});
+		waitForModel().should($model => expect($model[0].getCameraOrbit().theta).not.to.equal(initial));
+		screenshot(sidebar, "dms-glb-revision");
+		cy.get(preview + ' button[data-action="expand-preview"]').click();
+		waitForModel(".modal.show").should("be.visible");
+		useTheme("dark");
+		screenshot(".modal.show .modal-dialog", "dms-glb-expanded-dark");
+		cy.get(".modal.show .modal-header button[data-dismiss='modal']").click();
+		waitForModel();
+	});
+
+	it("aborts the superseded GLB request when switching revisions", () => {
+		const { model } = Cypress.env("dmsPilotViewers");
+		open({ document: model.document, revision: model.working });
+		waitForModel();
+		cy.intercept({ method: "GET", pathname: readRevision, query: { revision: model.revision, representation: "inline" } },
+			request => request.continue(response => response.setDelay(4000)));
+		cy.window().then(win => cy.spy(win, "fetch").as("previewFetch"));
+		cy.get(picker).select(model.revision);
+		let signal;
+		cy.get("@previewFetch").should(spy => {
+			const call = spy.getCalls().find(({ args }) => new URL(args[0], "http://localhost").searchParams.get("revision") === model.revision);
+			expect(call?.args[1].signal).to.exist;
+			signal = call.args[1].signal;
+		});
+		cy.get(picker).select(model.working);
+		cy.wrap(null).should(() => expect(signal.aborted).to.equal(true));
+		waitForModel().should("have.attr", "alt", "support-bracket-working.glb");
+	});
+});

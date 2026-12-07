@@ -14,6 +14,7 @@ from dinext_dms import approvals, catalog, thumbnails
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision
 from dinext_dms.ingestion import ingest as store_revision
+from dinext_dms.preview_handlers import handler_for
 from dinext_dms.models import (
     IngestRevisionFormInput,
     LinkDocumentFormInput,
@@ -192,10 +193,13 @@ def read_revision(revision: str | None = None, representation: str = "original",
         content_type = "application/octet-stream"
         disposition = "attachment"
         if representation == "inline":
-            extension = PurePath(filename).suffix.lstrip(".").lower()
-            if extension not in c.INLINE_PREVIEW_TYPES:
+            extension = PurePath(filename).suffix.lower()
+            mime_type = c.INLINE_PREVIEW_TYPES.get(extension.lstrip("."))
+            if not mime_type and (handler := handler_for(extension)) and handler.mode == "inline":
+                mime_type = handler.mime_type
+            if not mime_type:
                 frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
-            content_type = c.INLINE_PREVIEW_TYPES[extension]
+            content_type = mime_type
             disposition = "inline"
     elif representation in ("preview", "thumbnail"):
         version = version_for(record.document, record.source_version_id)

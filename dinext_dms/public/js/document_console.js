@@ -1498,6 +1498,77 @@
 			},
 		};
 
+		const InteractivePreview = {
+			props: ["file", "filename"],
+			template: `
+				<div class="doc-preview dms-interactive-preview" :aria-busy="loading">
+					<div ref="frame"></div>
+					<p v-if="loading || failed" class="text-muted dms-no-preview dms-viewer-status" role="status">
+						{{ failed ? __("Interactive preview is unavailable.") : __("Loading preview...") }}
+					</p>
+					<button v-if="!loading && !failed" type="button" class="fullscreen-btn" data-action="expand-preview"
+						:title="__('Expand preview')" :aria-label="__('Expand preview')" @click="expand">
+						<i class="fa fa-expand" aria-hidden="true"></i>
+					</button>
+				</div>
+			`,
+			setup(props) {
+				const frame = ref(null);
+				const loading = ref(true);
+				const failed = ref(false);
+				const request = new AbortController();
+				const host = document.createElement("div");
+				host.className = "dms-viewer-surface";
+				let dialog, dispose;
+
+				Vue.onMounted(async () => {
+					frame.value.append(host);
+					try {
+						const [response] = await Promise.all([
+							fetch(props.file.url, { signal: request.signal, mode: "same-origin", redirect: "error" }),
+							frappe.require(props.file.bundle),
+						]);
+						if (!response.ok) throw new Error("Preview unavailable");
+						const blob = await response.blob();
+						if (request.signal.aborted) return;
+						const viewer = frappe.document_management.preview_viewers?.[props.file.viewer];
+						if (typeof viewer !== "function") throw new Error("Preview viewer did not register");
+						dispose = await viewer({ container: host, file: blob, filename: props.filename, signal: request.signal });
+						if (request.signal.aborted) dispose?.();
+					} catch {
+						if (!request.signal.aborted) failed.value = true;
+					} finally {
+						if (!request.signal.aborted) loading.value = false;
+					}
+				});
+
+				function expand() {
+					if (dialog) return;
+					dialog = new frappe.ui.Dialog({
+						title: frappe.utils.escape_html(props.filename),
+						size: "extra-large",
+						fields: [{ fieldname: "preview", fieldtype: "HTML" }],
+						onhide() {
+							if (!request.signal.aborted) frame.value.append(host);
+							const wrapper = dialog.$wrapper;
+							dialog = null;
+							wrapper.one("hidden.bs.modal", () => wrapper.remove());
+						},
+					});
+					dialog.$wrapper.attr("aria-busy", "false");
+					dialog.fields_dict.preview.$wrapper[0].append(host);
+					dialog.show();
+				}
+
+				Vue.onBeforeUnmount(() => {
+					request.abort();
+					dialog?.hide();
+					dispose?.();
+				});
+				return { __, frame, loading, failed, expand };
+			},
+		};
+
 		const text = {
 			semantic: __("Semantic Search"),
 			chat: __("Chat with Documents"),
@@ -1753,7 +1824,7 @@
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {
-					components: { OriginalPreview },
+					components: { OriginalPreview, InteractivePreview },
 					template: `
 						<div ref="anchor" class="managed-revision" v-show="!headerTarget || !document.document_file">
 							<Teleport :to="headerTarget" :disabled="!headerTarget">
@@ -1807,7 +1878,12 @@
 							<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ __("Loading...") }}
 						</p>
 						<template v-else-if="activeTab === 'dms_preview' && !document.document_file">
-							<OriginalPreview v-if="currentRevision?.filename" :key="currentRevision.name"
+							<InteractivePreview v-if="currentRevision?.inline_preview?.viewer" :key="currentRevision.name"
+								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
+							<p v-else-if="currentRevision?.prepares_preview" class="text-muted dms-no-preview" role="status"
+								:data-preview-status="currentRevision.preview_status">{{ currentRevision.preview_status === "Failed"
+									? __("The PDF preview could not be prepared.") : __("Preparing PDF preview...") }}</p>
+							<OriginalPreview v-else-if="currentRevision?.filename" :key="currentRevision.name"
 								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
 							<p v-else class="text-muted dms-no-preview">{{ text.noPreview }}</p>
 						</template>

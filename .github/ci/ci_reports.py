@@ -22,6 +22,7 @@ REQUIRED_CASE_SUITES = {
     "DMS revision workflow diagram": "workflow_diagram",
 }
 BROWSER = {
+    "DXF and GLB previews in the DMS console": "preview_viewers",
     "Installed Document providers": "installed_providers",
     "Document Management app launcher": "apps_launcher",
     **REQUIRED_CASE_SUITES,

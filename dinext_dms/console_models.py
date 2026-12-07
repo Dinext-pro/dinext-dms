@@ -112,8 +112,14 @@ class ReviewTransition(TypedDict):
     comment_is_required: bool
 
 
+class ConsoleInlinePreview(DeskAttachmentPreview):
+    viewer: NotRequired[str]
+    bundle: NotRequired[str]
+
+
 class CardRevision(RevisionSummary, RevisionFileMetadata):
-    inline_preview: NotRequired[DeskAttachmentPreview]
+    inline_preview: NotRequired[ConsoleInlinePreview]
+    prepares_preview: NotRequired[bool]
     can_submit: NotRequired[bool]
     can_request_review: NotRequired[bool]
     can_discard: NotRequired[bool]
