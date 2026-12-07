@@ -7,6 +7,7 @@ repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench_dir/apps/frappe/node_modules}
 export NODE_PATH="$modules"
 export DEV_SERVER=1
+export ELECTRON_EXTRA_LAUNCH_ARGS="${ELECTRON_EXTRA_LAUNCH_ARGS:-} --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
 unset CYPRESS_RECORD_KEY
 port=${DINEXT_DMS_BROWSER_PORT:-8000}
 if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then

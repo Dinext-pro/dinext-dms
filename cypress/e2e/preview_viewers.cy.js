@@ -26,6 +26,8 @@ function waitForModel(selector = preview) {
 	cy.get(selector).should("have.attr", "aria-busy", "false");
 	return cy.get(selector + " model-viewer").should($model => {
 		expect($model[0].loaded, "GLB loaded on WebGL").to.equal(true);
+		expect($model[0].clientWidth, "viewer's rendered width").to.be.greaterThan(0);
+		expect($model[0].clientHeight, "viewer's rendered height").to.be.greaterThan(0);
 	});
 }
 
@@ -36,9 +38,12 @@ describe("DXF and GLB previews in the DMS console", () => {
 		useTheme("light");
 		cy.get(toolbar).should("be.visible").and("contain.text", "/ 2");
 		cy.get(toolbar + " input[type=number]").should("have.value", "1");
+		cy.get(toolbar + " .loan-pdf-scale").click();
+		cy.get(toolbar + " .loan-pdf-clear").click();
 		screenshot(sidebar, "dms-dxf-sheet-one");
 		cy.get(toolbar).find("button").eq(1).click();
 		cy.get(toolbar + " input[type=number]").should("have.value", "2");
+		cy.get(toolbar + " .loan-pdf-scale").click();
 		screenshot(sidebar, "dms-dxf-sheet-two");
 		cy.get(sidebar + ' a[href*="representation=original"]').should("exist");
 	});
@@ -63,11 +68,11 @@ describe("DXF and GLB previews in the DMS console", () => {
 		waitForModel().then($model => {
 			initial = $model[0].getCameraOrbit().theta;
 		});
+		screenshot(sidebar, "dms-glb-revision");
 		waitForModel().shadow().find(".userInput").trigger("keydown", {
 			eventConstructor: "KeyboardEvent", key: "ArrowLeft", bubbles: true, cancelable: true,
 		});
 		waitForModel().should($model => expect($model[0].getCameraOrbit().theta).not.to.equal(initial));
-		screenshot(sidebar, "dms-glb-revision");
 		cy.get(preview + ' button[data-action="expand-preview"]').click();
 		waitForModel(".modal.show").should("be.visible");
 		useTheme("dark");
@@ -82,6 +87,8 @@ describe("DXF and GLB previews in the DMS console", () => {
 		waitForModel();
 		cy.intercept({ method: "GET", pathname: readRevision, query: { revision: model.revision, representation: "inline" } },
 			request => request.continue(response => response.setDelay(4000)));
+		cy.intercept({ method: "GET", pathname: readRevision, query: { revision: model.working, representation: "inline" } })
+			.as("workingModel");
 		cy.window().then(win => cy.spy(win, "fetch").as("previewFetch"));
 		cy.get(picker).select(model.revision);
 		let signal;
@@ -92,6 +99,7 @@ describe("DXF and GLB previews in the DMS console", () => {
 		});
 		cy.get(picker).select(model.working);
 		cy.wrap(null).should(() => expect(signal.aborted).to.equal(true));
+		cy.wait("@workingModel").its("response.statusCode").should("eq", 200);
 		waitForModel().should("have.attr", "alt", "support-bracket-working.glb");
 	});
 
@@ -104,6 +112,6 @@ describe("DXF and GLB previews in the DMS console", () => {
 		cy.get(preview).should("have.attr", "aria-busy", "false");
 		cy.get(preview + ' [role="status"]').should("be.visible");
 		cy.get(sidebar + ' a[href*="representation=original"]').should("exist");
-		cy.get("body").find("#freeze").should("not.be.visible");
+		cy.get("body").should($body => expect($body.find("#freeze:visible")).to.have.length(0));
 	});
 });

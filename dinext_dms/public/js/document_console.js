@@ -1516,7 +1516,7 @@
 			props: ["file", "filename"],
 			template: `
 				<div class="doc-preview dms-interactive-preview" :aria-busy="loading">
-					<div ref="frame"></div>
+					<div ref="frame" class="dms-viewer-frame"></div>
 					<p v-if="loading || failed" class="text-muted dms-no-preview dms-viewer-status" role="status">
 						{{ failed ? __("Interactive preview is unavailable.") : __("Loading preview...") }}
 					</p>
