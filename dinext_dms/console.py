@@ -42,7 +42,6 @@ from dinext_dms.console_models import (
     StandaloneDocumentResponse,
 )
 from dinext_dms.identity import fingerprint
-from dinext_dms.preview_handlers import allowed_upload_extensions, handler_for
 from dinext_dms.models import (
     CreationFieldsFormInput,
     CreationFieldsResponse,
@@ -56,6 +55,7 @@ from dinext_dms.models import (
     RevisionActionResponse,
     RevisionFieldsResponse,
 )
+from dinext_dms.preview_handlers import allowed_upload_extensions, handler_for
 from dinext_dms.versions import version_fields, version_filters
 
 TAG = "Document Tag"

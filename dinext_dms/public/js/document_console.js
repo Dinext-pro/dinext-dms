@@ -11,6 +11,20 @@
 		});
 	}
 
+	const previewBundles = new Map();
+
+	function loadPreviewBundle(name) {
+		const path = frappe.assets.bundled_asset(name);
+		if (!path.startsWith("/assets/")) throw new Error("Preview viewer bundle is unavailable");
+		if (!previewBundles.has(path)) {
+			previewBundles.set(path, loadScript(path).catch(error => {
+				previewBundles.delete(path);
+				throw error;
+			}));
+		}
+		return previewBundles.get(path);
+	}
+
 	async function prepare() {
 		// Desk already loaded the form bundle and its sidebar extensions.
 		await Promise.all([
@@ -1526,7 +1540,7 @@
 					try {
 						const [response] = await Promise.all([
 							fetch(props.file.url, { signal: request.signal, mode: "same-origin", redirect: "error" }),
-							frappe.require(props.file.bundle),
+							loadPreviewBundle(props.file.bundle),
 						]);
 						if (!response.ok) throw new Error("Preview unavailable");
 						const blob = await response.blob();

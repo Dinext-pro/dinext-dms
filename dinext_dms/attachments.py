@@ -29,7 +29,6 @@ from dinext_dms.attachment_sources import (
 )
 from dinext_dms.identity import fingerprint
 from dinext_dms.ingestion import ingest, validate_upload
-from dinext_dms.preview_handlers import allowed_upload_extensions
 from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
 from dinext_dms.models import (
     AttachmentCandidate,
@@ -44,6 +43,7 @@ from dinext_dms.models import (
     RegisterAttachmentsResponse,
     RegisteredAttachment,
 )
+from dinext_dms.preview_handlers import allowed_upload_extensions
 from dinext_dms.revisions import is_published_revision, submit_revision
 from dinext_dms.target_records import target_creation, target_meta
 

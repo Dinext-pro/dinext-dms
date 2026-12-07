@@ -43,6 +43,10 @@ def drawing_dxf(*, sheets=True, binary=False):
                 layout.add_line((x, y - 58), (x, y + 58), dxfattribs={"color": 8})
                 layout.add_text("DIA 10", dxfattribs={"insert": (x + 42, y + 14), "height": 5})
 
+    return dxf_bytes(drawing, binary=binary)
+
+
+def dxf_bytes(drawing, *, binary=False):
     if binary:
         output = BytesIO()
         drawing.write(output, fmt="bin")

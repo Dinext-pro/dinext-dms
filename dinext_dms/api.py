@@ -14,7 +14,6 @@ from dinext_dms import approvals, catalog, thumbnails
 from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision
 from dinext_dms.ingestion import ingest as store_revision
-from dinext_dms.preview_handlers import handler_for
 from dinext_dms.models import (
     IngestRevisionFormInput,
     LinkDocumentFormInput,
@@ -25,8 +24,8 @@ from dinext_dms.models import (
     SubmitRevisionFormInput,
     UnlinkDocumentFormInput,
 )
+from dinext_dms.preview_handlers import handler_for
 from dinext_dms.processing import enqueue_processing
-from dinext_dms.storage import read_blob, version_for
 from dinext_dms.revisions import (
     allow_revision_write,
     assert_working,
@@ -34,6 +33,7 @@ from dinext_dms.revisions import (
     read_original,
     submit_revision as publish_draft,
 )
+from dinext_dms.storage import read_blob, version_for
 
 
 @frappe.whitelist(methods=["GET"])

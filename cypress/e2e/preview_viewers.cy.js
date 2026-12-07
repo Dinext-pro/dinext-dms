@@ -94,4 +94,16 @@ describe("DXF and GLB previews in the DMS console", () => {
 		cy.wrap(null).should(() => expect(signal.aborted).to.equal(true));
 		waitForModel().should("have.attr", "alt", "support-bracket-working.glb");
 	});
+
+	it("keeps original download available when the viewer bundle fails", () => {
+		const { model } = Cypress.env("dmsPilotViewers");
+		cy.intercept({ method: "GET", pathname: /\/dinext-dms-glb\.bundle\.[^/]+\.js$/ },
+			{ forceNetworkError: true }).as("missingViewerBundle");
+		open({ document: model.document, revision: model.revision });
+		cy.wait("@missingViewerBundle");
+		cy.get(preview).should("have.attr", "aria-busy", "false");
+		cy.get(preview + ' [role="status"]').should("be.visible");
+		cy.get(sidebar + ' a[href*="representation=original"]').should("exist");
+		cy.get("body").find("#freeze").should("not.be.visible");
+	});
 });

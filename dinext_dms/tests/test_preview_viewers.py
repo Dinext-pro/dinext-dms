@@ -1,6 +1,7 @@
 from subprocess import TimeoutExpired
 from unittest.mock import patch
 
+import ezdxf
 import frappe
 import pypdfium2
 from frappe.tests.utils import FrappeTestCase
@@ -9,9 +10,9 @@ from dinext_dms import api, console, processing
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest, validate_upload
 from dinext_dms.revisions import register_archive
-from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
-from dinext_dms.tests.preview_samples import drawing_dxf, model_glb, pack_glb
 from dinext_dms.storage import remove_blob, version_for
+from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
+from dinext_dms.tests.preview_samples import drawing_dxf, dxf_bytes, model_glb, pack_glb
 
 
 def third_party():
@@ -80,6 +81,33 @@ class TestPreviewViewers(FrappeTestCase):
         _, data = processing._process_original("model.dxf", content)
         with pypdfium2.PdfDocument(data) as pdf:
             self.assertEqual(len(pdf), 1)
+
+    def test_uses_model_space_if_the_sheet_contains_only_nonprinting_objects(self):
+        drawing = ezdxf.new("R2010")
+        drawing.modelspace().add_circle((10, 10), 8)
+        drawing.layers.new("nonprinting", dxfattribs={"plot": 0})
+        sheet = drawing.layout()
+        sheet.page_setup(size=(210, 297))
+        sheet.add_line((20, 20), (80, 60), dxfattribs={"layer": "nonprinting"})
+        _, data = processing._process_original("model.dxf", dxf_bytes(drawing))
+        with pypdfium2.PdfDocument(data) as pdf:
+            self.assertEqual(len(pdf), 1)
+            self.assertGreater(pdf[0].get_width(), pdf[0].get_height())
+
+    def test_honors_plot_rotation(self):
+        drawing = ezdxf.new("R2010")
+        sheet = drawing.layout()
+        sheet.page_setup(size=(210, 297), rotation=1)
+        sheet.add_line((20, 20), (80, 60))
+        _, data = processing._process_original("rotated.dxf", dxf_bytes(drawing))
+        with pypdfium2.PdfDocument(data) as pdf:
+            self.assertGreater(pdf[0].get_width(), pdf[0].get_height())
+
+    def test_converts_a_text_dxf_with_a_unicode_bom(self):
+        content = b"\xef\xbb\xbf" + drawing_dxf(sheets=False)
+        self.assertEqual(validate_upload("model.dxf", content), "model.dxf")
+        _, data = processing._process_original("model.dxf", content)
+        self.assertTrue(data.startswith(b"%PDF-"))
 
     def test_retries_a_failed_dxf_preview_without_changing_the_original(self):
         frappe.set_user("Administrator")

@@ -1,4 +1,7 @@
-import "@google/model-viewer";
+import { ModelViewerElement } from "@google/model-viewer";
+
+// Every rendered revision has its own temporary Blob URL.
+ModelViewerElement.modelCacheSize = 0;
 
 async function mountGLB({ container, file, filename, signal }) {
 	if (file.type !== "model/gltf-binary") throw new Error("Unexpected GLB response type");
