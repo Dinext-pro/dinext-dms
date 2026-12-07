@@ -300,6 +300,7 @@ def seed_primary_context_access():
             primary_doctype="Project", primary_name=project,
         )
         submit_revision(revision.name, frappe.generate_hash(length=24))
+        set_workflow_request(revision, c.ACK_REQUESTED)
     finally:
         frappe.set_user(previous)
     return {
@@ -396,7 +397,7 @@ def seed_revision_workflow_scenarios(password=None):
     for user in (REVIEWER_1, REVIEWER_2):
         frappe.share.add("Project", project, user, read=1)
 
-    def draft(prefix, document=None):
+    def draft(prefix, document=None, *, acknowledgment=False):
         frappe.set_user(AUTHOR)
         result = ingest(
             title=f"DMS workflow {prefix} {run}",
@@ -410,6 +411,8 @@ def seed_revision_workflow_scenarios(password=None):
             primary_doctype=None if document else "Project",
             primary_name=None if document else project,
         )
+        if acknowledgment:
+            set_workflow_request(result, c.ACK_REQUESTED)
         return start_review(result.name, frappe.generate_hash(length=25))
 
     def approve(revision):
@@ -435,13 +438,14 @@ def seed_revision_workflow_scenarios(password=None):
             primary_doctype="Project",
             primary_name=project,
         )
+        set_workflow_request(direct, c.ACK_REQUESTED)
         first = draft("ack-v1")
         approve(first)
         second = draft("ack-v2", first.document)
         approve(second)
-        acknowledged = draft("ack-superseded")
+        acknowledged = draft("ack-superseded", acknowledgment=True)
         approve(acknowledged)
-        successor = draft("ack-successor", acknowledged.document)
+        successor = draft("ack-successor", acknowledged.document, acknowledgment=True)
         delegate_first = draft("delegate")
         approve(delegate_first)
         delegate = draft("delegate-v2", delegate_first.document)

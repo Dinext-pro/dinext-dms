@@ -35,14 +35,16 @@ class TestRevisionLifecycle(TestCase):
             self.assertEqual(original.call_count, 2)
 
     def test_route_error_keeps_both_actions_disabled(self):
-        record = frappe._dict(docstatus=0, workflow_state=c.DRAFT)
+        parent = frappe._dict(name="document", **{c.WORKING: "revision"})
+        record = frappe._dict(name="revision", document=parent.name, docstatus=0, workflow_state=c.DRAFT)
         with (
             patch.object(approvals, "document_allowed", return_value=True),
             patch.object(frappe, "session", frappe._dict(user="author@example.test")),
-            patch.object(approvals, "approval_route", side_effect=frappe.ValidationError("Broken condition")),
+            patch.object(approvals, "approval_route", side_effect=frappe.ValidationError("Broken condition")) as route,
             patch.object(frappe, "clear_last_message"),
         ):
-            actions = approvals.draft_lifecycle_actions(Mock(), record)
+            actions = approvals.draft_lifecycle_actions(parent, record)
+        route.assert_called_once_with(parent, record, validate=True)
         self.assertFalse(actions["can_submit"])
         self.assertFalse(actions["can_request_review"])
         self.assertEqual(actions["routing_error"], "Broken condition")

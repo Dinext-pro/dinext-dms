@@ -246,6 +246,9 @@ Managed File Versions,Управляемые версии файла
 Managed File Name,Имя управляемого файла
 Managed File SHA-256,SHA-256 управляемого файла
 Original Identifier,Идентификатор оригинала
+File Version Row,Запись версии файла
+Metadata Snapshot,Снимок метаданных
+Content Fingerprint,Хеш содержимого
 Preview SHA-256,SHA-256 предпросмотра
 Processing Lease,Идентификатор обработки
 Processing Started At,Начало обработки

@@ -593,6 +593,9 @@ class TestDocumentUseCases(FrappeTestCase):
         frappe.db.set_value("Workflow Document State", {"parent": legacy}, {"update_field": "", "update_value": ""})
         frappe.clear_document_cache("Workflow", legacy)
         first = self.make_revision(category=category, controlled=True)
+        set_workflow_request(first, c.REVIEW_REQUESTED)
+        # A route already started under the legacy lifecycle had no publication marker.
+        frappe.db.set_value(c.REVISION, first.name, "publication_status", None)
         with patch("dinext_dms.approvals._require_route"):
             start_review(first.name, self.request_id())
         self.assertTrue(frappe.db.exists("Workflow Task", {"reference_name": first.name, "workflow": legacy}))

@@ -19,6 +19,7 @@ from dinext_dms.access import check_target, document_allowed
 from dinext_dms.ingestion import ingest, resolve_destination
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed, seed_attachment_project, seed_primary_access_category,
+    set_workflow_request,
 )
 
 
@@ -271,6 +272,7 @@ class TestPrimaryContextAccess(FrappeTestCase):
         category = seed_primary_access_category()
         revision = self._revision(category=category)
         self._set_independent_access(True)
+        set_workflow_request(revision, c.ACK_REQUESTED)
 
         started = apply_workflow({"doctype": c.REVISION, "name": revision.name}, c.ACK_START, request_id=self.token())
         self.assertTrue(started["transitioned"])
