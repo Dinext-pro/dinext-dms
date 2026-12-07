@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+
 def convert(content: bytes) -> bytes:
     from dinext_dms.storage import MAX_PREVIEW_SIZE
 

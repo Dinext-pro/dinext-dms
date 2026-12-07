@@ -119,7 +119,9 @@ def seed_preview_viewer_fixtures():
 
     seed(with_workflow=False)
     token = frappe.generate_hash(length=10)
-    project = seed_attachment_project(f"DMS-LOCAL-DEMO DXF and GLB {token}")
+    legacy_actions = "frappe.workflow.doctype.workflow_action.workflow_action.create_workflow_actions_for_roles"
+    with patch(legacy_actions):
+        project = seed_attachment_project(f"DMS-LOCAL-DEMO DXF and GLB {token}", unique_name=True)
     scope = {
         "company": COMPANY, "category": ARCHIVE_CATEGORY, "primary_doctype": "Project", "primary_name": project,
     }
