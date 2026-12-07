@@ -167,12 +167,21 @@ def display_state(revision):
     return publication or revision.workflow_state
 
 
+def update_draft_requests(revision, requests):
+    revision.update(requests)
+    if c.REVIEW_REQUESTED in requests:
+        revision.publication_status = c.RELEASE_IN_REVIEW if revision.review_requested else None
+
+
 def can_discard_revision(revision):
     if revision.docstatus or (revision.review_requested and revision.sealed_at):
         return False
     if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
         return bool(revision.sealed_at)
-    return not revision.get("publication_status") and revision.workflow_state == c.DRAFT and not revision.sealed_at
+    return (
+        revision.get("publication_status") in (None, "", c.RELEASE_IN_REVIEW)
+        and revision.workflow_state == c.DRAFT and not revision.sealed_at
+    )
 
 
 def is_published_revision(revision):

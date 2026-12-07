@@ -63,6 +63,16 @@ class TestWorkflowRequests(FrappeTestCase):
         self.assertFalse(frappe.db.exists("Workflow Task", {"workflow_process": context["process_id"], "status": "Working"}))
         self.assertFalse(self._fields(draft)["workflow_diagram_available"])
         self.assertTrue(console.get_document(draft.document)["working"]["can_submit"])
+        with self.assertRaisesRegex(frappe.ValidationError, "Save the review request"):
+            api.request_review(draft.name, frappe.generate_hash(length=20), expected_workflow=context["workflow"])
+
+    def test_submit_stays_available_when_saved_review_has_no_route(self):
+        draft = self._draft(ARCHIVE_CATEGORY)
+        self._edit(draft, {c.REVIEW_REQUESTED: 1})
+        self.assertFalse(self._context(draft)["process_id"])
+        self.assertTrue(console.get_document(draft.document)["working"]["can_submit"])
+        api.submit_revision(draft.name, frappe.generate_hash(length=20))
+        self.assertEqual(draft.reload().docstatus, 1)
 
     def test_request_permissions_and_stale_start(self):
         draft = self._draft()

@@ -754,7 +754,9 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
     from document_management.frappe_document_management.utils.document_provider import provider_write
     from dinext_dms.approver_selection import sync_draft
     from dinext_dms.ingestion import _plain_text, ingest
-    from dinext_dms.revisions import allow_revision_write, revision_fields, save_current_fields, write_snapshot
+    from dinext_dms.revisions import (
+        allow_revision_write, revision_fields, save_current_fields, update_draft_requests, write_snapshot,
+    )
     from dinext_dms.lifecycle import document_dates
 
     frappe.db.get_value("User", frappe.session.user, "name", for_update=True)
@@ -809,7 +811,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
             revision.title, revision.document_number = title, number
             write_snapshot(parent, revision, snapshot_values(proposed, old_values.keys() | revised.keys()))
         if revised or requests or identity_changed or c.APPROVAL_FIELDS.intersection(old_values):
-            revision.update(requests)
+            update_draft_requests(revision, requests)
             sync_draft(revision)
             with allow_revision_write(mode="draft"):
                 revision.save(ignore_permissions=True)

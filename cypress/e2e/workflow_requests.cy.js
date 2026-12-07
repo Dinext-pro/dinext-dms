@@ -111,4 +111,32 @@ describe("Workflow requests on the selected DMS revision", () => {
 		cy.get("#dms-console-revision option:checked").should("contain.text", "Pending Acknowledgment");
 		finishAsReviewer(acknowledgment, "Acknowledge Document Revision", "Acknowledgment Completed");
 	});
+
+	it("serializes starting a prepared review and clearing its request", () => {
+		const { race } = fixture();
+		open(race);
+		button("edit").click();
+		saveRequest("review_requested");
+		const url = "/api/method/dinext_dms.console.get_revision_fields";
+		const qs = { document: race.document, revision: race.revision };
+		cy.request({ url, qs }).its("body.message.stamp").then(stamp => {
+			cy.window().then(win => {
+				const command = (method, args) => win.frappe.call({ method, args, type: "POST", silent: true });
+				return Promise.allSettled([
+					command("dinext_dms.console.edit_document", {
+						...qs, changes: { review_requested: 0 }, expected: stamp,
+					}),
+					command("dinext_dms.api.request_review", {
+						revision: race.revision, operation_id: "race-" + Date.now(), comment: "Synthetic concurrent start",
+					}),
+				]);
+			}).then(([clear, start]) => {
+				expect([clear, start].filter(result => result.status === "fulfilled")).to.have.length(1);
+				cy.request({ url, qs }).its("body.message").then(fields => {
+					expect(Boolean(fields.values.review_requested)).to.equal(start.status === "fulfilled");
+					expect(fields.editable.includes("review_requested")).to.equal(clear.status === "fulfilled");
+				});
+			});
+		});
+	});
 });

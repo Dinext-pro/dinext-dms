@@ -744,9 +744,11 @@ def seed_workflow_request_cards():
     first = draft(role)
     second = draft(assigned)
     third = draft(acknowledgment)
+    race = draft(role)
     submit_revision(third.name, frappe.generate_hash(length=25))
     return {
         "role": {"document": first.document, "revision": first.name, "action": action},
+        "race": {"document": race.document, "revision": race.name},
         "assigned": {"document": second.document, "revision": second.name},
         "acknowledgment": {"document": third.document, "revision": third.name},
         "editor": AUTHOR,

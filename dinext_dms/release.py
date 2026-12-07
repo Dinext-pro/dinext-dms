@@ -46,7 +46,13 @@ def guard_release_fields(record, old, finalizing, mode):
     if (record.get("superseded_by") or "") != (previous.get("superseded_by") or ""):
         _deny_change()
     if (record.get("publication_status") or "") != (previous.get("publication_status") or ""):
-        if mode not in {"request", "confirm", "activate", "discard"}:
+        draft_request = (
+            mode == "draft" and old and not old.sealed_at and not record.sealed_at
+            and not old.docstatus and not record.docstatus and old.workflow_state == record.workflow_state == c.DRAFT
+            and record.has_value_changed(c.REVIEW_REQUESTED)
+            and (record.get("publication_status") or "") == (c.RELEASE_IN_REVIEW if record.review_requested else "")
+        )
+        if not draft_request and mode not in {"request", "confirm", "activate", "discard"}:
             _deny_change()
     if old and not old.sealed_at and record.sealed_at and mode:
         expected_date = sealed_date(record)

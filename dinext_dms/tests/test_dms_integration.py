@@ -167,6 +167,7 @@ class TestDocumentUseCases(FrappeTestCase):
         workflow.custom_activation_condition += " and doc.publication_status == 'In Review'"
         workflow.save()
         rev = self.make_revision(category=category, controlled=True, effective_date=add_days(getdate(), 1))
+        set_workflow_request(rev, c.REVIEW_REQUESTED)
         with self.assertRaises(approvals.ApprovalRouteChanged):
             api.submit_revision(rev.name, self.request_id())
         start_review(rev.name, self.request_id())
@@ -382,7 +383,7 @@ class TestDocumentUseCases(FrappeTestCase):
         self.assertEqual(frappe.db.get_value("Workflow Process", outstanding.workflow_process, "status"), "Cancelled")
         self.assertFalse(frappe.db.exists("Workflow Action", {"custom_workflow_task": outstanding.name, "status": "Open"}))
         self.assertEqual(frappe.db.get_value(c.DOCUMENT, first.document, c.EFFECTIVE), second.name)
-        self.assertEqual(second.reload().get(c.ACK_STATE), c.ACK_READY)
+        self.assertFalse(second.reload().get(c.ACK_STATE))
 
         frappe.set_user(REVIEWER_2)
         self.assertNotIn(first.name, [task.reference_name for task in get_personal_queue({"reference_doctype": c.REVISION})])

@@ -16,7 +16,7 @@ from dinext_dms.access import require_document, require_revision, target_company
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.processing import enqueue_processing
-from dinext_dms.revisions import allow_revision_write, read_original, snapshot
+from dinext_dms.revisions import allow_revision_write, read_original, snapshot, update_draft_requests
 from dinext_dms.storage import append_version
 from dinext_dms.target_records import target_creation
 
@@ -275,7 +275,7 @@ def ingest(
     frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)
     if requests[c.REVIEW_REQUESTED]:
         # The engine prepares the first round once the revision is the working edition.
-        revision.review_requested = requests[c.REVIEW_REQUESTED]
+        update_draft_requests(revision, {c.REVIEW_REQUESTED: requests[c.REVIEW_REQUESTED]})
         with allow_revision_write(mode="draft"):
             revision.save(ignore_permissions=True)
     enqueue_processing(parent.name, version.name)
