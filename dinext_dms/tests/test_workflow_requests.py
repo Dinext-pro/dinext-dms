@@ -144,6 +144,7 @@ class TestWorkflowRequests(FrappeTestCase):
 
     def test_submitted_fields_follow_document_allow_on_submit(self):
         from dinext_dms.lifecycle import set_document_dates
+        from dinext_dms.setup import _set_document_field_defaults
 
         draft = self._draft(ARCHIVE_CATEGORY)
         api.submit_revision(draft.name, frappe.generate_hash(length=20))
@@ -159,6 +160,7 @@ class TestWorkflowRequests(FrappeTestCase):
         frappe.set_user("Administrator")
         for fieldname in ("expiry_date", c.ACK_REQUESTED, "ocr_content"):
             make_property_setter(c.DOCUMENT, fieldname, "allow_on_submit", 0, "Check")
+        _set_document_field_defaults()
         frappe.set_user(AUTHOR)
         self.assertNotEqual(self._fields(draft)["stamp"], old)
         with self.assertRaises(frappe.TimestampMismatchError):
