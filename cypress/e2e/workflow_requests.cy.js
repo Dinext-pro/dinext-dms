@@ -4,7 +4,7 @@ const sidebar = ".managed-sidebar";
 const tab = sidebar + ' [role="tab"][data-fieldname="custom_dinext_approvers_tab"]';
 const section = sidebar + ' .form-section[data-fieldname="custom_dinext_approvers_section"]';
 const field = name => sidebar + ' .frappe-control[data-fieldname="' + name + '"]';
-const checkbox = name => cy.get(field(name)).find('input[type="checkbox"]');
+const checkbox = name => cy.get(field(name)).find('input[data-fieldname="' + name + '"][type="checkbox"]');
 const button = name => cy.get(sidebar + ' button[data-action="' + name + '"]');
 const fixture = () => Cypress.env("dmsWorkflowRequests");
 
@@ -14,7 +14,7 @@ function open(doc, user = fixture().editor) {
 		document: doc.document, revision: doc.revision,
 	}));
 	cy.get("#dms-console-revision").should("have.value", doc.revision);
-	cy.get(tab).should("have.text", "Workflow").click();
+	cy.get(tab).should($tab => expect($tab.text().trim()).to.equal("Workflow")).click();
 }
 
 function saveRequest(fieldname) {
@@ -34,7 +34,7 @@ function openHelp(revision) {
 		expect(response.body.message.routes).to.have.length(1);
 	});
 	cy.get(".dinext-workflow-diagram-dialog:visible .dinext-diagram-node").should("exist");
-	cy.get(".dinext-workflow-diagram-dialog:visible .modal-header .close").click();
+	cy.get(".dinext-workflow-diagram-dialog:visible .btn-modal-close").click();
 	cy.get(".dinext-workflow-diagram-dialog:visible").should("not.exist");
 }
 
@@ -50,7 +50,7 @@ describe("Workflow requests on the selected DMS revision", () => {
 	it("prepares role approval separately and uses the configured action and required comment", () => {
 		const { role } = fixture();
 		open(role);
-		cy.get(section).should("not.be.visible");
+		cy.get(section + ":visible").should("not.exist");
 		button("workflow-help").should("not.exist");
 		button("edit").click();
 		checkbox("review_requested").check();
@@ -101,7 +101,7 @@ describe("Workflow requests on the selected DMS revision", () => {
 		cy.get(sidebar + ' button[data-action="workflow-help"]').should("not.exist");
 		open(acknowledgment);
 		button("edit").click();
-		checkbox("review_requested").should("be.disabled");
+		cy.get(field("review_requested")).should("be.visible").find("input:enabled:visible").should("not.exist");
 		saveRequest("ack_requested");
 		cy.get("#dms-console-revision").should("have.value", acknowledgment.revision);
 		openHelp(acknowledgment.revision);

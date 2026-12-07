@@ -47,8 +47,7 @@ def guard_release_fields(record, old, finalizing, mode):
         _deny_change()
     if (record.get("publication_status") or "") != (previous.get("publication_status") or ""):
         draft_request = (
-            mode == "draft" and old and not old.sealed_at and not record.sealed_at
-            and not old.docstatus and not record.docstatus and old.workflow_state == record.workflow_state == c.DRAFT
+            mode == "draft" and old and revisions.is_unsealed_draft(old) and revisions.is_unsealed_draft(record)
             and record.has_value_changed(c.REVIEW_REQUESTED)
             and (record.get("publication_status") or "") == (c.RELEASE_IN_REVIEW if record.review_requested else "")
         )

@@ -26,7 +26,12 @@
 				field.only_select = 1;
 				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery });
 			}
-			if (!editing || !writable.has(df.fieldname)) field.read_only = 1;
+			if (editing && writable.has(df.fieldname)) {
+				// Frappe makes virtual fields read-only. This layout saves projected values through DMS.
+				field.is_virtual = 0;
+			} else {
+				field.read_only = 1;
+			}
 			if (withPreview && df.fieldname === "status") {
 				field.formatter = value => {
 					if (!value) return "";

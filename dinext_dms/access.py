@@ -388,7 +388,9 @@ def _revision_policy(revision, user, *, parent=None):
         return True
     if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
         return False
-    if revision.workflow_state == c.DRAFT and not revision.sealed_at:
+    from dinext_dms.revisions import is_unsealed_draft
+
+    if is_unsealed_draft(revision):
         if parent.get(c.WORKING) != revision.name or not document_allowed(parent, user, "register"):
             return False
         from dinext_dms.approvals import approval_route
@@ -451,6 +453,7 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
         # Authorize against the persisted source state; revision validation still checks the transition.
         from dinext_common.workflow_approval.scenarios.compat import is_authorized_finalization
         from dinext_dms.approvals import acknowledgment_actions, building_round_for
+        from dinext_dms.revisions import is_unsealed_draft
 
         source = doc if doc.is_new() else frappe.get_doc(c.REVISION, doc.name)
         parent = _revision_parent(source.document)
@@ -465,7 +468,7 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
             if not _revision_policy(source, user, parent=parent):
                 return False
             return (
-                (source.workflow_state == c.DRAFT and not source.sealed_at)
+                (parent.get(c.WORKING) == source.name and is_unsealed_draft(source))
                 or building_round_for(source.name)
                 or document_allowed(parent, user, "edit")
                 or document_allowed(parent, user, "approve")

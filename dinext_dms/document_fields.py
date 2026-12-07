@@ -407,9 +407,10 @@ def _withdrawn(revision):
 
 
 def can_change_revision(parent, revision):
+    from dinext_dms.revisions import is_unsealed_draft
+
     return bool(
-        not revision.sealed_at and not revision.docstatus
-        and revision.workflow_state == c.DRAFT and parent.get(c.WORKING) == revision.name
+        is_unsealed_draft(revision) and parent.get(c.WORKING) == revision.name
         or _can_start_working_revision(parent, revision)
     )
 

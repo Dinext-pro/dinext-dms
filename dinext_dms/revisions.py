@@ -167,10 +167,19 @@ def display_state(revision):
     return publication or revision.workflow_state
 
 
+def is_unsealed_draft(revision):
+    return (
+        not revision.docstatus and not revision.sealed_at and not revision.get("approval_outcome")
+        and revision.get("publication_status") in (None, "", c.RELEASE_IN_REVIEW)
+    )
+
+
 def update_draft_requests(revision, requests):
     revision.update(requests)
     if c.REVIEW_REQUESTED in requests:
         revision.publication_status = c.RELEASE_IN_REVIEW if revision.review_requested else None
+        if not revision.review_requested:
+            revision.workflow_state = c.DRAFT
 
 
 def can_discard_revision(revision):
@@ -178,10 +187,7 @@ def can_discard_revision(revision):
         return False
     if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
         return bool(revision.sealed_at)
-    return (
-        revision.get("publication_status") in (None, "", c.RELEASE_IN_REVIEW)
-        and revision.workflow_state == c.DRAFT and not revision.sealed_at
-    )
+    return is_unsealed_draft(revision)
 
 
 def is_published_revision(revision):
@@ -250,10 +256,8 @@ def validate_revision(revision):
         "source_attachment_key",
         c.ACK_STATE,
     )
-    if (
-        _WRITE.get() == "draft" and old.workflow_state == revision.workflow_state == c.DRAFT
-        and not old.sealed_at and not old.docstatus and not revision.docstatus
-    ):
+    draft_edit = _WRITE.get() == "draft" and is_unsealed_draft(old) and is_unsealed_draft(revision)
+    if draft_edit:
         approver_selection.sync_draft(revision)
         protected = tuple(field for field in protected if field not in {
             "title", "document_number", "metadata_snapshot", "content_fingerprint",
@@ -282,7 +286,7 @@ def validate_revision(revision):
             else:
                 revision.publication_status = c.WITHDRAWN if revision.approval_outcome == c.WITHDRAWN else None
         return
-    if _WRITE.get() in {"activate", "confirm", "discard"} or (
+    if draft_edit or _WRITE.get() in {"activate", "confirm", "discard"} or (
         _WRITE.get() == "request" and revision.publication_status == c.RELEASE_IN_REVIEW
     ):
         return
@@ -339,7 +343,7 @@ def prepare_direct_submit(parent, record):
 
     require_revision(record, parent=parent)
     assert_working(parent, record)
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at:
+    if not is_unsealed_draft(record):
         frappe.throw(_("Only a working draft can be submitted."))
     record.check_permission("write")
     record.check_permission("submit")
@@ -392,7 +396,7 @@ def standard_submit(revision):
         yield
         return
     prepare_direct_submit(parent, source)
-    if revision.workflow_state not in {c.DRAFT, c.SUBMITTED} or any(
+    if revision.workflow_state not in {source.workflow_state, c.SUBMITTED} or any(
         revision.get(field) != source.get(field)
         for field in (*c.WORKFLOW_REQUEST_FIELDS, "sealed_at", "review_key", "register_key",
                       "approval_outcome", "publication_status", "effective_date", "superseded_by")

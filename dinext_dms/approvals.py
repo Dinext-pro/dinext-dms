@@ -22,6 +22,7 @@ from dinext_dms.revisions import (
     require_workflow_editor,
     can_edit_current_fields,
     is_published_revision,
+    is_unsealed_draft,
     verify_snapshot,
 )
 
@@ -102,10 +103,7 @@ class _ReviewWithoutApprovers(Exception):
 
 
 def editable_requests(parent, record):
-    if (
-        parent.get(c.WORKING) == record.name and not record.docstatus and not record.sealed_at
-        and record.workflow_state == c.DRAFT
-    ):
+    if parent.get(c.WORKING) == record.name and is_unsealed_draft(record):
         return set(c.WORKFLOW_REQUEST_FIELDS)
     if record.docstatus != 1 or not can_edit_current_fields(parent, record):
         return set()
@@ -130,7 +128,7 @@ def editable_requests(parent, record):
 
 def draft_lifecycle_actions(parent, record):
     actions = {"can_submit": False, "can_request_review": False, "review_workflow": None}
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at:
+    if parent.get(c.WORKING) != record.name or not is_unsealed_draft(record):
         return actions
     can_start = document_allowed(parent, frappe.session.user, "edit")
     try:
@@ -242,7 +240,7 @@ def _require_route(record, parent, route):
     probe = frappe.get_doc(record.as_dict())
     probe.review_requested = 0
     probe.publication_status = None
-    for state in {c.DRAFT, *(row.state for row in route.states if state_outcome(route, row.state))}:
+    for state in {c.DRAFT, route.states[0].state, *(row.state for row in route.states if state_outcome(route, row.state))}:
         probe.workflow_state = state
         if select_workflow(probe):
             frappe.throw(_("Revision routes must require the Review Requested flag."))
@@ -259,7 +257,7 @@ def request_review(revision, request_id, expected_workflow=None, transition_uuid
     if record.review_key == key:
         return record
     assert_working(parent, record)
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at:
+    if not is_unsealed_draft(record):
         frappe.throw(_("Only a working draft can be sent for review."))
     if not record.review_requested:
         frappe.throw(_("Save the review request before starting the workflow."))

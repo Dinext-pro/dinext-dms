@@ -23,6 +23,7 @@ class TestWorkflowRequests(FrappeTestCase):
         frappe.set_user("Administrator")
         frappe.db.rollback(save_point="workflow_requests")
         frappe.clear_cache(doctype=c.REVISION)
+        frappe.clear_document_cache("Workflow", "DMS Acceptance All")
 
     def _draft(self, category=CONTROLLED_CATEGORY, *, document=None, date=None):
         frappe.set_user(AUTHOR)
@@ -65,6 +66,35 @@ class TestWorkflowRequests(FrappeTestCase):
         self.assertTrue(console.get_document(draft.document)["working"]["can_submit"])
         with self.assertRaisesRegex(frappe.ValidationError, "Save the review request"):
             api.request_review(draft.name, frappe.generate_hash(length=20), expected_workflow=context["workflow"])
+
+    def test_configured_initial_state_keeps_the_prepared_revision_editable(self):
+        from dinext_dms.workflow_setup import _ensure_workflow_records
+
+        state = "DMS Draft Ready for Review"
+        _ensure_workflow_records((state,), ())
+        route = frappe.get_doc("Workflow", "DMS Acceptance All")
+        route.states[0].state = state
+        for transition in route.transitions:
+            if transition.state == c.DRAFT:
+                transition.state = state
+        route.save()
+
+        draft = self._draft()
+        self._edit(draft, {c.REVIEW_REQUESTED: 1})
+        self.assertEqual(draft.reload().workflow_state, state)
+        self.assertEqual(self._context(draft)["process_status"], "Prepared")
+        self.assertIn(c.REVIEW_REQUESTED, self._fields(draft)["editable"])
+        self.assertTrue(console.get_document(draft.document)["working"]["can_request_review"])
+
+        self._edit(draft, {c.REVIEW_REQUESTED: 0})
+        self.assertEqual(draft.reload().workflow_state, c.DRAFT)
+        self.assertFalse(self._context(draft)["process_id"])
+        self.assertTrue(console.get_document(draft.document)["working"]["can_submit"])
+
+        self._edit(draft, {c.REVIEW_REQUESTED: 1})
+        api.request_review(draft.name, frappe.generate_hash(length=20))
+        self.assertEqual(self._context(draft)["process_status"], "Running")
+        self.assertEqual(draft.reload().workflow_state, c.PENDING)
 
     def test_submit_stays_available_when_saved_review_has_no_route(self):
         draft = self._draft(ARCHIVE_CATEGORY)
