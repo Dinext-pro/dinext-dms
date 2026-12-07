@@ -118,25 +118,24 @@ export function searchDeskDocuments(query) {
 
 export const uploadModal = ".modal.show:visible:has(.file-uploader)";
 
-function readyUpload() {
+export function readyDeskDialog(selector) {
 	// The visible class is set before Bootstrap emits shown.bs.modal.
 	cy.window({ log: false }).should(win => {
 		const dialog = win.cur_dialog;
-		const ready = Boolean(dialog?.display && dialog.$wrapper.is(uploadModal));
-		expect(ready, "native Upload dialog finished opening").to.equal(true);
+		expect(Boolean(dialog?.display && dialog.$wrapper.is(selector)), "Desk dialog finished opening").to.equal(true);
 	});
-	return cy.get(uploadModal);
+	return cy.get(selector);
 }
 
 export function confirmUpload(label = "Upload") {
-	readyUpload().find(".file-preview-container > :first-child").should("be.visible");
+	readyDeskDialog(uploadModal).find(".file-preview-container > :first-child").should("be.visible");
 	cy.get(uploadModal).contains(".modal-footer button.btn-primary", label).click();
 	return cy.get(".modal:has(.file-uploader)").should("not.exist");
 }
 
 export function selectUploadFiles(files, { dragDrop = false, confirm = "Upload" } = {}) {
 	const source = dragDrop ? ".file-upload-area" : 'input[type="file"]';
-	readyUpload().find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
+	readyDeskDialog(uploadModal).find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
 	return confirmUpload(confirm);
 }
 

@@ -1,4 +1,4 @@
-import { loginDeskSession, selectDeskLink, visitDesk } from "../support/desk";
+import { loginDeskSession, readyDeskDialog, selectDeskLink, visitDesk } from "../support/desk";
 
 const sidebar = ".managed-sidebar";
 const tab = sidebar + ' [role="tab"][data-fieldname="custom_dinext_approvers_tab"]';
@@ -34,7 +34,7 @@ function openHelp(revision) {
 		expect(response.body.message.routes).to.have.length(1);
 	});
 	cy.get(".dinext-workflow-diagram-dialog:visible .dinext-diagram-node").should("exist");
-	cy.get(".dinext-workflow-diagram-dialog:visible .btn-modal-close").click();
+	readyDeskDialog(".dinext-workflow-diagram-dialog:visible").find(".btn-modal-close").click();
 	cy.get(".dinext-workflow-diagram-dialog:visible").should("not.exist");
 }
 
