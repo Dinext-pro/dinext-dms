@@ -74,8 +74,17 @@ describe("DXF and GLB previews in the DMS console", () => {
 		});
 		waitForModel().should($model => expect($model[0].getCameraOrbit().theta).not.to.equal(initial));
 		cy.get(preview + ' button[data-action="expand-preview"]').click();
-		waitForModel(".modal.show").should("be.visible");
+		waitForModel(".modal.show").should($model => expect($model[0].modelIsVisible).to.equal(true));
 		useTheme("dark");
+		let expanded;
+		waitForModel(".modal.show").then($model => {
+			expanded = $model[0].getCameraOrbit().theta;
+		});
+		waitForModel(".modal.show").shadow().find(".userInput").trigger("keydown", {
+			eventConstructor: "KeyboardEvent", key: "ArrowRight", bubbles: true, cancelable: true,
+		});
+		waitForModel(".modal.show").should($model => expect($model[0].getCameraOrbit().theta).not.to.equal(expanded));
+		cy.window().then(win => new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve))));
 		screenshot(".modal.show .modal-dialog", "dms-glb-expanded-dark");
 		cy.get(".modal.show .modal-header button[data-dismiss='modal']").click();
 		waitForModel();

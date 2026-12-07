@@ -1570,7 +1570,8 @@
 						},
 					});
 					dialog.$wrapper.attr("aria-busy", "false");
-					dialog.fields_dict.preview.$wrapper[0].append(host);
+					const target = dialog.fields_dict.preview.$wrapper[0];
+					dialog.$wrapper.one("shown.bs.modal", () => target.append(host));
 					dialog.show();
 				}
 
