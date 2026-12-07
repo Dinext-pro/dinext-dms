@@ -256,6 +256,11 @@ def main():
                     dmsProviders={"native": {"document": native["docname"], "title": native_title},
                                   "managed": rows[CONTROLLED_CATEGORY]})
         persist_manifest(path, data)
+    except Exception:
+        frappe.db.rollback()
+        # A failed metadata fixture can roll back its Server Script after Frappe cached the event map.
+        frappe.cache.delete_value("server_script_map")
+        raise
     finally:
         frappe.destroy()
 

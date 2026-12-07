@@ -693,7 +693,7 @@ def seed_workflow_request_cards():
     from dinext_dms.revisions import submit_revision
     from dinext_dms.workflow_setup import INDEPENDENT_ACKNOWLEDGMENT, _ensure_workflow_records
 
-    frappe.set_user("Administrator")
+    actor = frappe.session.user
     seed(with_workflow=False)
     run = frappe.generate_hash(length=10)
 
@@ -737,19 +737,21 @@ def seed_workflow_request_cards():
     if not any(row.role == c.ACKNOWLEDGER for row in reviewer.roles):
         reviewer.add_roles(c.ACKNOWLEDGER)
 
-    frappe.set_user(AUTHOR)
-
     def draft(category_name):
         return ingest(
             title=category_name, filename="workflow-card.txt", content=b"Synthetic Workflow card",
             operation_id=frappe.generate_hash(length=25), company=COMPANY, category=category_name,
         )
 
-    first = draft(role)
-    second = draft(assigned)
-    third = draft(acknowledgment)
-    race = draft(role)
-    submit_revision(third.name, frappe.generate_hash(length=25))
+    frappe.set_user(AUTHOR)
+    try:
+        first = draft(role)
+        second = draft(assigned)
+        third = draft(acknowledgment)
+        race = draft(role)
+        submit_revision(third.name, frappe.generate_hash(length=25))
+    finally:
+        frappe.set_user(actor)
     return {
         "role": {"document": first.document, "revision": first.name, "action": action},
         "race": {"document": race.document, "revision": race.name},
