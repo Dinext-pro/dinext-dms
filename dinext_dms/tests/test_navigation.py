@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -56,6 +58,9 @@ class TestNavigation(FrappeTestCase):
         from dinext_dms.workflow_setup import INDEPENDENT_ACKNOWLEDGMENT
 
         frappe.set_user("Administrator")
+        frappe.db.savepoint("dms_reconfiguration")
+        self.addCleanup(frappe.clear_cache)
+        self.addCleanup(frappe.db.rollback, save_point="dms_reconfiguration")
         frappe.db.set_value("Workspace", "Documents", "title", "Our library")
         workspace = frappe.get_doc("Workspace", SETTINGS_WORKSPACE)
         shortcut_labels = {row.label for row in workspace.shortcuts if row.link_to == ATTACHMENT_PAGE}
@@ -84,7 +89,13 @@ class TestNavigation(FrappeTestCase):
 
         for run in (1, 2):
             with self.subTest(run=run):
-                configure()
+                # Frappe's physical schema updates commit the surrounding transaction.
+                with (
+                    patch.object(frappe.db, "updatedb"),
+                    patch.object(frappe.db, "add_index"),
+                    patch.object(frappe.db, "commit", side_effect=AssertionError("Unexpected commit during reconfiguration")),
+                ):
+                    configure()
                 workspace.reload()
                 settings.reload()
                 self.assertEqual(frappe.db.get_value("Workspace", "Documents", "title"), "Our library")
