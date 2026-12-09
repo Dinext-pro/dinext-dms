@@ -286,6 +286,7 @@ def main():
         exits = seed_revision_exit_scenarios()
         originals = seed_original_preview_fixtures()
         frappe.set_user("Administrator")
+        viewers = seed_preview_viewer_fixtures()
         primary = seed_primary_context_access()
         frappe.set_user("Administrator")
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
@@ -299,7 +300,7 @@ def main():
         data["dmsWorkflowRequests"] = requests
         data["dmsRevisionExit"] = exits
         data["dmsOriginalPreviews"] = originals
-        data["dmsPilotViewers"] = seed_preview_viewer_fixtures()
+        data["dmsPilotViewers"] = viewers
         data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
