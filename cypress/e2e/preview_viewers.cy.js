@@ -142,8 +142,12 @@ describe("DXF and GLB previews in the DMS console", () => {
 		const { model } = Cypress.env("dmsPilotViewers");
 		cy.intercept({ method: "GET", pathname: /\/dinext-dms-glb\.bundle\.[^/]+\.js$/ },
 			{ forceNetworkError: true }).as("missingViewerBundle");
+		// A cached script never reaches the network intercept.
+		cy.then(() => Cypress.automation("remote:debugger:protocol", {
+			command: "Network.clearBrowserCache", params: {},
+		}));
 		open({ document: model.document, revision: model.revision });
-		cy.wait("@missingViewerBundle");
+		cy.wait("@missingViewerBundle").should("have.property", "error");
 		cy.get(preview).should("have.attr", "aria-busy", "false");
 		cy.get(preview + ' [role="status"]').should("be.visible");
 		cy.get(sidebar + ' a[href*="representation=original"]').should("exist");
