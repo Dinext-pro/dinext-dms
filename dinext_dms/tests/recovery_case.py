@@ -8,7 +8,7 @@ from dinext_common.workflow_approval.api import vote
 from dinext_dms import approvals, catalog, constants as c, release
 from dinext_dms.ingestion import ingest
 from dinext_dms.storage import write_blob
-from dinext_dms.tests.fixtures import start_review
+from dinext_dms.tests.fixtures import start_review, workflow_vote_actor
 from dinext_dms.tests.fixtures import AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1, REVIEWER_2, seed, seed_attachment_project
 from dinext_dms.versions import version_filters
 
@@ -58,14 +58,19 @@ def prepare(*, partial=True, scheduled=True):
     new = ingest(document=old.document, title=old.title, filename="amendment.txt", content=b"Future recovery copy",
                  operation_id=frappe.generate_hash(), field_values={c.EFFECTIVE_DATE: str(add_days(getdate(), 7))} if scheduled else {})
     start_review(new.name, frappe.generate_hash())
-    receipt = None
+    receipt = performer = None
     try:
         if partial:
-            _, receipt = cast(new.name, REVIEWER_1, represented=True)
+            frappe.set_user("Administrator")
+            with workflow_vote_actor(REVIEWER_1, "Administrator") as performer:
+                _, receipt = cast(new.name, REVIEWER_1, represented=performer != REVIEWER_1)
             assert frappe.db.exists("Workflow Request Receipt", receipt)
     finally:
         frappe.set_user("Administrator")
-    return {"document": old.document, "old": old.name, "new": new.name, "partial_receipt": receipt}
+    return {
+        "document": old.document, "old": old.name, "new": new.name,
+        "partial_receipt": receipt, "partial_performer": performer,
+    }
 
 
 def resume(case):
