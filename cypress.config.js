@@ -15,6 +15,12 @@ module.exports = {
 			}
 			const installedState = process.env.DINEXT_DMS_BROWSER_FIXTURE;
 			if (installedState) Object.assign(config.env, JSON.parse(readFileSync(installedState, "utf8")));
+			on("before:browser:launch", (browser, options) => {
+				if (browser.family === "chromium" && browser.name !== "electron" && browser.isHeadless) {
+					options.args.push("--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader");
+				}
+				return options;
+			});
 			const runFixture = (bench, script, args) => {
 				const fixture = join(__dirname, "dinext_dms", "tests", script);
 				execFileSync(join(bench, "env/bin/python"), [fixture, ...args], {

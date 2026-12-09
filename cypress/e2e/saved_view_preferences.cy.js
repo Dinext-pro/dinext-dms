@@ -50,10 +50,12 @@ function deleteView(name) {
 }
 
 function useDeskSession(user) {
+	// Unload Desk before switching sid so its requests cannot restore the old session.
+	cy.visit("/assets/frappe/js/frappe/ui/workspace_loading_skeleton.html", { log: false });
 	const sid = Cypress.env("dmsSessions")?.[user];
 	if (sid) {
 		cy.clearCookie("sid", { log: false });
-		cy.setCookie("sid", sid, { log: false });
+		cy.setCookie("sid", sid, { path: "/", hostOnly: true, httpOnly: true, log: false });
 	} else {
 		cy.request({
 			method: "POST", url: "/api/method/login", log: false,

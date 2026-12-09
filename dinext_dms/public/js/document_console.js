@@ -11,6 +11,20 @@
 		});
 	}
 
+	const previewBundles = new Map();
+
+	function loadPreviewBundle(name) {
+		const path = frappe.assets.bundled_asset(name);
+		if (!path.startsWith("/assets/")) throw new Error("Preview viewer bundle is unavailable");
+		if (!previewBundles.has(path)) {
+			previewBundles.set(path, loadScript(path).catch(error => {
+				previewBundles.delete(path);
+				throw error;
+			}));
+		}
+		return previewBundles.get(path);
+	}
+
 	async function prepare() {
 		// Desk already loaded the form bundle and its sidebar extensions.
 		await Promise.all([
@@ -1498,6 +1512,111 @@
 			},
 		};
 
+		const InteractivePreview = {
+			props: ["file", "filename"],
+			template: `
+				<div class="doc-preview dms-interactive-preview" :aria-busy="loading">
+					<div ref="frame" class="dms-viewer-frame"></div>
+					<p v-if="loading || failed" class="text-muted dms-no-preview dms-viewer-status" role="status">
+						{{ failed ? __("Interactive preview is unavailable.") : __("Loading preview...") }}
+					</p>
+					<button v-if="!loading && !failed" type="button" class="fullscreen-btn" data-action="expand-preview"
+						:title="__('Expand preview')" :aria-label="__('Expand preview')" @click="expand">
+						<i class="fa fa-expand" aria-hidden="true"></i>
+					</button>
+				</div>
+			`,
+			setup(props) {
+				const frame = ref(null);
+				const loading = ref(true);
+				const failed = ref(false);
+				let request, host, dialog, dispose, page;
+
+				function release() {
+					request?.abort();
+					request = null;
+					dialog?.hide();
+					dispose?.();
+					dispose = null;
+					host?.remove();
+					host = null;
+				}
+
+				function onPageHide(event) {
+					if (event.target === event.currentTarget) release();
+				}
+
+				function onPageShow(event) {
+					// Give the console's route handler a chance to replace the card first.
+					if (event.target === event.currentTarget) void Vue.nextTick(load);
+				}
+
+				async function load() {
+					if (request || !frame.value?.isConnected || !page.is(":visible")) return;
+					request = new AbortController();
+					const { signal } = request;
+					const container = document.createElement("div");
+					container.className = "dms-viewer-surface";
+					host = container;
+					frame.value.append(container);
+					loading.value = true;
+					failed.value = false;
+					try {
+						const [response] = await Promise.all([
+							fetch(props.file.url, { signal, mode: "same-origin", redirect: "error" }),
+							loadPreviewBundle(props.file.bundle),
+						]);
+						if (!response.ok) throw new Error("Preview unavailable");
+						const blob = await response.blob();
+						if (signal.aborted) return;
+						const viewer = frappe.document_management.preview_viewers?.[props.file.viewer];
+						if (typeof viewer !== "function") throw new Error("Preview viewer did not register");
+						const cleanup = await viewer({ container, file: blob, filename: props.filename, signal });
+						if (signal.aborted) cleanup?.();
+						else dispose = cleanup;
+					} catch {
+						if (!signal.aborted) failed.value = true;
+					} finally {
+						if (!signal.aborted) loading.value = false;
+					}
+				}
+
+				Vue.onMounted(() => {
+					// Desk keeps the Vue app mounted when it hides this page.
+					page = $(frame.value).closest(".page-container");
+					page.on("hide", onPageHide).on("show", onPageShow);
+					void load();
+				});
+
+				function expand() {
+					if (dialog || !request) return;
+					dialog = new frappe.ui.Dialog({
+						title: frappe.utils.escape_html(props.filename),
+						size: "extra-large",
+						// Bootstrap ignores hide() during the opening animation.
+						animate: false,
+						fields: [{ fieldname: "preview", fieldtype: "HTML" }],
+						onhide() {
+							if (request) frame.value.append(host);
+							const wrapper = dialog.$wrapper;
+							dialog = null;
+							wrapper.one("hidden.bs.modal", () => wrapper.remove());
+						},
+					});
+					dialog.$wrapper.attr("aria-busy", "false");
+					const target = dialog.fields_dict.preview.$wrapper[0];
+					dialog.$wrapper.one("shown.bs.modal", () => target.append(host));
+					dialog.show();
+				}
+
+				Vue.onBeforeUnmount(() => {
+					page?.off("hide", onPageHide).off("show", onPageShow);
+					release();
+				});
+				return { __, frame, loading, failed, expand };
+			},
+		};
+
 		const text = {
 			semantic: __("Semantic Search"),
 			chat: __("Chat with Documents"),
@@ -1753,7 +1872,7 @@
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {
-					components: { OriginalPreview },
+					components: { OriginalPreview, InteractivePreview },
 					template: `
 						<div ref="anchor" class="managed-revision" v-show="!headerTarget || !document.document_file">
 							<Teleport :to="headerTarget" :disabled="!headerTarget">
@@ -1807,7 +1926,12 @@
 							<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ __("Loading...") }}
 						</p>
 						<template v-else-if="activeTab === 'dms_preview' && !document.document_file">
-							<OriginalPreview v-if="currentRevision?.filename" :key="currentRevision.name"
+							<InteractivePreview v-if="currentRevision?.inline_preview?.viewer" :key="currentRevision.name"
+								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
+							<p v-else-if="currentRevision?.prepares_preview" class="text-muted dms-no-preview" role="status"
+								:data-preview-status="currentRevision.preview_status">{{ currentRevision.preview_status === "Failed"
+									? __("The PDF preview could not be prepared.") : __("Preparing PDF preview...") }}</p>
+							<OriginalPreview v-else-if="currentRevision?.filename" :key="currentRevision.name"
 								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
 							<p v-else class="text-muted dms-no-preview">{{ text.noPreview }}</p>
 						</template>

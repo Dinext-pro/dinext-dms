@@ -1,6 +1,10 @@
 """Synthetic records for the local DMS acceptance site."""
 
+from contextlib import contextmanager
+
 import frappe
+from dinext_common.workflow_approval import acting
+from frappe.utils import getdate
 from frappe.utils.password import update_password
 
 from dinext_dms import constants as c
@@ -50,6 +54,28 @@ def start_review(revision, request_id, expected_workflow=None, **options):
 
     set_workflow_request(revision, c.REVIEW_REQUESTED)
     return request_review(revision, request_id, expected_workflow, **options)
+
+
+@contextmanager
+def workflow_vote_actor(approver, deputy):
+    """Grant a synthetic deputy permission for the duration of a vote."""
+    if "dinext_deputies" not in frappe.get_installed_apps():
+        # Older Common supports synthetic switched sessions without Deputies.
+        yield approver if hasattr(acting, "require_active_deputy") else deputy
+        return
+
+    today = getdate()
+    grant = frappe.get_doc(
+        doctype="User Delegate",
+        delegator=approver,
+        delegate=deputy,
+        from_date=today,
+        to_date=today,
+    ).insert()
+    try:
+        yield deputy
+    finally:
+        frappe.db.delete(grant.doctype, {"name": grant.name})
 
 
 def employee_gender():

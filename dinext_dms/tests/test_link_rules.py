@@ -8,7 +8,7 @@ from dinext_dms.access import check_target
 from dinext_dms.ingestion import ingest
 from dinext_dms.link_permissions import search_link
 from dinext_dms.target_picker import search_records, search_types
-from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
+from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed, seed_attachment_project
 
 
 class TestLinkRules(FrappeTestCase):
@@ -127,12 +127,9 @@ class TestLinkRules(FrappeTestCase):
             self.assertEqual(target_company(target), COMPANY)
 
         with custom_metadata("Note", [field("custom_project", "Project")]):
-            project = frappe.get_doc({
-                "doctype": "Project", "project_name": "DMS synthetic mapping " + frappe.generate_hash(length=9),
-                "company": COMPANY,
-            }).insert()
+            project = seed_attachment_project("DMS synthetic mapping " + frappe.generate_hash(length=9))
             target = frappe.get_doc("Note", self.target.name)
-            target.custom_project = project.name
+            target.custom_project = project
             rule.company_field_path = "custom_project.company"
             link_rules.validate_settings(self.settings)
             self.assertEqual(target_company(target), COMPANY)

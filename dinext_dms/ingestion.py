@@ -15,12 +15,12 @@ from dinext_dms import constants as c
 from dinext_dms.access import require_document, require_revision, target_company, visible_primary_context
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.link_rules import check_link_target
+from dinext_dms.preview_handlers import BUILTIN_EXTENSIONS, handler_for
 from dinext_dms.processing import enqueue_processing
 from dinext_dms.revisions import allow_revision_write, read_original, snapshot, update_draft_requests
 from dinext_dms.storage import append_version
 from dinext_dms.target_records import target_creation
 
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
 _SIGNATURES = {
     ".pdf": (b"%PDF-",),
     ".png": (b"\x89PNG\r\n\x1a\n",),
@@ -41,16 +41,19 @@ def validated_operation(operation, request_id):
 def validate_upload(filename, content):
     filename = PurePath(str(filename or "").replace("\\", "/")).name.strip()
     extension = PurePath(filename).suffix.lower()
+    handler = handler_for(extension)
     if (
         not filename
         or len(filename) > 180
         or any(ord(char) < 32 for char in filename)
-        or extension not in ALLOWED_EXTENSIONS
+        or (extension not in BUILTIN_EXTENSIONS and handler is None)
     ):
-        frappe.throw(_("Upload a PDF, Office document, image or plain text file."))
+        frappe.throw(_("Choose one of the supported file formats."))
     limit = get_max_file_size()
     if not content or len(content) > limit:
         frappe.throw(_("The original must be between 1 byte and {0} bytes.").format(limit))
+    if handler:
+        handler.validate(content)
     if extension in _SIGNATURES and not content.startswith(_SIGNATURES[extension]):
         frappe.throw(_("The content does not match the file extension."))
     if extension in _OFFICE_ROOT:

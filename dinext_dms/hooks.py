@@ -142,6 +142,11 @@ page_js = {
     "document-chat": "public/js/document_chat.js",
 }
 
+dinext_dms_preview_handlers = [
+    "dinext_dms.preview_handlers.dxf_handler",
+    "dinext_dms.preview_handlers.glb_handler",
+]
+
 dinext_settings_workspace_children = ["Document Management"]
 app_include_js = [
     "/assets/dinext_dms/js/document_navigation.js",

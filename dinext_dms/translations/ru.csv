@@ -1044,3 +1044,12 @@ Allow DMS Access Without Primary Record Read,Разрешить доступ к 
 Review Requested,Запросить согласование
 Request Acknowledgment,Запросить ознакомление
 Save the review request before starting the workflow.,Сохраните запрос согласования перед запуском маршрута.
+Choose one of the supported file formats.,Выберите один из поддерживаемых форматов.
+The file is not a valid DXF drawing.,Файл не является корректным чертежом DXF.
+The file is not a valid GLB 2.0 model.,Файл не является корректной моделью GLB 2.0.
+"Use a GLB with embedded resources and standard, uncompressed geometry and textures.","Используйте GLB со встроенными ресурсами, геометрией и текстурами без дополнительного сжатия."
+Interactive preview is unavailable.,Интерактивный предпросмотр недоступен.
+Loading preview...,Загружается предпросмотр…
+Expand preview,Развернуть предпросмотр
+The PDF preview could not be prepared.,Подготовить PDF для предпросмотра не удалось.
+Preparing PDF preview...,Готовится PDF для предпросмотра…

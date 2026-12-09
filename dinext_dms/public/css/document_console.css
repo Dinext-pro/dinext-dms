@@ -708,6 +708,39 @@
 	padding: var(--padding-md);
 }
 
+.dms-interactive-preview {
+	position: relative;
+}
+
+.dms-viewer-frame,
+.dms-viewer-surface {
+	min-width: 0;
+	width: 100%;
+}
+
+.dms-viewer-surface {
+	min-height: 320px;
+	background: var(--control-bg);
+}
+
+.dms-viewer-surface model-viewer {
+	display: block;
+	width: 100%;
+	height: clamp(320px, 50vh, 600px);
+}
+
+.modal .dms-viewer-surface model-viewer {
+	height: clamp(340px, 70vh, 800px);
+}
+
+.dms-interactive-preview .dms-viewer-status {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	margin: 0;
+}
+
 .managed-sidebar [data-fieldname="ocr_content"] .control-value {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;

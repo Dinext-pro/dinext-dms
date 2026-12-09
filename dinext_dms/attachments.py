@@ -28,7 +28,7 @@ from dinext_dms.attachment_sources import (
     source_key,
 )
 from dinext_dms.identity import fingerprint
-from dinext_dms.ingestion import ALLOWED_EXTENSIONS, ingest, validate_upload
+from dinext_dms.ingestion import ingest, validate_upload
 from dinext_dms.link_rules import can_link_target, link_doctypes_allowed
 from dinext_dms.models import (
     AttachmentCandidate,
@@ -43,19 +43,23 @@ from dinext_dms.models import (
     RegisterAttachmentsResponse,
     RegisteredAttachment,
 )
+from dinext_dms.preview_handlers import allowed_upload_extensions
 from dinext_dms.revisions import is_published_revision, submit_revision
 from dinext_dms.target_records import target_creation, target_meta
 
 _PAGE_SIZE = 25
 _BATCH_LIMIT = 25
 _SCAN_SIZE = 100
-_FORMATS = sorted(extension[1:] for extension in ALLOWED_EXTENSIONS)
 _BASE_FILTERS = {"search", "record", "from_date", "to_date", "format"}
 _LINK_FILTERS = {"project": "Project", "company": "Company", "customer": "Customer", "supplier": "Supplier"}
 
 
 class AttachmentError(frappe.ValidationError):
     pass
+
+
+def _formats():
+    return {extension[1:] for extension in allowed_upload_extensions()}
 
 
 def _require_registrar():
@@ -92,7 +96,7 @@ def options(source_doctype=None) -> AttachmentOptionsResponse:
         "extra_filters": _source_filters(source_doctype) if source_doctype else [],
         "companies": available["companies"],
         "categories": [row["name"] for row in available["categories"]],
-        "formats": _FORMATS,
+        "formats": sorted(_formats()),
         "batch_limit": _BATCH_LIMIT,
     }
 
@@ -128,7 +132,7 @@ def _attachment_query(doctype, filters, extra):
         escaped = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         query = query.where(file.file_name.like(f"%{escaped}%"))
     if extension := filters.get("format"):
-        if extension not in _FORMATS:
+        if extension not in _formats():
             raise frappe.ValidationError(_("Choose an available file format."))
         query = query.where(Lower(file.file_name).like(f"%.{extension}"))
     try:
@@ -227,6 +231,7 @@ def candidates(source_doctype, filters=None, start=0) -> AttachmentCandidatesRes
 
     user = frappe.session.user
     items: list[AttachmentCandidate] = []
+    formats = _formats()
     scanned = 0
     visible = 0
     while names := query.offset(scanned).limit(_SCAN_SIZE).run(pluck=True):
@@ -243,7 +248,7 @@ def candidates(source_doctype, filters=None, start=0) -> AttachmentCandidatesRes
 
             fmt = PurePath(file.file_name).suffix.lower()[1:]
             mapping = find_registration(file)
-            supported = fmt in _FORMATS and (file.file_size is None or 0 < file.file_size <= get_max_file_size())
+            supported = fmt in formats and (file.file_size is None or 0 < file.file_size <= get_max_file_size())
             items.append(
                 {
                     "file": name,

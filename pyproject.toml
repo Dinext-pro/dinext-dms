@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 authors = [{ name = "Dinext" }]
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
-dependencies = ["httpx>=0.28,<1", "pypdfium2>=4.30,<6"]
+dependencies = ["ezdxf>=1.4.5,<2", "httpx>=0.28,<1", "matplotlib>=3.8,<4", "pypdfium2>=4.30,<6"]
 
 [build-system]
 requires = ["hatchling"]

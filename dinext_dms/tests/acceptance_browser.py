@@ -17,6 +17,7 @@ from dinext_dms import approvals, constants as c
 from dinext_dms.catalog import unlink
 from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
+from dinext_dms.processing import process_version
 from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
@@ -113,6 +114,49 @@ def seed_original_preview_fixtures():
     }
 
 
+def seed_preview_viewer_fixtures():
+    from dinext_dms.tests.preview_samples import drawing_dxf, model_glb
+
+    seed(with_workflow=False)
+    token = frappe.generate_hash(length=10)
+    legacy_actions = "frappe.workflow.doctype.workflow_action.workflow_action.create_workflow_actions_for_roles"
+    with patch(legacy_actions):
+        project = seed_attachment_project(f"DMS-LOCAL-DEMO DXF and GLB {token}", unique_name=True)
+    scope = {
+        "company": COMPANY, "category": ARCHIVE_CATEGORY, "primary_doctype": "Project", "primary_name": project,
+    }
+    previous = frappe.session.user
+
+    def archive(title, filename, content):
+        revision = ingest(title=f"DMS {token} {title}", filename=filename, content=content,
+                          operation_id=frappe.generate_hash(length=24), **scope)
+        submit_revision(revision.name, frappe.generate_hash(length=24))
+        return revision
+
+    def reference(revision):
+        return {"document": revision.document, "revision": revision.name}
+
+    try:
+        frappe.set_user(AUTHOR)
+        with patch.object(frappe, "enqueue"):
+            sheets = archive("Mounting plate — drawing", "mounting-plate.dxf", drawing_dxf(binary=True))
+            model_space = archive("Mounting plate — model space", "model-space.dxf", drawing_dxf(sheets=False))
+            failed = archive("Invalid drawing", "failed.dxf", b"0\nSECTION\n2\nHEADER\n")
+            model = archive("Support bracket — model", "support-bracket.glb", model_glb())
+            working = ingest(title=model.title, filename="support-bracket-working.glb", content=model_glb(working=True),
+                             operation_id=frappe.generate_hash(length=24), document=model.document)
+        frappe.db.commit()
+        for revision in (sheets, model_space, failed):
+            process_version(revision.document, revision.source_version_id)
+    finally:
+        frappe.set_user(previous)
+    return {
+        "editor": AUTHOR, "project": project, "query": token, "sheets": reference(sheets),
+        "modelSpace": reference(model_space), "failedDrawing": reference(failed),
+        "model": {**reference(model), "working": working.name},
+    }
+
+
 def close_custom_form_target(fixture):
     doctype = fixture["doctype"]
     if fixture["name"] != doctype or not re.fullmatch(r"DMS Acceptance Link [A-Z0-9]{8}", doctype):
@@ -170,7 +214,9 @@ def main():
                 close_tracked_sessions(data.get("dmsSessions", {}))
             path.unlink(missing_ok=True)
             return
-        assert action in {"seed", "primary", "required-tasks", "original-preview"} and not (path.exists() or custom_form_path.exists())
+        assert action in {"seed", "primary", "required-tasks", "original-preview", "preview-viewers"} and not (
+            path.exists() or custom_form_path.exists()
+        )
         frappe.flags.mute_emails = True
         if action == "primary":
             primary = seed_primary_context_access()
@@ -186,6 +232,10 @@ def main():
             originals = seed_original_preview_fixtures()
             frappe.db.commit()
             create_sessions(originals, path, key="dmsOriginalPreviews", users=["Administrator", AUTHOR, READER])
+            return
+        if action == "preview-viewers":
+            viewers = seed_preview_viewer_fixtures()
+            create_sessions(viewers, path, key="dmsPilotViewers", users=[AUTHOR])
             return
         seed()
         if frappe.local.site == "ci.test" and not frappe.is_setup_complete():
@@ -236,6 +286,7 @@ def main():
         exits = seed_revision_exit_scenarios()
         originals = seed_original_preview_fixtures()
         frappe.set_user("Administrator")
+        viewers = seed_preview_viewer_fixtures()
         primary = seed_primary_context_access()
         frappe.set_user("Administrator")
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
@@ -249,6 +300,7 @@ def main():
         data["dmsWorkflowRequests"] = requests
         data["dmsRevisionExit"] = exits
         data["dmsOriginalPreviews"] = originals
+        data["dmsPilotViewers"] = viewers
         data["dmsPrimaryContextAccess"] = primary
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
