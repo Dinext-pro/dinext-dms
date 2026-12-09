@@ -56,13 +56,16 @@ def dxf_bytes(drawing, *, binary=False):
     return output.getvalue().encode(drawing.output_encoding)
 
 
-def pack_glb(document, binary=b""):
+def pack_glb(document, binary=b"", *, extra_chunks=()):
     payload = json.dumps(document, separators=(",", ":")).encode()
     payload += b" " * (-len(payload) % 4)
     binary += b"\0" * (-len(binary) % 4)
     chunks = struct.pack("<I4s", len(payload), b"JSON") + payload
     if binary:
         chunks += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+    for chunk_type, data in extra_chunks:
+        data += b"\0" * (-len(data) % 4)
+        chunks += struct.pack("<I4s", len(data), chunk_type) + data
     return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
 
 

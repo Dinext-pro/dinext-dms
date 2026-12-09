@@ -1,3 +1,5 @@
+from base64 import b64encode
+from io import BytesIO
 from subprocess import TimeoutExpired
 from unittest.mock import patch
 
@@ -5,6 +7,7 @@ import ezdxf
 import frappe
 import pypdfium2
 from frappe.tests.utils import FrappeTestCase
+from PIL import Image
 
 from dinext_dms import api, console, processing
 from dinext_dms import constants as c
@@ -56,12 +59,34 @@ class TestPreviewViewers(FrappeTestCase):
     def test_accepts_a_self_contained_glb(self):
         self.assertEqual(validate_upload("model.GLB", model_glb()), "model.GLB")
         self.assertEqual(processing._process_original("model.glb", model_glb()), ("", None))
+        with BytesIO() as output:
+            Image.new("RGB", (1, 1), "blue").save(output, format="PNG")
+            texture = "data:image/png;base64," + b64encode(output.getvalue()).decode("ascii")
+        content = pack_glb({
+            "asset": {"version": "2.0"},
+            "buffers": [
+                {"byteLength": 4},
+                {"uri": "data:application/octet-stream;base64,YWJj", "byteLength": 3},
+            ],
+            "images": [{"uri": texture}],
+        }, b"mesh", extra_chunks=((b"META", b"extra"),))
+        self.assertEqual(validate_upload("embedded.glb", content), "embedded.glb")
+        content = pack_glb({"asset": {"version": "2.0"}}, extra_chunks=((b"META", b"extra"),))
+        self.assertEqual(validate_upload("extra.glb", content), "extra.glb")
 
     def test_rejects_glb_with_inconsistent_size_or_external_assets(self):
         for content in (
             model_glb()[:-1],
             pack_glb({"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin", "byteLength": 24}]}),
             pack_glb({"asset": {"version": "2.0"}, "images": [{"uri": "texture.png"}]}),
+            pack_glb({"asset": {"version": "2.0"}, "images": [{"uri": "data:image/png;base64,invalid!"}]}),
+            pack_glb({"asset": {"version": "2.0"}, "images": [{"uri": "data:image/svg+xml;base64,YWJj"}]}),
+            pack_glb({
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": "data:application/octet-stream;base64,YWJj", "byteLength": 4}],
+            }),
+            pack_glb({"asset": {"version": "2.0"}}, extra_chunks=((b"JSON", b"extra"),)),
+            pack_glb({"asset": {"version": "2.0"}}, b"mesh", extra_chunks=((b"BIN\0", b"extra"),)),
         ):
             with self.subTest(content=content[:12]), self.assertRaises(frappe.ValidationError):
                 validate_upload("model.glb", content)
@@ -76,11 +101,20 @@ class TestPreviewViewers(FrappeTestCase):
             self.assertLess(pdf[1].get_width(), pdf[1].get_height())
 
     def test_renders_one_model_space_page_when_no_sheet_is_drawn(self):
-        content = drawing_dxf(sheets=False)
-        self.assertEqual(validate_upload("model.dxf", content), "model.dxf")
-        _, data = processing._process_original("model.dxf", content)
-        with pypdfium2.PdfDocument(data) as pdf:
-            self.assertEqual(len(pdf), 1)
+        drawing = ezdxf.new("R2010")
+        drawing.modelspace().add_circle((10, 10), 8)
+        sheet = drawing.layout()
+        sheet.page_setup(size=(210, 297), margins=(0, 0, 0, 0))
+        for outside_paper in (False, True):
+            with self.subTest(outside_paper=outside_paper):
+                if outside_paper:
+                    sheet.add_line((400, 400), (450, 450))
+                content = dxf_bytes(drawing)
+                self.assertEqual(validate_upload("model.dxf", content), "model.dxf")
+                _, data = processing._process_original("model.dxf", content)
+                with pypdfium2.PdfDocument(data) as pdf:
+                    self.assertEqual(len(pdf), 1)
+                    self.assertGreater(pdf[0].get_width(), pdf[0].get_height())
 
     def test_uses_model_space_if_the_sheet_contains_only_nonprinting_objects(self):
         drawing = ezdxf.new("R2010")
@@ -120,13 +154,18 @@ class TestPreviewViewers(FrappeTestCase):
                               category=ARCHIVE_CATEGORY, operation_id=frappe.generate_hash(length=24))
             register_archive(revision.name, frappe.generate_hash(length=24))
             version_name = revision.source_version_id
-            with patch("dinext_dms.dxf_preview.subprocess.run", side_effect=TimeoutExpired("convert", 180)):
-                processing.process_version(revision.document, version_name)
-            version = version_for(revision.document, version_name)
-            self.assertEqual(version.preview_status, "Failed")
-            self.assertEqual(api.read_revision(revision.name, "original").get_data(), original)
-            api.retry_processing(revision.name)
-            self.assertEqual(version_for(revision.document, version_name).preview_status, "Pending")
+            for failure in (
+                patch("dinext_dms.dxf_preview.subprocess.run", side_effect=TimeoutExpired("convert", 180)),
+                patch("dinext_dms.dxf_preview.convert", return_value=None),
+                patch("dinext_dms.storage.MAX_PREVIEW_SIZE", 512),
+            ):
+                with failure:
+                    processing.process_version(revision.document, version_name)
+                version = version_for(revision.document, version_name)
+                self.assertEqual(version.preview_status, "Failed")
+                self.assertEqual(api.read_revision(revision.name, "original").get_data(), original)
+                api.retry_processing(revision.name)
+                self.assertEqual(version_for(revision.document, version_name).preview_status, "Pending")
             processing.process_version(revision.document, version_name)
             converted = version_for(revision.document, version_name)
             self.assertEqual(converted.preview_status, "Completed")

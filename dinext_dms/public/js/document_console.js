@@ -1530,40 +1530,74 @@
 				const frame = ref(null);
 				const loading = ref(true);
 				const failed = ref(false);
-				const request = new AbortController();
-				const host = document.createElement("div");
-				host.className = "dms-viewer-surface";
-				let dialog, dispose;
+				let request, host, dialog, dispose, page;
 
-				Vue.onMounted(async () => {
-					frame.value.append(host);
+				function release() {
+					request?.abort();
+					request = null;
+					dialog?.hide();
+					dispose?.();
+					dispose = null;
+					host?.remove();
+					host = null;
+				}
+
+				function onPageHide(event) {
+					if (event.target === event.currentTarget) release();
+				}
+
+				function onPageShow(event) {
+					// Give the console's route handler a chance to replace the card first.
+					if (event.target === event.currentTarget) void Vue.nextTick(load);
+				}
+
+				async function load() {
+					if (request || !frame.value?.isConnected || !page.is(":visible")) return;
+					request = new AbortController();
+					const { signal } = request;
+					const container = document.createElement("div");
+					container.className = "dms-viewer-surface";
+					host = container;
+					frame.value.append(container);
+					loading.value = true;
+					failed.value = false;
 					try {
 						const [response] = await Promise.all([
-							fetch(props.file.url, { signal: request.signal, mode: "same-origin", redirect: "error" }),
+							fetch(props.file.url, { signal, mode: "same-origin", redirect: "error" }),
 							loadPreviewBundle(props.file.bundle),
 						]);
 						if (!response.ok) throw new Error("Preview unavailable");
 						const blob = await response.blob();
-						if (request.signal.aborted) return;
+						if (signal.aborted) return;
 						const viewer = frappe.document_management.preview_viewers?.[props.file.viewer];
 						if (typeof viewer !== "function") throw new Error("Preview viewer did not register");
-						dispose = await viewer({ container: host, file: blob, filename: props.filename, signal: request.signal });
-						if (request.signal.aborted) dispose?.();
+						const cleanup = await viewer({ container, file: blob, filename: props.filename, signal });
+						if (signal.aborted) cleanup?.();
+						else dispose = cleanup;
 					} catch {
-						if (!request.signal.aborted) failed.value = true;
+						if (!signal.aborted) failed.value = true;
 					} finally {
-						if (!request.signal.aborted) loading.value = false;
+						if (!signal.aborted) loading.value = false;
 					}
+				}
+
+				Vue.onMounted(() => {
+					// Desk keeps the Vue app mounted when it hides this page.
+					page = $(frame.value).closest(".page-container");
+					page.on("hide", onPageHide).on("show", onPageShow);
+					void load();
 				});
 
 				function expand() {
-					if (dialog) return;
+					if (dialog || !request) return;
 					dialog = new frappe.ui.Dialog({
 						title: frappe.utils.escape_html(props.filename),
 						size: "extra-large",
+						// Bootstrap ignores hide() during the opening animation.
+						animate: false,
 						fields: [{ fieldname: "preview", fieldtype: "HTML" }],
 						onhide() {
-							if (!request.signal.aborted) frame.value.append(host);
+							if (request) frame.value.append(host);
 							const wrapper = dialog.$wrapper;
 							dialog = null;
 							wrapper.one("hidden.bs.modal", () => wrapper.remove());
@@ -1576,9 +1610,8 @@
 				}
 
 				Vue.onBeforeUnmount(() => {
-					request.abort();
-					dialog?.hide();
-					dispose?.();
+					page?.off("hide", onPageHide).off("show", onPageShow);
+					release();
 				});
 				return { __, frame, loading, failed, expand };
 			},

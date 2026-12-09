@@ -7,6 +7,8 @@ from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+_MAX_RENDER_MEMORY = 1024 * 1024 * 1024
+
 
 def convert(content: bytes) -> bytes:
     from dinext_dms.storage import MAX_PREVIEW_SIZE
@@ -16,10 +18,13 @@ def convert(content: bytes) -> bytes:
         source, target = path / "drawing.dxf", path / "preview.pdf"
         source.write_bytes(content.removeprefix(b"\xef\xbb\xbf"))
         subprocess.run(
-            [sys.executable, __file__, str(source), str(target)],
+            [sys.executable, __file__, str(source), str(target), str(MAX_PREVIEW_SIZE)],
             check=True,
             capture_output=True,
-            env={**os.environ, "MPLBACKEND": "Agg", "MPLCONFIGDIR": directory},
+            env={
+                **os.environ, "MPLBACKEND": "Agg", "MPLCONFIGDIR": directory,
+                "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",
+            },
             timeout=180,
         )
         if not 0 < target.stat().st_size <= MAX_PREVIEW_SIZE:
@@ -39,6 +44,7 @@ def _render_page(drawing, layout):
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import BackgroundPolicy, Configuration, ImagePolicy
     from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
+    from ezdxf.tools.clipping_portal import ClippingRect
     from matplotlib.figure import Figure
 
     figure = Figure(figsize=(297 / 25.4, 210 / 25.4))
@@ -47,10 +53,14 @@ def _render_page(drawing, layout):
     axes.set_axis_off()
     renderer = MatplotlibBackend(axes, adjust_figure=False)
     settings = Configuration(background_policy=BackgroundPolicy.WHITE, image_policy=ImagePolicy.IGNORE)
-    Frontend(RenderContext(drawing, export_mode=True), renderer, settings).draw_layout(layout, finalize=True)
+    frontend = Frontend(RenderContext(drawing, export_mode=True), renderer, settings)
+    bounds = None if layout.is_modelspace else _paper_bounds(layout)
+    if bounds:
+        frontend.pipeline.push_clipping_shape(ClippingRect(bounds), None)
+    frontend.draw_layout(layout)
     if not axes.has_data():
         return None
-    if not layout.is_modelspace and (bounds := _paper_bounds(layout)):
+    if bounds:
         lower, upper = bounds
         unit_factor = 1 if layout.dxf.plot_paper_units == 0 else 1 / 25.4
         figure.set_size_inches((upper.x - lower.x) * unit_factor, (upper.y - lower.y) * unit_factor)
@@ -107,4 +117,14 @@ def _draw(source, target):
 
 
 if __name__ == "__main__":
-    _draw(*sys.argv[1:])
+    import resource
+
+    source, target, output_limit = sys.argv[1:]
+    for resource_type, limit in (
+        (resource.RLIMIT_AS, _MAX_RENDER_MEMORY),
+        (resource.RLIMIT_FSIZE, int(output_limit)),
+    ):
+        soft, hard = resource.getrlimit(resource_type)
+        ceiling = min(value for value in (limit, soft, hard) if value != resource.RLIM_INFINITY)
+        resource.setrlimit(resource_type, (ceiling, ceiling))
+    _draw(source, target)

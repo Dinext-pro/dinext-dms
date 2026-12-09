@@ -2,6 +2,7 @@
 
 import json
 import re
+from base64 import b64decode
 from collections.abc import Callable
 from dataclasses import dataclass
 from struct import error as StructError
@@ -98,10 +99,17 @@ def _glb_json(content):
     if json_size % 4 or json_end > length:
         raise ValueError
     binary_size = None
-    if json_end < length:
-        binary_size, chunk = unpack_from("<I4s", content, json_end)
-        if chunk != b"BIN\x00" or binary_size % 4 or json_end + 8 + binary_size != length:
+    offset = json_end
+    while offset < length:
+        size, chunk = unpack_from("<I4s", content, offset)
+        next_offset = offset + 8 + size
+        if size % 4 or next_offset > length or chunk == b"JSON":
             raise ValueError
+        if chunk == b"BIN\x00":
+            if offset != json_end:
+                raise ValueError
+            binary_size = size
+        offset = next_offset
     document = json.loads(content[20:json_end].decode("utf-8"))
     if not isinstance(document, dict):
         raise ValueError
@@ -109,6 +117,18 @@ def _glb_json(content):
     if not isinstance(asset, dict) or asset.get("version") != "2.0":
         raise ValueError
     return document, binary_size
+
+
+def _embedded_glb_data(uri, media_types):
+    if not isinstance(uri, str):
+        raise ValueError
+    header, _, payload = uri.partition(",")
+    if header.lower() not in media_types:
+        frappe.throw(_("Use a GLB with embedded resources and standard, uncompressed geometry and textures."))
+    data = b64decode(payload, validate=True)
+    if not data:
+        raise ValueError
+    return data
 
 
 def _validate_glb(content):
@@ -121,14 +141,24 @@ def _validate_glb(content):
         if not all(isinstance(item, dict) for item in (*buffers, *images)):
             raise ValueError
         extensions = set(document.get("extensionsUsed", [])) | set(document.get("extensionsRequired", []))
-        if any("uri" in entry for entry in (*buffers, *images)) or extensions & _GLB_DECODER_EXTENSIONS:
+        if extensions & _GLB_DECODER_EXTENSIONS:
             frappe.throw(_("Use a GLB with embedded resources and standard, uncompressed geometry and textures."))
-        if buffers:
-            size = buffers[0].get("byteLength")
-            if len(buffers) != 1 or type(size) is not int or size <= 0 or binary_size is None:
+        for index, entry in enumerate(buffers):
+            size = entry.get("byteLength")
+            if type(size) is not int or size <= 0:
                 raise ValueError
-            if not 0 <= binary_size - size <= 3:
+            if "uri" in entry:
+                data = _embedded_glb_data(entry["uri"], {
+                    "data:application/octet-stream;base64",
+                    "data:application/gltf-buffer;base64",
+                })
+                if len(data) != size:
+                    raise ValueError
+            elif index != 0 or binary_size is None or not 0 <= binary_size - size <= 3:
                 raise ValueError
+        for image in images:
+            if "uri" in image:
+                _embedded_glb_data(image["uri"], {"data:image/png;base64", "data:image/jpeg;base64"})
     except (ValueError, StructError, TypeError, RecursionError):
         frappe.throw(_("The file is not a valid GLB 2.0 model."))
 

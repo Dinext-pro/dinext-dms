@@ -90,6 +90,32 @@ describe("DXF and GLB previews in the DMS console", () => {
 		waitForModel();
 	});
 
+	it("releases the expanded GLB when leaving the console during opening", () => {
+		const { model } = Cypress.env("dmsPilotViewers");
+		open({ document: model.document, revision: model.revision });
+		let viewer, consolePage;
+		waitForModel().then($model => { viewer = $model[0]; });
+		cy.get(preview + ' button[data-action="expand-preview"]').should("be.visible").then($button => {
+			const button = $button[0];
+			consolePage = button.closest(".page-container");
+			button.click();
+			return button.ownerDocument.defaultView.frappe.set_route("dinext");
+		});
+		cy.location("pathname").should("eq", "/app/dinext");
+		cy.get("body").should($body => {
+			expect($body.find('.modal[aria-busy="false"], .modal-backdrop'), "dialog and backdrop removed").to.have.length(0);
+			expect(viewer.isConnected, "model removed").to.equal(false);
+			expect(viewer.hasAttribute("src"), "temporary model URL released").to.equal(false);
+		});
+		cy.go("back");
+		cy.location("pathname").should("eq", "/app/document-management-console");
+		cy.get(picker).should("have.value", model.revision);
+		waitForModel().should($model => {
+			expect($model[0].closest(".page-container"), "cached Desk page").to.equal(consolePage);
+			expect($model[0], "new viewer instance").not.to.equal(viewer);
+		});
+	});
+
 	it("aborts the superseded GLB request when switching revisions", () => {
 		const { model } = Cypress.env("dmsPilotViewers");
 		open({ document: model.document, revision: model.working });

@@ -106,7 +106,7 @@ def _process_original(file_name, content):
         if handler.mode == "inline":
             return "", None
         preview = handler.convert(content)
-        if not preview.startswith(b"%PDF-"):
+        if not isinstance(preview, bytes) or not preview.startswith(b"%PDF-"):
             raise ValueError("The preview handler returned an invalid PDF")
         return "", preview
 
