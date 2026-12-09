@@ -16,7 +16,7 @@ from dinext_dms import api, approvals, catalog, console, link_permissions
 from dinext_dms import constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import read_original, register_archive
-from dinext_dms.tests.fixtures import set_workflow_request, start_review
+from dinext_dms.tests.fixtures import set_workflow_request, start_review, workflow_vote_actor
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY,
     AUTHOR,
@@ -493,11 +493,13 @@ class TestDocumentUseCases(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             self._vote(source.name, REVIEWER_1, confirm, comment="")
         self.assertEqual(task.reload().status, "Working")
-        with acting.use(acting.Performer(AUTHOR, REVIEWER_1)):
-            partial = self._vote(source.name, REVIEWER_1, confirm, comment="Read on behalf of the recipient")
+        frappe.set_user("Administrator")
+        with workflow_vote_actor(REVIEWER_1, AUTHOR) as actor:
+            with acting.use(acting.Performer(actor, REVIEWER_1)):
+                partial = self._vote(source.name, REVIEWER_1, confirm, comment="Reading confirmed")
         self.assertFalse(partial["transitioned"])
         task.reload()
-        self.assertEqual((task.status, task.performed_by, task.performed_as), ("Completed", AUTHOR, REVIEWER_1))
+        self.assertEqual((task.status, task.performed_by, task.performed_as), ("Completed", actor, REVIEWER_1))
         self.assertFalse(approvals.acknowledgment_digest_item(task, source, REVIEWER_1))
         self.assertNotIn(source.name, catalog._personal_approval_revisions({source.name}))
         self.assertTrue(self._vote(source.name, READER, confirm)["transitioned"])
@@ -980,11 +982,16 @@ class TestDocumentUseCases(FrappeTestCase):
             vote(task_by_approver[REVIEWER_2], action=c.APPROVE_ACTION, request_id=self.request_id())
 
         task = task_by_approver[REVIEWER_1]
-        result = vote(task, action=c.APPROVE_ACTION, request_id=self.request_id())
+        frappe.set_user("Administrator")
+        with workflow_vote_actor(REVIEWER_1, "Administrator") as actor:
+            frappe.set_user(REVIEWER_1)
+            if actor != REVIEWER_1:
+                frappe.session.data.impersonated_by = actor
+            result = vote(task, action=c.APPROVE_ACTION, request_id=self.request_id())
         self.assertEqual(result["status"], "Completed")
         self.assertEqual(
             frappe.db.get_value("Workflow Task", task, ["performed_by", "performed_as"]),
-            ("Administrator", REVIEWER_1),
+            (actor, REVIEWER_1),
         )
         self.assertEqual(console.list_documents(filters)["items"], [])
 
