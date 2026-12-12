@@ -122,17 +122,27 @@ def _register_card(hub_name, card):
         frappe.clear_document_cache("Dinext Workspace Settings", hub_name)
 
 
-@frappe.whitelist()
-def get_workspace_hub(settings_name=None):
-    payload = workspace_hub.get_workspace_hub(settings_name)
-    if not any(
-        card["route"] == CONSOLE_ROUTE for section in payload["sections"] for card in section["items"]
-    ):
-        return payload
-
-    # A Desk Page can accept direct links even when the catalog is absent from the sidebar.
+def _can_open_documents_console():
+    # The Console is part of the Documents catalog even if its Page accepts direct links.
     pages = desktop.get_workspace_sidebar_items()["pages"]
-    if any(page.get("name") == DOCUMENTS_WORKSPACE for page in pages):
+    return any(page.get("name") == DOCUMENTS_WORKSPACE and not page.get("is_hidden") for page in pages)
+
+
+def hub_target_access(target, check):
+    if check == "open" and target.kind == "Page" and target.name == CONSOLE_ROUTE.rsplit("/", 1)[-1]:
+        return _can_open_documents_console()
+    return None
+
+
+@frappe.whitelist()
+def get_workspace_hub(settings_name=None, recent_routes=None):
+    if hasattr(workspace_hub, "HubAccess"):
+        return workspace_hub.get_workspace_hub(settings_name, recent_routes)
+
+    payload = workspace_hub.get_workspace_hub(settings_name)
+    if not any(card["route"] == CONSOLE_ROUTE for section in payload["sections"] for card in section["items"]):
+        return payload
+    if _can_open_documents_console():
         return payload
 
     for section in payload["sections"]:

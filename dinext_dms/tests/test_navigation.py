@@ -1,9 +1,10 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms.navigation import configure_navigation, get_workspace_hub
+from dinext_dms.navigation import configure_navigation, get_workspace_hub, hub_target_access
 from dinext_dms.tests.fixtures import READER, seed
 
 
@@ -32,6 +33,17 @@ class TestNavigation(FrappeTestCase):
         )
         with self.assertRaises(frappe.PermissionError):
             get_workspace_hub("Settings")
+
+    def test_console_guard_uses_the_documents_workspace_visibility(self):
+        target = SimpleNamespace(kind="Page", name="document-management-console")
+        with patch("dinext_dms.navigation.desktop.get_workspace_sidebar_items", return_value={"pages": []}):
+            self.assertIs(hub_target_access(target, "open"), False)
+        with patch(
+            "dinext_dms.navigation.desktop.get_workspace_sidebar_items",
+            return_value={"pages": [{"name": "Documents"}]},
+        ):
+            self.assertIs(hub_target_access(target, "open"), True)
+        self.assertIsNone(hub_target_access(target, "report_metadata"))
 
     def test_existing_card_gets_description_and_preserves_admin_edit(self):
         self.addCleanup(frappe.set_user, "Administrator")
