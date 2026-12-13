@@ -208,3 +208,7 @@ scheduler_events = {
     "cron": {"*/5 * * * *": ["dinext_dms.release.activate_due_revisions"]},
     "hourly": ["dinext_dms.portability.cleanup_expired_packages", "dinext_dms.processing.recover_stale_versions"],
 }
+
+# Permission-filtered search of effective managed revisions.
+portal_search_providers = ["dinext_dms.portal_search.search"]
+portal_search_rebuilders = ["dinext_dms.portal_search.queue_rebuild"]
