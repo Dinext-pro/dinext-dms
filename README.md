@@ -130,6 +130,26 @@ Use the standard context, chunking, retrieval, timeout and rate-limit settings t
 
 From the acceptance bench, run `bench --site localhost execute dinext_dms.tests.ai_smoke.run` to check the configured connections with synthetic text.
 
+### DMS providers in Desk
+
+Open **Global Search Settings → Fuzzy Search Settings** in Dinext Common.
+Enable either provider or both. The switches only affect Desk.
+
+- **Text search** covers the effective revision's title, number, extracted
+  file text and OCR subject to access. DMS uses the active language profiles
+  from Common. Without them, standard full-text search remains available.
+  Changing profiles queues a new Tantivy index on the long worker. DMS keeps
+  the active index available until a successful switch and stops applying
+  removed profiles immediately. Check the provider status and last build time.
+  Retry a failed build with **Rebuild Index**. OCR languages are configured
+  separately. Rebuilding text does not run OCR or regenerate embeddings.
+- **Semantic search** requires the embedding connection and vector index
+  configured in Document Management Settings. After Enter or Search the model
+  receives the original query once. Suggestions, edits, paging, quoted phrases
+  and identifiers do not trigger embedding requests. Desk displays text matches
+  first, then adds unique results marked **By meaning**. Each link opens the
+  authorized effective revision. An unavailable model leaves text results intact.
+
 ## 📦 Technologies
 
 | Layer | Technology |
