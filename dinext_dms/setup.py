@@ -4,8 +4,8 @@ import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
+from dinext_dms import console_settings
 from dinext_dms import constants as c
-from dinext_dms.console_settings import DEFAULT_PAGE_SIZE, PAGE_SIZE_FIELD
 from dinext_dms.document_fields import (
     DEFAULT_FIELD_VERSION_RULE,
     FIELD_RULE,
@@ -69,7 +69,8 @@ def configure():
         ],
         c.SETTINGS: [
             _field(
-                PAGE_SIZE_FIELD, "DMS Results Page Size", "Int", default=str(DEFAULT_PAGE_SIZE),
+                console_settings.PAGE_SIZE_FIELD, "DMS Results Page Size", "Int",
+                default=str(console_settings.DEFAULT_PAGE_SIZE),
                 insert_after="enable_full_text_search", hidden=0, read_only=0,
                 description="Number of cards loaded at a time in Document Management Console.",
             ),
@@ -120,6 +121,7 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    console_settings.configure_default()
     configure_version_fields()
     configure_file_marker()
     configure_folder_indexes()

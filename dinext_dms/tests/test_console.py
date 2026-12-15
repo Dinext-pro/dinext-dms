@@ -499,14 +499,14 @@ class TestConsole(FrappeTestCase):
         ingest(document=revisions[0].document, title="A different draft", document_number="ZZ",
                filename="draft.txt", content=b"Draft", operation_id=frappe.generate_hash(length=20))
         assigned = {item.name for item in revisions}
-        with patch.object(catalog, "_personal_approval_revisions", return_value=assigned), patch.object(console, "console_page_size", return_value=1):
+        with patch.object(catalog, "_personal_approval_revisions", return_value=assigned):
             for context in [{"scope": "related", "target_doctype": "Project", "target_name": project},
                             {"my_approvals": True}]:
                 for sort_by, expected in [("title_asc", list(reversed(revisions))), ("document_code_asc", revisions)]:
-                    first = catalog.list_documents(**context, sort_by=sort_by)
+                    first = catalog.list_documents(**context, sort_by=sort_by, page_size=1)
                     self.assertEqual([item["name"] for item in first["items"]], [expected[0].name])
                     self.assertEqual(first["next"], 1)
-                    second = catalog.list_documents(**context, sort_by=sort_by, start=first["next"])
+                    second = catalog.list_documents(**context, sort_by=sort_by, start=first["next"], page_size=1)
                     self.assertEqual([item["name"] for item in second["items"]], [expected[1].name])
                     self.assertIsNone(second["next"])
 

@@ -48,6 +48,25 @@ class TestConsolePagination(FrappeTestCase):
             self.addCleanup(frappe.cache.delete_value, semantic_catalog._cache_key(snapshot))
         return page
 
+    def test_configuration_initializes_missing_settings_and_preserves_a_custom_size(self):
+        field = console_settings.PAGE_SIZE_FIELD
+        savepoint = "dms_console_page_size"
+        frappe.db.savepoint(savepoint)
+        try:
+            frappe.db.delete("Singles", {"doctype": c.SETTINGS, "field": field})
+            console_settings.configure_default()
+            settings = frappe.get_doc(c.SETTINGS)
+            self.assertEqual(settings.get(field), console_settings.DEFAULT_PAGE_SIZE)
+            settings.save()
+
+            settings.set(field, 10)
+            settings.save()
+            console_settings.configure_default()
+            self.assertEqual(frappe.get_doc(c.SETTINGS).get(field), 10)
+        finally:
+            frappe.db.rollback(save_point=savepoint)
+            frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
+
     def test_size_defaults_validates_and_survives_empty_pages(self):
         values = self.settings(None)
         self.assertEqual(console_settings.page_size(), 25)
