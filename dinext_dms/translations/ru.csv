@@ -260,6 +260,9 @@ Document version is unavailable.,Версия документа недосту�
 Copy Link,Копировать ссылку
 Could not copy link.,Не удалось скопировать ссылку.
 Failed to load documents. Please try again.,Не удалось загрузить документы. Повторите попытку.
+DMS Results Page Size,Размер порции результатов DMS
+Number of cards loaded at a time in Document Management Console.,Количество карточек за одну загрузку в консоли управления документами.
+DMS results page size must be between {0} and {1}.,Размер порции результатов DMS должен быть от {0} до {1}.
 Link copied to clipboard!,Ссылка скопирована.
 Revision,Редакция
 Collapse search,Свернуть поиск

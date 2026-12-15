@@ -80,12 +80,14 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(ingest(**values).name, revision.name)
         self.assertEqual(frappe.db.get_value(rule.doctype, rule.name, "counter"), 1)
         frappe.set_user(READER)
-        with patch("dinext_dms.semantic.search") as model:
+        with patch("dinext_dms.semantic.ranked_documents") as model:
             filters = {"folder_mode": True}
             missing = console.semantic_documents(filters | {"query": "id:" + prefix + "9999"})
             for identifier in (revision.document, revision.name):
                 self.assertEqual(console.semantic_documents(filters | {"query": "id:" + identifier}), missing)
-            self.assertEqual(missing, {"items": [], "next": None, "exact_match": True})
+            self.assertEqual(missing, {
+                "items": [], "next": None, "exact_match": True, "page_size": console.console_page_size(),
+            })
             missing_without_prefix = console.list_documents(filters | {"query": prefix + "9999"})
             for identifier in (revision.document, revision.name):
                 self.assertEqual(console.list_documents(filters | {"query": identifier}), missing_without_prefix)
@@ -93,7 +95,7 @@ class TestConsole(FrappeTestCase):
             model.assert_not_called()
         frappe.set_user(AUTHOR)
         register_archive(revision.name, frappe.generate_hash(length=20))
-        with patch("dinext_dms.semantic.search") as model:
+        with patch("dinext_dms.semantic.ranked_documents") as model:
             for phrase in (revision.document.lower(), "id:" + revision.document.upper(), "id:" + revision.name):
                 page = console.semantic_documents({"query": phrase})
                 self.assertTrue(page["exact_match"])
@@ -194,7 +196,9 @@ class TestConsole(FrappeTestCase):
         frappe.share.remove("Project", project, READER)
         frappe.set_user(READER)
         self.assertFalse(console.has_related_documents(**context))
-        self.assertEqual(console.list_documents(selected), {"items": [], "next": None, "unavailable": True})
+        self.assertEqual(console.list_documents(selected), {
+            "items": [], "next": None, "unavailable": True, "page_size": console.console_page_size(),
+        })
         self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
 
     def test_default_catalog_includes_readable_unpublished_documents(self):
@@ -224,7 +228,7 @@ class TestConsole(FrappeTestCase):
         self.assertEqual(names(query="unpublished example -unpublishedocr"), [draft.name])
         self.assertEqual(names(query="unpublishedocr"), [])
         self.assertEqual(names(query=f"id:{draft.document}"), [draft.name])
-        with patch.object(catalog, "PAGE_SIZE", 1):
+        with patch.object(console, "console_page_size", return_value=1):
             first = console.list_documents(filters, cursor="")
             self.assertEqual(first["next"], 1)
             second = console.list_documents(filters, start=first["next"], cursor=first.get("next_cursor"))
@@ -342,7 +346,9 @@ class TestConsole(FrappeTestCase):
         frappe.set_user("Administrator")
         frappe.share.remove("Task", task.name, READER)
         frappe.set_user(READER)
-        self.assertEqual(console.list_documents(filters), {"items": [], "next": None, "unavailable": True})
+        self.assertEqual(console.list_documents(filters), {
+            "items": [], "next": None, "unavailable": True, "page_size": console.console_page_size(),
+        })
         self.assertIsNone(next(row["filters"] for row in console.list_saved_views() if row["name"] == saved["name"]))
         with self.assertRaises(frappe.PermissionError):
             chat.get_session(conversation)
@@ -384,7 +390,7 @@ class TestConsole(FrappeTestCase):
             operation_id=frappe.generate_hash(length=20),
         )
         query = {"query": first.document.lower()}
-        with patch("dinext_dms.semantic.search", return_value={"results": []}) as model:
+        with patch("dinext_dms.semantic.ranked_documents", return_value=[]) as model:
             for search in (console.list_documents, console.semantic_documents):
                 result = search(query)
                 self.assertEqual([(r["document"], r["name"]) for r in result["items"]], [(first.document, first.name)])
@@ -412,7 +418,7 @@ class TestConsole(FrappeTestCase):
         )
         filters = {"query": first.name.upper(), "tags": [tag], "sort_by": "title_asc"}
         frappe.set_user(READER)
-        with patch("dinext_dms.semantic.search", return_value={"results": []}) as model:
+        with patch("dinext_dms.semantic.ranked_documents", return_value=[]) as model:
             for search in (console.list_documents, console.semantic_documents):
                 with self.subTest(search=search.__name__):
                     page = search(filters)
@@ -437,7 +443,15 @@ class TestConsole(FrappeTestCase):
         console.update_tags(revision.document, add=[tag])
         filters = {"query": revision.document_number, "tags": [tag]}
         self.assertEqual([r["name"] for r in console.list_documents(filters)["items"]], [revision.name])
-        with patch("dinext_dms.semantic.search", return_value={"results": []}) as model:
+        from dinext_dms import semantic
+        from dinext_dms.rag_config import EmbeddingConfig
+
+        config = EmbeddingConfig(document_model="document", query_model="query")
+        with (
+            patch.object(semantic, "configured", return_value=True),
+            patch.object(semantic, "get_config", return_value=config),
+            patch.object(semantic, "ranked_documents", return_value=[]) as model,
+        ):
             self.assertEqual(console.semantic_documents({**filters, "query": "inspection"})["items"], [])
             model.assert_called_once()
 
@@ -452,7 +466,7 @@ class TestConsole(FrappeTestCase):
             )
         ids = sorted(item.document for item in revisions[:2]) + [revisions[2].document]
         selected = {"scope": "working", "sort_by": "title_asc", "tags": [tag]}
-        with patch.object(catalog, "PAGE_SIZE", 2):
+        with patch.object(console, "console_page_size", return_value=2):
             first = console.list_documents(selected, cursor="")
             self.assertEqual(first["next"], 2)
             second = console.list_documents(selected, start=first["next"])
@@ -485,7 +499,7 @@ class TestConsole(FrappeTestCase):
         ingest(document=revisions[0].document, title="A different draft", document_number="ZZ",
                filename="draft.txt", content=b"Draft", operation_id=frappe.generate_hash(length=20))
         assigned = {item.name for item in revisions}
-        with patch.object(catalog, "_personal_approval_revisions", return_value=assigned), patch.object(catalog, "PAGE_SIZE", 1):
+        with patch.object(catalog, "_personal_approval_revisions", return_value=assigned), patch.object(console, "console_page_size", return_value=1):
             for context in [{"scope": "related", "target_doctype": "Project", "target_name": project},
                             {"my_approvals": True}]:
                 for sort_by, expected in [("title_asc", list(reversed(revisions))), ("document_code_asc", revisions)]:
@@ -690,7 +704,8 @@ class TestConsole(FrappeTestCase):
         frappe.set_user(READER)
         self.assertIsNone(matching_views()[0]["filters"])
         self.assertEqual(
-            console.list_documents(saved["filters"]), {"items": [], "next": None, "unavailable": True}
+            console.list_documents(saved["filters"]),
+            {"items": [], "next": None, "unavailable": True, "page_size": console.console_page_size()},
         )
         console.delete_saved_view(saved["name"])
         self.assertEqual(matching_views(), [])

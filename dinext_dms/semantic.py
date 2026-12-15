@@ -129,14 +129,23 @@ def _text_snapshot(record, extracted):
     return fingerprint([record.title, revision_text(record, extracted)])
 
 
-def binding(document, revision, *, effective, physical_folders=None):
-    """Resolve the current OCR projection and apply exact revision access."""
+def _records(document, revision):
     try:
-        parent = frappe.get_doc(c.DOCUMENT, document)
-        record = frappe.get_doc(c.REVISION, revision)
+        return frappe.get_doc(c.DOCUMENT, document), frappe.get_doc(c.REVISION, revision)
     except frappe.DoesNotExistError:
         frappe.clear_last_message()
         return None
+
+
+def binding(document, revision, *, effective, physical_folders=None):
+    """Resolve the current OCR projection and apply exact revision access."""
+    if records := _records(document, revision):
+        return _binding(*records, effective=effective, physical_folders=physical_folders)
+    return None
+
+
+def _binding(parent, record, *, effective, physical_folders):
+    document, revision = parent.name, record.name
     if (parent.is_deleted or parent.get(c.OWNER_FIELD) != c.PROVIDER or record.document != document
             or (physical_folders is not None and (record.get("folder") or "") not in physical_folders)
             or (effective is True and not _is_effective(parent, record))
@@ -171,6 +180,16 @@ def readable(source, physical_folders=None):
     if "text_snapshot" in source:
         return current["text_snapshot"] == source["text_snapshot"]
     return not current["ocr_corrected"]
+
+
+def current_match(match, physical_folders):
+    """Resolve a ranked match only while its effective revision and text still agree."""
+    records = _records(match["document"], match["revision"])
+    if records:
+        current = _binding(*records, effective=True, physical_folders=physical_folders)
+        if current and current["sha"] == match["sha"] and current["text_snapshot"] == match["text_snapshot"]:
+            return records
+    return None
 
 
 def _refresh_reads():
@@ -317,16 +336,8 @@ def _rows(sources, config, filters=None):
                 yield source, page, content, np.frombuffer(vector, dtype="float32")
 
 
-def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_sources=()):
-    config = get_config()
-    if pinned:
-        if not readable(pinned, folder_scope(filters)):
-            return []
-        sources = [pinned]
-    else:
-        sources = _eligible(filters)
+def _scored_chunks(query, sources, config, filters, question_sources=()):
     query_vector = None
-    scored = []
     for source, page, content, vector in _rows(sources, config, filters):
         if query_vector is None:
             query_vector = embed([query], config, query=True,
@@ -336,7 +347,33 @@ def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_
             continue
         score = float(np.dot(vector, query_vector))
         if score >= config.min_semantic_score:
-            scored.append({**source, "page": page, "content": content, "score": score})
+            yield source, page, content, score
+
+
+def ranked_documents(query, filters, config):
+    """Keep the highest qualifying score for each document in the console search."""
+    best = {}
+    for source, _page, _content, score in _scored_chunks(query, _eligible(filters), config, filters):
+        document = source["document"]
+        if document not in best or score > best[document][0]:
+            match = {key: source[key] for key in ("document", "revision", "sha", "text_snapshot")}
+            best[document] = (score, match)
+    ranked = sorted(best.values(), key=lambda hit: (-hit[0], hit[1]["document"], hit[1]["revision"]))
+    return [match for _, match in ranked]
+
+
+def retrieve(query, filters, *, pinned=None, limit=20, distinct=False, question_sources=()):
+    config = get_config()
+    if pinned:
+        if not readable(pinned, folder_scope(filters)):
+            return []
+        sources = [pinned]
+    else:
+        sources = _eligible(filters)
+    scored = [
+        {**source, "page": page, "content": content, "score": score}
+        for source, page, content, score in _scored_chunks(query, sources, config, filters, question_sources)
+    ]
     scored.sort(key=lambda row: row["score"], reverse=True)
     selected = []
     seen = set()

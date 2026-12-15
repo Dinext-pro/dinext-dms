@@ -515,6 +515,7 @@
 		const preferredSidebarWidth = ref(null);
 		const listFooter = ref(null);
 		const nextOffset = ref(null);
+		const nextCursor = ref("");
 		const loadingMore = ref(false);
 		const moreError = ref("");
 		const blocked = ref(false);
@@ -547,7 +548,7 @@
 		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
-		let nextCursor = "";
+		let pageSize;
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
@@ -599,7 +600,8 @@
 			loadingMore.value = false;
 			moreError.value = "";
 			requestedFilters = undefined;
-			nextCursor = "";
+			nextCursor.value = "";
+			pageSize = undefined;
 		}
 
 		function blockFilters(folderUnavailable = false) {
@@ -640,7 +642,7 @@
 			try {
 				const useSemantic = semanticMode.value && semanticAvailable.value && query;
 				const args = { filters: criteria, start: offset };
-				if (!trashMode.value && !useSemantic) args.cursor = nextCursor;
+				if (!trashMode.value) args.cursor = nextCursor.value;
 				const result = trashMode.value
 					? await request("trash", "list_trashed", args)
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
@@ -650,6 +652,13 @@
 					return;
 				}
 
+				if (append && !result.reset_paging && pageSize != null && result.page_size !== pageSize) {
+					return fetchDocuments();
+				}
+				const replace = !append || result.reset_paging;
+				if (result.reset_paging && listFooter.value?.parentElement) listFooter.value.parentElement.scrollTop = 0;
+				pageSize = result.page_size;
+
 				listError.value = result.notice || "";
 				if (filters.folder_mode && !trashMode.value) folders.apply(result);
 				const items = result.items.map((row) => {
@@ -657,7 +666,7 @@
 					const view = { ...present(row), folder_path: row.folder_path };
 					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
 				});
-				if (append) {
+				if (!replace) {
 					const seen = new Set(documents.value.map(({ name }) => name));
 					for (const item of items) {
 						if (seen.has(item.name)) continue;
@@ -667,11 +676,11 @@
 				} else {
 					documents.value = items;
 				}
-				nextOffset.value = result.next > offset ? result.next : null;
-				nextCursor = result.next_cursor || "";
+				nextOffset.value = result.next > (replace ? 0 : offset) ? result.next : null;
+				nextCursor.value = result.next_cursor || "";
 				total_documents.value = filters.folder_mode && !trashMode.value
 					? documents.value.filter(row => !row.is_folder).length : documents.value.length;
-				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
+				if (replace && !trashMode.value && window.location.pathname === documentUrl()) {
 					updateSearchSelection(query, selectionAtStart, result.exact_match);
 				}
 			} catch {
@@ -1842,10 +1851,11 @@
 					`,
 					setup() {
 						setupGridSizing(Vue, listFooter, view_mode, selected_doc);
-						Vue.watch([listFooter, nextOffset], ([footer, offset], previous, onCleanup) => {
+						Vue.watch([listFooter, nextOffset, nextCursor], ([footer, offset, cursor], previous, onCleanup) => {
 							if (!footer || offset == null || !window.IntersectionObserver) return;
-							const observer = new IntersectionObserver(([entry]) => {
-								if (entry?.isIntersecting && offset === nextOffset.value && !moreError.value) {
+							const observer = new IntersectionObserver((entries) => {
+								if (entries.at(-1)?.isIntersecting && offset === nextOffset.value
+									&& cursor === nextCursor.value && !moreError.value) {
 									void loadMore();
 								}
 							}, { root: footer.parentElement, rootMargin: "0px 0px 600px" });

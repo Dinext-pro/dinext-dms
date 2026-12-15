@@ -18,6 +18,7 @@ REQUIRED_CASE_SUITES = {
     "Document thumbnails in Grid View": "grid_thumbnails",
     "Adaptive Grid View layout": "grid_thumbnails",
     "DMS sidebar width": "sidebar_resize",
+    "Infinite scrolling in the DMS console": "document_infinite_scroll",
     "DMS saved view preferences": "saved_view_preferences",
     "DMS revision workflow diagram": "workflow_diagram",
 }
@@ -41,6 +42,9 @@ BROWSER = {
 }
 # The other case titles are literal strings in their specs.
 PARAMETERIZED_TITLES = {
+    "Infinite scrolling in the DMS console": {
+        f"loads each list using a server batch size of {size}" for size in (25, 10)
+    },
     "Installed Document providers": {
         f"opens the {kind} Document from the Desk list route" for kind in ("native", "managed")
     },

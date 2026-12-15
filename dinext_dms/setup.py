@@ -5,6 +5,7 @@ from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
 from dinext_dms import constants as c
+from dinext_dms.console_settings import DEFAULT_PAGE_SIZE, PAGE_SIZE_FIELD
 from dinext_dms.document_fields import (
     DEFAULT_FIELD_VERSION_RULE,
     FIELD_RULE,
@@ -67,6 +68,11 @@ def configure():
             _field(c.OWNER_FIELD, "Document Provider", "Data", no_copy=1, insert_after="user"),
         ],
         c.SETTINGS: [
+            _field(
+                PAGE_SIZE_FIELD, "DMS Results Page Size", "Int", default=str(DEFAULT_PAGE_SIZE),
+                insert_after="enable_full_text_search", hidden=0, read_only=0,
+                description="Number of cards loaded at a time in Document Management Console.",
+            ),
             _field(
                 "custom_dinext_ai_options", "Dinext AI Connection Options", "Code", options="JSON",
                 insert_after="openai_compatible_api_key", hidden=0, read_only=0,

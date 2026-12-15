@@ -77,6 +77,7 @@ doc_events["DocShare"] = {
 doc_events["Document Management Settings"] = {
     "on_update": ["dinext_dms.rag_config.rebuild_after_settings_change"],
     "validate": [
+        "dinext_dms.console_settings.validate_settings",
         "dinext_dms.link_rules.validate_settings",
         "dinext_dms.rag_config.validate_settings",
         "dinext_dms.document_fields.validate_version_settings",
