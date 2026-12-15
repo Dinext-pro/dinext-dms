@@ -64,6 +64,7 @@ catalog_specs=(
     cypress/e2e/document_metadata_layout.cy.js
     cypress/e2e/localization.cy.js
     cypress/e2e/grid_thumbnails.cy.js
+    cypress/e2e/document_infinite_scroll.cy.js
     cypress/e2e/sidebar_resize.cy.js
     cypress/e2e/saved_view_preferences.cy.js
 )
