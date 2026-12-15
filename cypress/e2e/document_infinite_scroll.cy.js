@@ -1,5 +1,5 @@
 import { loginDeskSession, visitDesk } from "../support/desk";
-import { data, editor, openNative, picker } from "../support/document_form";
+import { editor, openNative, picker } from "../support/document_form";
 
 const route = "/app/document-management-console";
 const method = "/api/method/dinext_dms.console.list_documents";
@@ -197,7 +197,8 @@ describe("Infinite scrolling in the DMS console", () => {
 	});
 
 	it("fetches before the bottom and keeps the selected card and loaded rows", () => {
-		const { document, v2 } = data();
+		const { document } = Cypress.env("dmsSearchToolbar");
+		const { working } = Cypress.env("dmsSidebarHeader");
 		let release;
 		const pending = new Cypress.Promise(resolve => { release = resolve; });
 		cy.intercept({ method: "GET", pathname: method }, request => {
@@ -211,7 +212,7 @@ describe("Infinite scrolling in the DMS console", () => {
 				reply(request, rows(1, 25), 31, "synthetic-next-page");
 			}
 		});
-		openNative(editor, document, v2);
+		openNative(editor, document, working);
 		cy.get(cards).should("have.length", 25);
 		cy.get(viewport).then(($list) => {
 			const { scrollHeight, clientHeight } = $list[0];
@@ -232,7 +233,7 @@ describe("Infinite scrolling in the DMS console", () => {
 		cy.get(cards).should("have.length", 26).first().should("contain.text", "DMS scrolling 0001");
 		cy.get(cards).last().should("contain.text", "DMS scrolling 0026");
 		cy.get(viewport).invoke("scrollTop").should("be.gt", 0);
-		cy.get(picker).should("have.value", v2);
+		cy.get(picker).should("have.value", working);
 		cy.get(more).should("not.be.visible");
 
 		cy.get(search).focus();
@@ -241,7 +242,7 @@ describe("Infinite scrolling in the DMS console", () => {
 		cy.get(search).focus();
 		cy.get('.view-toggles [title="List Cards"]').click();
 		cy.get(".paperless-large-card").should("have.length", 26);
-		cy.get(picker).should("have.value", v2);
+		cy.get(picker).should("have.value", working);
 	});
 
 	it("discards an old append when the search changes", () => {
