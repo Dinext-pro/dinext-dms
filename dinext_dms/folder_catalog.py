@@ -49,10 +49,12 @@ class FolderBrowser:
 
     def physical_scope(self):
         """None is a global document search; an empty set is an empty folder scope."""
-        if self.searching and not self.folder:
+        # At the root, the folder toggle adds navigable folders to the existing catalog.
+        # Selecting a specific folder still scopes documents to that folder.
+        if not self.folder:
             return None
         if not self.field_readable:
-            return set() if self.folder else None
+            return set()
         result = set()
         for name in ("", *self.tree.rows):
             location = self.tree.location(name)
