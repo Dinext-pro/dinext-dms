@@ -1056,3 +1056,11 @@ Loading preview...,Загружается предпросмотр…
 Expand preview,Развернуть предпросмотр
 The PDF preview could not be prepared.,Подготовить PDF для предпросмотра не удалось.
 Preparing PDF preview...,Готовится PDF для предпросмотра…
+Full Text,Полнотекстовый
+Semantic,Семантический
+DMS Full-Text Search,Полнотекстовый поиск DMS
+DMS Semantic Search,Семантический поиск DMS
+"Search titles, document numbers and readable file and scan text.","Поиск по заголовкам, номерам документов и доступному тексту файлов и сканов."
+Enter or Search sends the submitted query to the embedding service configured in DMS.,"При нажатии Enter или «Искать» текст запроса передаётся сервису эмбеддингов, настроенному в DMS."
+Text indexing failed. Check the background job log.,Ошибка индексации текста. Проверьте журнал фоновых заданий.
+Indexed fragments: {0},Проиндексировано фрагментов: {0}
