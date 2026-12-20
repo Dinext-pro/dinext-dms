@@ -1,4 +1,4 @@
-import { loginDeskSession, searchDeskDocuments, visitDesk } from "../support/desk";
+import { expandDesktopSearch, loginDeskSession, searchDeskDocuments, visitDesk } from "../support/desk";
 import { consoleUrl, picker } from "../support/document_form";
 
 const sidebar = ".managed-sidebar";
@@ -47,17 +47,20 @@ describe("Document revision author", () => {
 
 	it("finds a document by author and shows its category in each console view", () => {
 		const data = fixture();
-		loginDeskSession(data.author);
+		loginDeskSession("Administrator");
 		visitDesk("/app/document-management-console");
+		expandDesktopSearch();
 		cy.get('.view-toggles button[title="Grid View"]').click();
 		for (const query of [data.fullName, data.author.toUpperCase()]) {
 			searchDeskDocuments(query);
 			cy.contains(".paperless-card", data.title).find("[data-dms-result-category]")
 				.should("be.visible").and("have.text", data.category);
 		}
+		expandDesktopSearch();
 		cy.get('.view-toggles button[title="List Cards"]').click();
 		cy.contains(".paperless-large-card", data.title).find(".doc-meta-row")
 			.should("contain.text", data.category);
+		expandDesktopSearch();
 		cy.get('.view-toggles button[title="Table View"]').click();
 		cy.contains(".paperless-list tbody tr", data.title).should("contain.text", data.category);
 	});
