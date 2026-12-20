@@ -45,14 +45,21 @@ describe("Document revision author", () => {
 		cy.get(author).should("contain.text", data.alternate).find("input:visible").should("not.exist");
 	});
 
-	it("finds a document by author in the console", () => {
+	it("finds a document by author and shows its category in each console view", () => {
 		const data = fixture();
 		loginDeskSession(data.author);
 		visitDesk("/app/document-management-console");
+		cy.get('.view-toggles button[title="Grid View"]').click();
 		for (const query of [data.fullName, data.author.toUpperCase()]) {
 			searchDeskDocuments(query);
-			cy.contains(".paperless-app", data.title).should("be.visible");
+			cy.contains(".paperless-card", data.title).find("[data-dms-result-category]")
+				.should("be.visible").and("have.text", data.category);
 		}
+		cy.get('.view-toggles button[title="List Cards"]').click();
+		cy.contains(".paperless-large-card", data.title).find(".doc-meta-row")
+			.should("contain.text", data.category);
+		cy.get('.view-toggles button[title="Table View"]').click();
+		cy.contains(".paperless-list tbody tr", data.title).should("contain.text", data.category);
 	});
 
 	it("opens the matching effective revision from Desk and respects the reader's access", () => {
@@ -62,7 +69,8 @@ describe("Document revision author", () => {
 		cy.get("#navbar-search").type(data.fullName);
 		cy.contains(".awesomplete li", data.title).should("be.visible");
 		cy.get("#navbar-search").type("{enter}");
-		cy.contains(desk + " .result-section-link", data.title).should("be.visible");
+		cy.contains(desk + " .result-section-link", data.title).closest(".result").find(".description")
+			.should("be.visible").and("contain.text", data.category);
 		cy.intercept("**/api/method/frappe.utils.global_search.search*").as("deskAuthorSearch");
 		cy.get(desk + " .search-input").clear().type(data.author);
 		cy.wait("@deskAuthorSearch");

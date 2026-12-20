@@ -667,7 +667,7 @@ def seed_revision_author_scenario():
     return {
         "document": effective.document, "effective": effective.name, "working": working.name,
         "project": project, "title": title, "fullName": full_name, "author": author,
-        "alternate": alternate, "reader": READER,
+        "alternate": alternate, "reader": READER, "category": ARCHIVE_CATEGORY,
     }
 
 

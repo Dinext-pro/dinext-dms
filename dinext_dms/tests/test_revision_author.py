@@ -40,10 +40,11 @@ class TestRevisionAuthor(FrappeTestCase):
                 rows = console.list_documents({"query": query})["items"]
                 match = next(row for row in rows if row.get("document") == document)
                 self.assertEqual(match["name"], data["effective"])
+                self.assertEqual(match["category"], data["category"])
                 self.assertEqual(match["snippet"], data["fullName"])
                 visible = next(row for row in desk_search(SearchQuery(query)) if row["name"] == document)
                 self.assertIn(f"revision={data['effective']}", visible["route"])
-                self.assertEqual(visible["summary"], data["fullName"])
+                self.assertEqual(visible["summary"], f"{data['category']} · {data['fullName']}")
 
             rows = console.list_documents({"query": data["alternate"].upper(), "scope": "working"})["items"]
             match = next(row for row in rows if row.get("document") == document)

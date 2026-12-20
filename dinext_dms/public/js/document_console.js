@@ -1871,6 +1871,8 @@
 					...component(`
 						<FolderItem v-if="document.is_folder" :row="document" />
 						<small v-else-if="document.folder_path" class="dms-folder-path">{{ document.folder_path }}</small>
+						<small v-if="view_mode === 'grid' && filters.search.trim() && document.category"
+							class="text-muted" data-dms-result-category>{{ document.category }}</small>
 						<img v-if="view_mode === 'grid' && document.thumbnail_url && document.thumbnail_url !== failedThumbnail"
 							:key="document.thumbnail_url" :src="document.thumbnail_url" class="dms-grid-thumbnail"
 							alt="" loading="lazy" decoding="async" @error="failedThumbnail = $event.target.getAttribute('src')" />
@@ -1878,7 +1880,7 @@
 							@click.stop="selectAssignedRevision(document)">
 							<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
 						</button>
-					`, { selectAssignedRevision, view_mode }, ["document"]),
+					`, { filters, selectAssignedRevision, view_mode }, ["document"]),
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {
