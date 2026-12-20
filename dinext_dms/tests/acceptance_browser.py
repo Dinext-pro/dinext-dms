@@ -23,7 +23,7 @@ from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
-    seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_exit_scenarios,
+    seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_author_scenario, seed_revision_exit_scenarios,
     seed_workflow_diagram_scenario, seed_workflow_request_cards,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
@@ -289,9 +289,18 @@ def main():
         viewers = seed_preview_viewer_fixtures()
         primary = seed_primary_context_access()
         frappe.set_user("Administrator")
+        revision_author = seed_revision_author_scenario()
+        if frappe.local.site == "ci.test":
+            from dinext_common.portal import search_settings
+
+            settings = frappe.get_single(search_settings.SETTINGS)
+            settings.enabled = 1
+            settings.enabled_providers = "dinext_dms.portal_search.search"
+            settings.save()
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
-        create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user])
+        create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user,
+                                         revision_author["author"]])
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
         data["dmsCustomTarget"] = custom_form
@@ -302,6 +311,7 @@ def main():
         data["dmsOriginalPreviews"] = originals
         data["dmsPilotViewers"] = viewers
         data["dmsPrimaryContextAccess"] = primary
+        data["dmsRevisionAuthor"] = revision_author
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
