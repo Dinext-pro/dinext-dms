@@ -122,12 +122,13 @@ def configure():
             ),
         ],
     }
+    configure_document_folder_index()
     create_custom_fields(fields, update=True)
     configure_document_details()
     console_settings.configure_default()
     configure_version_fields()
     configure_file_marker()
-    configure_folder_indexes()
+    configure_file_folder_index()
     configure_link_doctypes()
     configure_field_versioning()
     _set_document_field_defaults()
@@ -182,10 +183,25 @@ def configure_file_marker():
     ]}, update=True)
 
 
-def configure_folder_indexes():
-    for doctype in ("File", c.DOCUMENT):
-        if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "folder"):
-            frappe.db.add_index(doctype, ["folder"])
+def configure_document_folder_index():
+    if not frappe.db.table_exists(c.DOCUMENT):
+        return
+    folder = frappe.get_meta(c.DOCUMENT, cached=False).get_field("folder")
+    if not folder:
+        return
+
+    if not folder.search_index:
+        make_property_setter(c.DOCUMENT, "folder", "search_index", 1, "Check")
+
+    if frappe.db.has_column(c.DOCUMENT, "folder") and not frappe.db.get_column_index(
+        f"tab{c.DOCUMENT}", "folder"
+    ):
+        frappe.db.add_index(c.DOCUMENT, ["folder"])
+
+
+def configure_file_folder_index():
+    if frappe.db.table_exists("File") and frappe.db.has_column("File", "folder"):
+        frappe.db.add_index("File", ["folder"])
 
 
 def install_default_categories():
