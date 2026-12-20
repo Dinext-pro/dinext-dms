@@ -3,6 +3,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import frappe
+from frappe.database.mariadb.schema import MariaDBTable
 from frappe.tests.utils import FrappeTestCase
 
 from dinext_dms import catalog, console, constants as c
@@ -59,6 +60,18 @@ class TestFolderCatalog(FrappeTestCase):
 
     def page(self, folder=None, **filters):
         return console.list_documents({"folder_mode": True, "folder": self.root if folder is None else folder, **filters})
+
+    def test_document_folder_index_survives_schema_sync(self):
+        table = MariaDBTable(c.DOCUMENT)
+        table.setup_table_columns()
+        folder = table.columns["folder"]
+
+        self.assertTrue(folder.set_index)
+        self.assertIsNotNone(frappe.db.get_column_index(table.table_name, "folder"))
+
+        folder.build_for_alter_table(table.current_columns["folder"])
+        self.assertNotIn(folder, table.drop_index)
+        self.assertNotIn(folder, table.add_index)
 
     def test_saved_folder_is_restored_and_an_unavailable_view_fails_closed(self):
         view = console.save_saved_view("Catalog " + frappe.generate_hash(), {"folder_mode": True, "folder": self.root})
