@@ -11,7 +11,7 @@ from frappe.model.base_document import BaseDocument
 from frappe.model.naming import set_new_name
 from frappe.utils import cint, strip_html
 
-from dinext_dms import constants as c
+from dinext_dms import authors, constants as c
 from dinext_dms.access import (
     document_allowed, document_role_permission, require_document, require_revision, visible_primary_context,
 )
@@ -218,6 +218,12 @@ def can_read_ocr(user=None):
     return "ocr_content" in _permissions(frappe.get_meta(c.DOCUMENT), "read", user=user)
 
 
+def can_read_author(user=None):
+    meta = frappe.get_meta(c.DOCUMENT)
+    field = meta.get_field(c.REVISION_AUTHOR)
+    return bool(field and not field.hidden and field.fieldname in _permissions(meta, "read", user=user))
+
+
 def _fields(parent, rules, right, *, managed=True, include_requests=False):
     from dinext_dms.approver_selection import enabled
 
@@ -230,7 +236,11 @@ def _fields(parent, rules, right, *, managed=True, include_requests=False):
         df.fieldname: df
         for df in parent.meta.fields
         if df.fieldname in permitted
-        and (supported_field(df) or include_requests and df.fieldname in c.WORKFLOW_REQUEST_FIELDS)
+        and (
+            supported_field(df)
+            or right == "read" and df.fieldname == c.REVISION_AUTHOR
+            or include_requests and df.fieldname in c.WORKFLOW_REQUEST_FIELDS
+        )
         and (managed or df.fieldname != c.EFFECTIVE_DATE)
         and (not managed and df.fieldname in STANDALONE_DETAILS_FIELDS or _visible(df, rules.get(df.fieldname)))
         and (right == "read" or (
@@ -465,6 +475,8 @@ def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldPr
     values = _revision_values(parent, revision, {
         key: parent.get(key) for key in SHARED_FIELDS | READ_ONLY if key in fields
     })
+    if c.REVISION_AUTHOR in fields:
+        values[c.REVISION_AUTHOR] = authors.label(authors.profile(revision.owner))
     context = visible_primary_context(parent, user) or {}
     values.update(party_type=context.get("doctype"), party_name=context.get("name"))
     values["versions"] = []
