@@ -624,6 +624,53 @@ def seed_document_form_scenarios():
     finally:
         frappe.set_user(actor)
 
+
+def seed_revision_author_scenario():
+    """Create a synthetic project with revisions by two different users."""
+    from dinext_dms.access import permission_user
+    from dinext_dms.ingestion import ingest
+    from dinext_dms.revisions import register_archive
+
+    seed(with_workflow=False)
+    run = frappe.generate_hash(length=8)
+    author = f"dms-author.{run}@example.test"
+    alternate = f"dms-author-draft.{run}@example.test"
+    for email, last_name in ((author, f"Север{run}"), (alternate, f"Юг{run}")):
+        frappe.get_doc({
+            "doctype": "User", "email": email, "first_name": "Алина", "middle_name": "Игоревна",
+            "last_name": last_name, "user_type": "System User", "language": "en", "send_welcome_email": 0,
+            "roles": [{"role": role} for role in (c.READER, c.EDITOR, c.REGISTRAR, "Projects User")],
+        }).insert()
+        frappe.get_doc(doctype="User Permission", user=email, allow="Company", for_value=COMPANY).insert()
+
+    full_name = frappe.db.get_value("User", author, "full_name")
+    frappe.db.set_value("User", alternate, "full_name", "")
+    project = seed_attachment_project(f"DMS-LOCAL-DEMO Revision Author {run}", editor=author, unique_name=True)
+    frappe.share.add("Project", project, alternate, read=1, write=1, notify=0)
+    frappe.share.add("Project", project, READER, read=1, notify=0)
+
+    title = f"DMS-LOCAL-DEMO Revision Author {run}"
+    with permission_user(author):
+        effective = ingest(
+            title=title, filename="published.txt", content=b"Synthetic published file",
+            company=COMPANY, category=ARCHIVE_CATEGORY, management_mode=c.ARCHIVE,
+            primary_doctype="Project", primary_name=project, operation_id=frappe.generate_hash(length=24),
+        )
+        register_archive(effective.name, frappe.generate_hash(length=24))
+
+    with permission_user(alternate):
+        working = ingest(
+            title=title, filename="working.txt", content=b"Synthetic working file",
+            document=effective.document, operation_id=frappe.generate_hash(length=24),
+        )
+
+    return {
+        "document": effective.document, "effective": effective.name, "working": working.name,
+        "project": project, "title": title, "fullName": full_name, "author": author,
+        "alternate": alternate, "reader": READER, "category": ARCHIVE_CATEGORY,
+    }
+
+
 def seed_document_metadata_scenarios():
     """Install a console layout example scoped to two synthetic categories."""
     from frappe.custom.doctype.custom_field.custom_field import create_custom_fields

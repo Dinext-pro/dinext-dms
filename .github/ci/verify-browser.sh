@@ -62,6 +62,7 @@ catalog_specs=(
     cypress/e2e/custom_form_documents.cy.js
     cypress/e2e/semantic_rebuild.cy.js
     cypress/e2e/document_metadata_layout.cy.js
+    cypress/e2e/revision_author.cy.js
     cypress/e2e/localization.cy.js
     cypress/e2e/grid_thumbnails.cy.js
     cypress/e2e/document_infinite_scroll.cy.js

@@ -1,5 +1,7 @@
 """Install app-owned roles and fields on the upstream document types."""
 
+import json
+
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
@@ -121,6 +123,7 @@ def configure():
         ],
     }
     create_custom_fields(fields, update=True)
+    configure_document_details()
     console_settings.configure_default()
     configure_version_fields()
     configure_file_marker()
@@ -134,6 +137,39 @@ def configure():
     configure_sharing()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def configure_document_details():
+    create_custom_fields({c.DOCUMENT: [
+        _field(c.DOCUMENT_DATA_TAB, "Data", "Tab Break"),
+        _field(c.REVISION_AUTHOR, "Author", "Data", insert_after="title", hidden=0, is_virtual=1),
+    ]}, update=True)
+
+    meta = frappe.get_meta(c.DOCUMENT, cached=False)
+    current = [field.fieldname for field in meta.fields]
+    order = [c.DOCUMENT_DATA_TAB]
+    for fieldname in current:
+        if fieldname in (c.DOCUMENT_DATA_TAB, c.REVISION_AUTHOR):
+            continue
+        order.append(fieldname)
+        if fieldname == "title":
+            order.append(c.REVISION_AUTHOR)
+
+    saved_order = json.loads(meta.get("field_order") or "[]")
+    if current == order and saved_order[:1] == [c.DOCUMENT_DATA_TAB]:
+        return
+
+    value = json.dumps(order)
+    existing = frappe.db.get_value("Property Setter", {
+        "doc_type": c.DOCUMENT, "doctype_or_field": "DocType", "property": "field_order",
+    })
+    if existing:
+        setter = frappe.get_doc("Property Setter", existing, for_update=True)
+        setter.value = value
+        setter.save(ignore_permissions=True)
+    else:
+        make_property_setter(c.DOCUMENT, None, "field_order", value, "Data", for_doctype=True,
+                             is_system_generated=False)
 
 
 def configure_file_marker():

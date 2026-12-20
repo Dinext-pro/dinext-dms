@@ -21,6 +21,7 @@ REQUIRED_CASE_SUITES = {
     "Infinite scrolling in the DMS console": "document_infinite_scroll",
     "DMS saved view preferences": "saved_view_preferences",
     "DMS revision workflow diagram": "workflow_diagram",
+    "Document revision author": "revision_author",
 }
 BROWSER = {
     "DXF and GLB previews in the DMS console": "preview_viewers",

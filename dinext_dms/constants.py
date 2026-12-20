@@ -54,6 +54,8 @@ TARGET_CREATION = "custom_primary_creation"
 EFFECTIVE = "custom_effective_revision"
 WORKING = "custom_working_revision"
 CATEGORY_MODE = "custom_dinext_mode"
+DOCUMENT_DATA_TAB = "custom_dinext_data_tab"
+REVISION_AUTHOR = "custom_dinext_revision_author"
 
 REQUEST_REVIEW = "Request Document Review"
 APPROVE_ACTION = "Approve Document Revision"
