@@ -11,6 +11,20 @@
 		});
 	}
 
+	const previewBundles = new Map();
+
+	function loadPreviewBundle(name) {
+		const path = frappe.assets.bundled_asset(name);
+		if (!path.startsWith("/assets/")) throw new Error("Preview viewer bundle is unavailable");
+		if (!previewBundles.has(path)) {
+			previewBundles.set(path, loadScript(path).catch(error => {
+				previewBundles.delete(path);
+				throw error;
+			}));
+		}
+		return previewBundles.get(path);
+	}
+
 	async function prepare() {
 		// Desk already loaded the form bundle and its sidebar extensions.
 		await Promise.all([
@@ -501,6 +515,7 @@
 		const preferredSidebarWidth = ref(null);
 		const listFooter = ref(null);
 		const nextOffset = ref(null);
+		const nextCursor = ref("");
 		const loadingMore = ref(false);
 		const moreError = ref("");
 		const blocked = ref(false);
@@ -533,7 +548,7 @@
 		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
-		let nextCursor = "";
+		let pageSize;
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
@@ -585,7 +600,8 @@
 			loadingMore.value = false;
 			moreError.value = "";
 			requestedFilters = undefined;
-			nextCursor = "";
+			nextCursor.value = "";
+			pageSize = undefined;
 		}
 
 		function blockFilters(folderUnavailable = false) {
@@ -626,7 +642,7 @@
 			try {
 				const useSemantic = semanticMode.value && semanticAvailable.value && query;
 				const args = { filters: criteria, start: offset };
-				if (!trashMode.value && !useSemantic) args.cursor = nextCursor;
+				if (!trashMode.value) args.cursor = nextCursor.value;
 				const result = trashMode.value
 					? await request("trash", "list_trashed", args)
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
@@ -636,6 +652,13 @@
 					return;
 				}
 
+				if (append && !result.reset_paging && pageSize != null && result.page_size !== pageSize) {
+					return fetchDocuments();
+				}
+				const replace = !append || result.reset_paging;
+				if (result.reset_paging && listFooter.value?.parentElement) listFooter.value.parentElement.scrollTop = 0;
+				pageSize = result.page_size;
+
 				listError.value = result.notice || "";
 				if (filters.folder_mode && !trashMode.value) folders.apply(result);
 				const items = result.items.map((row) => {
@@ -643,7 +666,7 @@
 					const view = { ...present(row), folder_path: row.folder_path };
 					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
 				});
-				if (append) {
+				if (!replace) {
 					const seen = new Set(documents.value.map(({ name }) => name));
 					for (const item of items) {
 						if (seen.has(item.name)) continue;
@@ -653,11 +676,11 @@
 				} else {
 					documents.value = items;
 				}
-				nextOffset.value = result.next > offset ? result.next : null;
-				nextCursor = result.next_cursor || "";
+				nextOffset.value = result.next > (replace ? 0 : offset) ? result.next : null;
+				nextCursor.value = result.next_cursor || "";
 				total_documents.value = filters.folder_mode && !trashMode.value
 					? documents.value.filter(row => !row.is_folder).length : documents.value.length;
-				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
+				if (replace && !trashMode.value && window.location.pathname === documentUrl()) {
 					updateSearchSelection(query, selectionAtStart, result.exact_match);
 				}
 			} catch {
@@ -1461,6 +1484,148 @@
 			}
 		}
 
+		const OriginalPreview = {
+			props: ["file", "filename"],
+			template: `
+				<div class="doc-preview dms-original-preview" :aria-busy="loading">
+					<p v-if="!file || failed" class="text-muted dms-no-preview" role="status">{{ __("Preview not available") }}</p>
+					<p v-else-if="loading" class="text-preview-loading" role="status">{{ __("Loading text...") }}</p>
+					<pre v-else-if="file.format === 'txt'" class="text-preview-pre" tabindex="0"><code>{{ text }}</code></pre>
+					<img v-else :src="file.url" :alt="filename" @error="failed = true" />
+				</div>
+			`,
+			setup(props) {
+				const loading = ref(props.file?.format === "txt");
+				const text = ref("");
+				const failed = ref(false);
+				const request = new AbortController();
+				Vue.onBeforeUnmount(() => request.abort());
+				Vue.onMounted(async () => {
+					if (!loading.value) return;
+					try {
+						const response = await fetch(props.file.url, {
+							signal: request.signal, mode: "same-origin", redirect: "error",
+						});
+						if (!response.ok || !response.headers.get("content-type")?.startsWith("text/plain")) {
+							throw new Error("Text preview unavailable");
+						}
+						const content = await response.text();
+						if (!request.signal.aborted) text.value = content;
+					} catch {
+						if (!request.signal.aborted) failed.value = true;
+					} finally {
+						if (!request.signal.aborted) loading.value = false;
+					}
+				});
+				return { __, loading, text, failed };
+			},
+		};
+
+		const InteractivePreview = {
+			props: ["file", "filename"],
+			template: `
+				<div class="doc-preview dms-interactive-preview" :aria-busy="loading">
+					<div ref="frame" class="dms-viewer-frame"></div>
+					<p v-if="loading || failed" class="text-muted dms-no-preview dms-viewer-status" role="status">
+						{{ failed ? __("Interactive preview is unavailable.") : __("Loading preview...") }}
+					</p>
+					<button v-if="!loading && !failed" type="button" class="fullscreen-btn" data-action="expand-preview"
+						:title="__('Expand preview')" :aria-label="__('Expand preview')" @click="expand">
+						<i class="fa fa-expand" aria-hidden="true"></i>
+					</button>
+				</div>
+			`,
+			setup(props) {
+				const frame = ref(null);
+				const loading = ref(true);
+				const failed = ref(false);
+				let request, host, dialog, dispose, page;
+
+				function release() {
+					request?.abort();
+					request = null;
+					dialog?.hide();
+					dispose?.();
+					dispose = null;
+					host?.remove();
+					host = null;
+				}
+
+				function onPageHide(event) {
+					if (event.target === event.currentTarget) release();
+				}
+
+				function onPageShow(event) {
+					// Give the console's route handler a chance to replace the card first.
+					if (event.target === event.currentTarget) void Vue.nextTick(load);
+				}
+
+				async function load() {
+					if (request || !frame.value?.isConnected || !page.is(":visible")) return;
+					request = new AbortController();
+					const { signal } = request;
+					const container = document.createElement("div");
+					container.className = "dms-viewer-surface";
+					host = container;
+					frame.value.append(container);
+					loading.value = true;
+					failed.value = false;
+					try {
+						const [response] = await Promise.all([
+							fetch(props.file.url, { signal, mode: "same-origin", redirect: "error" }),
+							loadPreviewBundle(props.file.bundle),
+						]);
+						if (!response.ok) throw new Error("Preview unavailable");
+						const blob = await response.blob();
+						if (signal.aborted) return;
+						const viewer = frappe.document_management.preview_viewers?.[props.file.viewer];
+						if (typeof viewer !== "function") throw new Error("Preview viewer did not register");
+						const cleanup = await viewer({ container, file: blob, filename: props.filename, signal });
+						if (signal.aborted) cleanup?.();
+						else dispose = cleanup;
+					} catch {
+						if (!signal.aborted) failed.value = true;
+					} finally {
+						if (!signal.aborted) loading.value = false;
+					}
+				}
+
+				Vue.onMounted(() => {
+					// Desk keeps the Vue app mounted when it hides this page.
+					page = $(frame.value).closest(".page-container");
+					page.on("hide", onPageHide).on("show", onPageShow);
+					void load();
+				});
+
+				function expand() {
+					if (dialog || !request) return;
+					dialog = new frappe.ui.Dialog({
+						title: frappe.utils.escape_html(props.filename),
+						size: "extra-large",
+						// Bootstrap ignores hide() during the opening animation.
+						animate: false,
+						fields: [{ fieldname: "preview", fieldtype: "HTML" }],
+						onhide() {
+							if (request) frame.value.append(host);
+							const wrapper = dialog.$wrapper;
+							dialog = null;
+							wrapper.one("hidden.bs.modal", () => wrapper.remove());
+						},
+					});
+					dialog.$wrapper.attr("aria-busy", "false");
+					const target = dialog.fields_dict.preview.$wrapper[0];
+					dialog.$wrapper.one("shown.bs.modal", () => target.append(host));
+					dialog.show();
+				}
+
+				Vue.onBeforeUnmount(() => {
+					page?.off("hide", onPageHide).off("show", onPageShow);
+					release();
+				});
+				return { __, frame, loading, failed, expand };
+			},
+		};
+
 		const text = {
 			semantic: __("Semantic Search"),
 			chat: __("Chat with Documents"),
@@ -1686,10 +1851,11 @@
 					`,
 					setup() {
 						setupGridSizing(Vue, listFooter, view_mode, selected_doc);
-						Vue.watch([listFooter, nextOffset], ([footer, offset], previous, onCleanup) => {
+						Vue.watch([listFooter, nextOffset, nextCursor], ([footer, offset, cursor], previous, onCleanup) => {
 							if (!footer || offset == null || !window.IntersectionObserver) return;
-							const observer = new IntersectionObserver(([entry]) => {
-								if (entry?.isIntersecting && offset === nextOffset.value && !moreError.value) {
+							const observer = new IntersectionObserver((entries) => {
+								if (entries.at(-1)?.isIntersecting && offset === nextOffset.value
+									&& cursor === nextCursor.value && !moreError.value) {
 									void loadMore();
 								}
 							}, { root: footer.parentElement, rootMargin: "0px 0px 600px" });
@@ -1705,6 +1871,8 @@
 					...component(`
 						<FolderItem v-if="document.is_folder" :row="document" />
 						<small v-else-if="document.folder_path" class="dms-folder-path">{{ document.folder_path }}</small>
+						<small v-if="view_mode === 'grid' && filters.search.trim() && document.category"
+							class="text-muted" data-dms-result-category>{{ document.category }}</small>
 						<img v-if="view_mode === 'grid' && document.thumbnail_url && document.thumbnail_url !== failedThumbnail"
 							:key="document.thumbnail_url" :src="document.thumbnail_url" class="dms-grid-thumbnail"
 							alt="" loading="lazy" decoding="async" @error="failedThumbnail = $event.target.getAttribute('src')" />
@@ -1712,10 +1880,11 @@
 							@click.stop="selectAssignedRevision(document)">
 							<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
 						</button>
-					`, { selectAssignedRevision, view_mode }, ["document"]),
+					`, { filters, selectAssignedRevision, view_mode }, ["document"]),
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {
+					components: { OriginalPreview, InteractivePreview },
 					template: `
 						<div ref="anchor" class="managed-revision" v-show="!headerTarget || !document.document_file">
 							<Teleport :to="headerTarget" :disabled="!headerTarget">
@@ -1768,7 +1937,16 @@
 						<p v-if="openingDocument" class="text-muted dms-no-preview" role="status" data-dms-opening>
 							<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> {{ __("Loading...") }}
 						</p>
-						<p v-else-if="activeTab === 'dms_preview' && !document.document_file" class="text-muted dms-no-preview">{{ text.noPreview }}</p>
+						<template v-else-if="activeTab === 'dms_preview' && !document.document_file">
+							<InteractivePreview v-if="currentRevision?.inline_preview?.viewer" :key="currentRevision.name"
+								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
+							<p v-else-if="currentRevision?.prepares_preview" class="text-muted dms-no-preview" role="status"
+								:data-preview-status="currentRevision.preview_status">{{ currentRevision.preview_status === "Failed"
+									? __("The PDF preview could not be prepared.") : __("Preparing PDF preview...") }}</p>
+							<OriginalPreview v-else-if="currentRevision?.filename" :key="currentRevision.name"
+								:file="currentRevision.inline_preview" :filename="currentRevision.filename" />
+							<p v-else class="text-muted dms-no-preview">{{ text.noPreview }}</p>
+						</template>
 					`,
 					setup() {
 						const anchor = ref(null);

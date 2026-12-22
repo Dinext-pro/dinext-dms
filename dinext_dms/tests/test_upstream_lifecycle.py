@@ -213,7 +213,9 @@ class TestLifecyclePermissions(TestCase):
         allow.assert_called_once_with(data, "edit")
         self.assertEqual(result, {"document": data.name, **dates})
         read_stamp.assert_called_once_with(data, revision)
-        self.assertEqual(edit.call_args.args, (data.name, revision.name, dates, "revision-stamp"))
+        self.assertEqual(edit.call_args.args, (
+            data.name, revision.name, {"review_date": dates["review_date"]}, "revision-stamp",
+        ))
 
     def test_scheduler_omits_denied_owners_and_sends_each_allowed_reminder_once(self):
         from document_management.frappe_document_management.utils import archive_lifecycle as reminders

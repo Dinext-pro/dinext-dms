@@ -98,10 +98,18 @@ class TestDocumentFields(FrappeTestCase):
             console.edit_document(document, self.v1.name, {"ocr_content": "Unauthorized"}, expected=reader["stamp"])
 
     def test_field_version_rule_changes_future_saves_only(self):
+        from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+
         from dinext_dms.document_fields import FIELD_VERSION_RULES
         from dinext_dms.setup import configure_field_versioning
 
         document = self.v1.document
+        frappe.set_user("Administrator")
+        frappe.db.savepoint("description_on_submit")
+        self.addCleanup(frappe.clear_cache, doctype=c.DOCUMENT)
+        self.addCleanup(frappe.db.rollback, save_point="description_on_submit")
+        make_property_setter(c.DOCUMENT, "description", "allow_on_submit", 1, "Check")
+        frappe.set_user(AUTHOR)
         initial = console.get_revision_fields(document, self.v1.name)
         frappe.set_user("Administrator")
         settings = frappe.get_doc(c.SETTINGS)

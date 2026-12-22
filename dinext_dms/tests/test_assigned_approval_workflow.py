@@ -8,6 +8,7 @@ from dinext_dms import api, approvals, constants as c, document_fields
 from dinext_dms.approver_selection import assigned_users
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import snapshot_fields
+from dinext_dms.tests.fixtures import set_workflow_request
 from dinext_dms.tests.fixtures import AUTHOR, COMPANY, READER, RESTRICTED, REVIEWER_1, REVIEWER_2, seed
 from dinext_dms.workflow_setup import (
     ASSIGNED_APPROVAL, _ensure_workflow_records, create_approval_workflow, next_selection_order,
@@ -28,11 +29,13 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
 
     def _draft(self, field_values):
         frappe.set_user(AUTHOR)
-        return ingest(
+        draft = ingest(
             title="DMS-LOCAL-DEMO Assigned " + self.key, operation_id=self._request_id(), filename="assigned.txt",
             content=b"Selected workflow verification", company=COMPANY, category=self.category.name,
             field_values=field_values,
         )
+        set_workflow_request(draft, c.REVIEW_REQUESTED)
+        return draft.reload()
 
     def test_stored_users_select_the_higher_priority_route_and_use_existing_permissions(self):
         # Some installations customize native User Group permissions.
@@ -106,7 +109,7 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
         self.assertEqual(revision.publication_status, c.AWAITING_EFFECTIVE_DATE)
         self.assertEqual(revision.docstatus, 0)
 
-    def test_author_only_selection_leaves_an_editable_draft_without_tasks(self):
+    def test_author_only_selection_preserves_the_existing_start_task(self):
         name = self._new_assigned_route()
         reviewer_actions = [row for row in frappe.get_doc("Workflow", name).transitions
                             if row.action in (c.APPROVE_ACTION, c.REJECT_ACTION)]
@@ -123,12 +126,13 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
 
         revision.reload()
         self.assertEqual(revision.workflow_state, c.DRAFT)
-        self.assertFalse(revision.sealed_at or revision.review_requested or revision.review_key)
+        self.assertTrue(revision.review_requested)
+        self.assertFalse(revision.sealed_at or revision.review_key)
         self.assertEqual(assigned_users(revision), [AUTHOR])
         self.assertEqual(tuple(frappe.db.after_commit._functions), callbacks)
         reference = {"reference_doctype": c.REVISION, "reference_name": revision.name}
-        self.assertFalse(frappe.db.exists("Workflow Task", reference))
-        self.assertFalse(frappe.db.exists("Workflow Action", reference))
+        self.assertFalse(frappe.db.exists("Workflow Task", {**reference, "workflow_state": ("!=", c.DRAFT)}))
+        self.assertFalse(frappe.db.exists("Workflow Task", {**reference, "status": "Completed"}))
         self.assertFalse(frappe.db.exists("Notification Log", {
             "document_type": c.REVISION, "document_name": revision.name,
         }))
@@ -148,9 +152,10 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
             approvals.request_review(revision.name, key, ASSIGNED_APPROVAL)
 
         self.assertEqual(revision.reload().workflow_state, c.DRAFT)
-        self.assertFalse(revision.review_requested or revision.sealed_at or revision.review_key)
-        self.assertFalse(frappe.db.exists("Workflow Process", {
-            "reference_doctype": c.REVISION, "reference_name": revision.name,
+        self.assertTrue(revision.review_requested)
+        self.assertFalse(revision.sealed_at or revision.review_key)
+        self.assertTrue(frappe.db.exists("Workflow Process", {
+            "reference_doctype": c.REVISION, "reference_name": revision.name, "status": "Prepared",
         }))
         frappe.set_user("Administrator")
         self.category.set("roles_with_access", [{"role": c.READER}])

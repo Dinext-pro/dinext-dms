@@ -11,7 +11,8 @@ from frappe.utils import get_url, get_url_to_form, now_datetime
 
 from dinext_dms import approver_selection, constants as c
 from dinext_dms.access import (
-    document_allowed, permission_user, require_document, require_revision, revision_allowed, roles,
+    dms_submit_permissions, document_allowed, permission_user, require_document, require_primary_record_read,
+    require_revision, revision_allowed, roles,
 )
 from dinext_dms.ingestion import validated_operation
 from dinext_dms.revisions import (
@@ -19,7 +20,9 @@ from dinext_dms.revisions import (
     assert_working,
     lock_revision,
     require_workflow_editor,
+    can_edit_current_fields,
     is_published_revision,
+    is_unsealed_draft,
     verify_snapshot,
 )
 
@@ -56,10 +59,6 @@ def vote_context():
 
 
 def lock_dependencies(doctype, name):
-    from dinext_dms import acknowledgment
-
-    if doctype == acknowledgment.DOCTYPE:
-        return acknowledgment.lock_dependencies(name)
     if doctype == c.REVISION:
         parent = frappe.db.get_value(c.REVISION, name, "document")
         if parent:
@@ -103,17 +102,41 @@ class _ReviewWithoutApprovers(Exception):
     pass
 
 
+def editable_requests(parent, record):
+    if parent.get(c.WORKING) == record.name and is_unsealed_draft(record):
+        return set(c.WORKFLOW_REQUEST_FIELDS)
+    if record.docstatus != 1 or not can_edit_current_fields(parent, record):
+        return set()
+    if not record.get(c.ACK_STATE):
+        return {c.ACK_REQUESTED}
+
+    from dinext_common.workflow_approval.scenarios import service
+
+    process = service.active_process(record)
+    if process:
+        allowed = process.status == "Prepared" and acknowledgment_workflow(
+            frappe.get_cached_doc("Workflow", process.workflow)
+        )
+    else:
+        previous = frappe.db.get_value(service.CONTEXT, service.source_key(record), "last_process")
+        # Clearing a prepared request leaves the initial state on the revision.
+        allowed = previous and frappe.db.get_value(service.PROCESS, previous, ["status", "started_at"]) == (
+            "Cancelled", None,
+        )
+    return {c.ACK_REQUESTED} if allowed else set()
+
+
 def draft_lifecycle_actions(parent, record):
     actions = {"can_submit": False, "can_request_review": False, "review_workflow": None}
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+    if parent.get(c.WORKING) != record.name or not is_unsealed_draft(record):
         return actions
     can_start = document_allowed(parent, frappe.session.user, "edit")
     try:
         route = approval_route(parent, record, validate=can_start)
         if route:
             actions["review_workflow"] = route.name
-            if can_start:
-                starts = _start_actions(route, _review_probe(record))
+            if can_start and record.review_requested:
+                starts = _start_actions(route, record)
                 actions["review_transitions"] = [
                     {"action": row.action, "next_state": row.next_state, "transition_uuid": row.custom_transition_uuid,
                      "comment_is_required": bool(row.custom_comment_is_required)}
@@ -123,43 +146,33 @@ def draft_lifecycle_actions(parent, record):
                 if starts:
                     actions["review_transition"] = actions["review_transitions"][0]
         else:
-            actions["can_submit"] = all(
-                frappe.has_permission(c.REVISION, right, doc=record, ignore_share_permissions=True)
-                for right in ("write", "submit")
-            )
+            with dms_submit_permissions(record):
+                actions["can_submit"] = all(
+                    frappe.has_permission(c.REVISION, right, doc=record, ignore_share_permissions=True)
+                    for right in ("write", "submit")
+                )
     except frappe.ValidationError as exc:
         frappe.clear_last_message()
         actions["routing_error"] = str(exc)
     return actions
 
 
-def _review_probe(record, review_key=None, sealed_at=None):
-    from dinext_dms.revisions import snapshot_fields
-
-    probe = frappe.get_doc(record.as_dict())
-    probe.review_requested = 1
-    probe.publication_status = c.RELEASE_IN_REVIEW
-    probe.sealed_at = sealed_at or now_datetime()
-    probe.review_key = review_key or validated_operation("review", "route-preview")
-    probe.effective_date = snapshot_fields(record).get(c.EFFECTIVE_DATE) or None
-    if probe.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
-        probe.set(c.APPROVAL_ASSIGNEES, [])
-    return probe
-
-
-def approval_route(parent, record, *, review_key=None, sealed_at=None, validate=True):
+def approval_route(parent, record, *, validate=True):
     from dinext_common.workflow_approval.lifecycle import is_engine_enabled
     from dinext_common.workflow_approval.scenarios import service
 
     if not service.is_ready():
         frappe.throw(_("Dinext approvals are unavailable on this site."))
-    probe = _review_probe(record, review_key, sealed_at)
-    route = service.select_workflow(probe)
+    source = record
+    if record.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
+        source = frappe.get_doc(record.as_dict())
+        source.set(c.APPROVAL_ASSIGNEES, [])
+    route = service.select_workflow(source)
     if route:
         if not is_engine_enabled():
             frappe.throw(_("Dinext approvals are unavailable on this site."))
         if validate:
-            _require_route(probe, parent, route)
+            _require_route(source, parent, route)
     return route
 
 
@@ -227,7 +240,7 @@ def _require_route(record, parent, route):
     probe = frappe.get_doc(record.as_dict())
     probe.review_requested = 0
     probe.publication_status = None
-    for state in {c.DRAFT, *(row.state for row in route.states if state_outcome(route, row.state))}:
+    for state in {c.DRAFT, route.states[0].state, *(row.state for row in route.states if state_outcome(route, row.state))}:
         probe.workflow_state = state
         if select_workflow(probe):
             frappe.throw(_("Revision routes must require the Review Requested flag."))
@@ -244,24 +257,25 @@ def request_review(revision, request_id, expected_workflow=None, transition_uuid
     if record.review_key == key:
         return record
     assert_working(parent, record)
-    if record.docstatus or record.workflow_state != c.DRAFT or record.sealed_at or record.review_requested:
+    if not is_unsealed_draft(record):
         frappe.throw(_("Only a working draft can be sent for review."))
-    sealed_at = now_datetime()
-    route = approval_route(parent, record, review_key=key, sealed_at=sealed_at)
+    if not record.review_requested:
+        frappe.throw(_("Save the review request before starting the workflow."))
+    route = approval_route(parent, record)
     if not route or (expected_workflow is not None and expected_workflow != route.name):
         frappe.throw(_("The approval route has changed. Reload the document before continuing."), ApprovalRouteChanged)
-    probe = _review_probe(record, key, sealed_at)
-    starts = _start_actions(route, probe)
+    starts = _start_actions(route, record)
     selected = [row for row in starts if not transition_uuid or row.custom_transition_uuid == transition_uuid]
     if len(selected) != 1:
         frappe.throw(_("Select an available starting action for this approval route."), frappe.PermissionError)
     start = selected[0]
     verify_snapshot(parent, record)
-    record.review_requested = 1
-    record.sealed_at = sealed_at
+    from dinext_dms.release import sealed_date
+
+    record.sealed_at = now_datetime()
     record.review_key = key
-    record.effective_date = probe.effective_date
-    if record.get(c.APPROVAL_ASSIGNEES) and not probe.get(c.APPROVAL_ASSIGNEES):
+    record.effective_date = sealed_date(record)
+    if record.get(c.APPROVAL_ASSIGNEES) and not approver_selection.enabled(record.category):
         record.set(c.APPROVAL_ASSIGNEES, [])
     if outcome_workflow(route):
         record.publication_status = c.RELEASE_IN_REVIEW
@@ -399,7 +413,7 @@ def validate_vote(source, next_state):
 
 
 def acknowledgment_workflow(route):
-    return route.document_type == c.REVISION and route.workflow_state_field == c.ACK_STATE
+    return bool(route and route.document_type == c.REVISION and route.workflow_state_field == c.ACK_STATE)
 
 
 def prepared_acknowledgment(source):
@@ -429,18 +443,14 @@ def _acknowledgment_rows(source, route, user, assigned, *, parent=None, include_
 def acknowledgment_actions(source, user, *, parent=None, task_name=None, include_start=False):
     """Intersect the current user's open Common assignments with the pinned route and live DMS access."""
     from dinext_common.workflow_approval.scenarios.service import get_context
-    from dinext_dms import acknowledgment
 
+    if source.docstatus != 1 or not is_published_revision(source):
+        return []
     context = get_context(source)
     if context["state_field"] != c.ACK_STATE or not context["workflow"]:
         return []
     route = frappe.get_cached_doc("Workflow", context["workflow"])
-    independent = acknowledgment.workflow_matches(route)
-    if not independent and not acknowledgment_workflow(route):
-        return []
-    if route.states and context["state"] == route.states[0].state and (
-        not include_start or (not independent and context["process_status"] != "Running")
-    ):
+    if not acknowledgment_workflow(route):
         return []
     tasks = _open_workflow_tasks(source, context, user=user, task_name=task_name)
     if not tasks:
@@ -450,13 +460,16 @@ def acknowledgment_actions(source, user, *, parent=None, task_name=None, include
         filters={"parenttype": "Workflow Task", "parentfield": "available_workflow_transitions", "parent": ("in", tasks)},
         pluck="transition_uuid",
     ))
-    if independent:
-        return acknowledgment.assigned_actions(source, route, user, assigned)
     return _acknowledgment_rows(source, route, user, assigned, parent=parent, include_start=include_start)
 
 
+def _validate_acknowledgment_route(route):
+    if any(int(row.doc_status or 0) != 1 or row.get("update_field") for row in route.states):
+        frappe.throw(_("Set Doc Status to 1 and leave Update Field blank in every acknowledgment state."))
+
+
 def validate_acknowledgment(source, parent, next_state):
-    from dinext_common.workflow_approval.engine import _current_transitions
+    from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError, _current_transitions
     from dinext_common.workflow_approval.scenarios.service import is_terminal
 
     actions = acknowledgment_actions(source, frappe.session.user, parent=parent, include_start=True)
@@ -464,82 +477,106 @@ def validate_acknowledgment(source, parent, next_state):
     if not choice:
         frappe.throw(_("This acknowledgment action is not available."), frappe.PermissionError)
     route = frappe.get_cached_doc("Workflow", choice.parent)
-    if not is_terminal(route, next_state) or choice.state == route.states[0].state:
-        probe = frappe.get_doc(source.as_dict())
-        probe.set(c.ACK_STATE, next_state)
-        cohorts = _current_transitions(probe, route, next_state)
-        if not cohorts or any(not row["eligible_approvers"] for row in cohorts):
-            frappe.throw(_("No assigned users can acknowledge this revision."))
+    _validate_acknowledgment_route(route)
+    terminal = is_terminal(route, next_state)
+    if terminal and choice.state != route.states[0].state:
+        return
+    probe = frappe.get_doc(source.as_dict())
+    probe.set(c.ACK_STATE, next_state)
+    cohorts = _current_transitions(probe, route, next_state) if not terminal else ()
+    if not cohorts or any(not row["eligible_approvers"] for row in cohorts):
+        frappe.throw(_("No assigned users can acknowledge this revision."), WorkflowDomainRollbackError)
 
 
 def validate_acknowledgment_choice(task, source, transition):
     # Common's pre-vote domain hook receives only the destination. Two distinct actions can share it.
-    # At this hook Common still holds the source lock and rolls back a rejected personal decision.
     from dinext_common.workflow_approval.engine import WorkflowDomainRollbackError
-    from dinext_dms import acknowledgment
 
-    if source.doctype == acknowledgment.DOCTYPE:
-        route = frappe.get_cached_doc("Workflow", task.workflow)
-        allowed = acknowledgment.assigned_actions(source, route, task.approver, {transition.transition_uuid})
-    elif source.doctype == c.REVISION and source.docstatus == 1:
-        route = frappe.get_cached_doc("Workflow", task.workflow)
-        if not acknowledgment_workflow(route):
-            return
-        allowed = _acknowledgment_rows(source, route, task.approver, {transition.transition_uuid}, include_start=True)
-    else:
+    if source.doctype != c.REVISION or source.docstatus != 1:
         return
-    if not allowed:
+    route = frappe.get_cached_doc("Workflow", task.workflow)
+    if acknowledgment_workflow(route) and not _acknowledgment_rows(
+        source, route, task.approver, {transition.transition_uuid}, include_start=True,
+    ):
         raise WorkflowDomainRollbackError(_("This acknowledgment action is not available."))
 
 
-def email_context(task, source):
-    from dinext_dms import acknowledgment
+def guard_acknowledgment_update(source, previous):
+    from dinext_common.workflow_approval.scenarios.compat import transition_execution
 
-    if source.doctype == acknowledgment.DOCTYPE:
-        return {"document_link": acknowledgment.console_link(source), "revision_number": source.revision_number}
+    execution = transition_execution(source)
+    if execution:
+        route = frappe.get_cached_doc("Workflow", execution.workflow)
+        if acknowledgment_workflow(route):
+            _validate_acknowledgment_route(route)
+            actions = _acknowledgment_rows(
+                previous, route, frappe.session.user, {execution.uuid}, include_start=True,
+            )
+            if any(row.state == execution.state and row.next_state == source.get(c.ACK_STATE) for row in actions):
+                return
+    frappe.throw(_("Use a Workflow action to change acknowledgment state."), frappe.PermissionError)
+
+
+def _revision_console_link(source):
+    query = urlencode({"document": source.document, "revision": source.name})
+    return get_url(f"/app/document-management-console?{query}")
+
+
+def email_context(task, source):
     if source.doctype != c.REVISION:
         return {}
+    route = frappe.get_cached_doc("Workflow", task.workflow)
     return {
-        "document_link": get_url_to_form(c.REVISION, source.name),
+        "document_link": (
+            _revision_console_link(source) if acknowledgment_workflow(route) else get_url_to_form(c.REVISION, source.name)
+        ),
         "revision_number": source.revision_number,
     }
 
 
-def acknowledgment_email_permission(task, source, recipient):
-    from dinext_dms import acknowledgment
+def email_dependencies(source):
+    # Immediate mail may already be queued when the route switches to a digest.
+    # Include primary access in the existing mail authorization signature.
+    if source.doctype == c.REVISION and source.primary_doctype and source.primary_name:
+        return [(source.primary_doctype, source.primary_name)]
+    return []
 
-    if source.doctype != acknowledgment.DOCTYPE and (
-        source.doctype != c.REVISION or not acknowledgment_workflow(frappe.get_cached_doc("Workflow", task.workflow))
-    ):
+
+def workflow_email_permission(task, source, recipient):
+    from dinext_common.workflow_approval.email_settings import profile_for_state
+
+    if source.doctype != c.REVISION:
         return None
-    return bool(
-        task.approver == recipient and task.reference_doctype == source.doctype and task.reference_name == source.name
-        and acknowledgment_actions(source, recipient, task_name=task.name)
-    )
+    route = frappe.get_cached_doc("Workflow", task.workflow) if task else None
+    if acknowledgment_workflow(route):
+        if not (
+            task.approver == recipient and task.reference_doctype == c.REVISION and task.reference_name == source.name
+            and acknowledgment_actions(source, recipient, task_name=task.name)
+        ):
+            return False
+        if profile_for_state(route, task.workflow_state).mode == "Digest":
+            return True
+    # Immediate templates and attachments can include more than a digest row.
+    with require_primary_record_read():
+        return revision_allowed(source, recipient)
 
 
 def acknowledgment_digest_item(task, source, recipient):
-    if not acknowledgment_email_permission(task, source, recipient):
+    if (
+        source.doctype != c.REVISION
+        or not acknowledgment_workflow(frappe.get_cached_doc("Workflow", task.workflow))
+        or not workflow_email_permission(task, source, recipient)
+    ):
         return {}
-    from dinext_dms import acknowledgment
-
-    query = urlencode({"document": source.document, "revision": source.name})
     return {
         "title": source.title,
         "document_number": source.document_number or "",
         "revision_number": source.revision_number,
-        "link": (
-            acknowledgment.console_link(source) if source.doctype == acknowledgment.DOCTYPE
-            else get_url(f"/app/document-management-console?{query}")
-        ),
+        "link": _revision_console_link(source),
     }
 
 
 def retain_history(doc, method=None):
-    from dinext_dms import acknowledgment
-
-    if doc.reference_doctype == acknowledgment.DOCTYPE and frappe.db.exists(acknowledgment.DOCTYPE, doc.reference_name):
-        frappe.throw(_("Keep Workflow history with the document acknowledgment."), frappe.PermissionError)
     if doc.reference_doctype == c.REVISION and frappe.db.get_value(
         c.REVISION, doc.reference_name, "sealed_at"
     ):

@@ -8,18 +8,19 @@ from zipfile import BadZipFile, ZipFile
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 from frappe.core.api.file import get_max_file_size
 
 from dinext_dms import constants as c
-from dinext_dms.access import require_document, require_revision, target_company
+from dinext_dms.access import require_document, require_revision, target_company, visible_primary_context
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.link_rules import check_link_target
+from dinext_dms.preview_handlers import BUILTIN_EXTENSIONS, handler_for
 from dinext_dms.processing import enqueue_processing
-from dinext_dms.revisions import allow_revision_write, read_original, snapshot
+from dinext_dms.revisions import allow_revision_write, read_original, snapshot, update_draft_requests
 from dinext_dms.storage import append_version
 from dinext_dms.target_records import target_creation
 
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".docx", ".xlsx", ".pptx", ".txt"}
 _SIGNATURES = {
     ".pdf": (b"%PDF-",),
     ".png": (b"\x89PNG\r\n\x1a\n",),
@@ -40,16 +41,19 @@ def validated_operation(operation, request_id):
 def validate_upload(filename, content):
     filename = PurePath(str(filename or "").replace("\\", "/")).name.strip()
     extension = PurePath(filename).suffix.lower()
+    handler = handler_for(extension)
     if (
         not filename
         or len(filename) > 180
         or any(ord(char) < 32 for char in filename)
-        or extension not in ALLOWED_EXTENSIONS
+        or (extension not in BUILTIN_EXTENSIONS and handler is None)
     ):
-        frappe.throw(_("Upload a PDF, Office document, image or plain text file."))
+        frappe.throw(_("Choose one of the supported file formats."))
     limit = get_max_file_size()
     if not content or len(content) > limit:
         frappe.throw(_("The original must be between 1 byte and {0} bytes.").format(limit))
+    if handler:
+        handler.validate(content)
     if extension in _SIGNATURES and not content.startswith(_SIGNATURES[extension]):
         frappe.throw(_("The content does not match the file extension."))
     if extension in _OFFICE_ROOT:
@@ -94,6 +98,11 @@ def resolve_destination(
     if document:
         parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
         require_document(parent, "edit")
+        if (
+            (primary_doctype or primary_name) and parent.get(c.TARGET_DOCTYPE)
+            and not visible_primary_context(parent, frappe.session.user)
+        ):
+            frappe.throw(_("You cannot add documents to this context."), frappe.PermissionError)
         if any(
             value and value != current
             for value, current in (
@@ -150,6 +159,7 @@ def ingest(
     carry_ocr=False,
     ocr_source_revision=None,
     existing_original=None,
+    workflow_requests=None,
 ):
     from dinext_dms.document_fields import inserted_snapshot, prepare_ingest
 
@@ -190,6 +200,8 @@ def ingest(
         entered_fields = {key: value for key, value in field_values.items() if key not in {"review_date", "expiry_date"}}
     if entered_fields:
         details.append({"fields": entered_fields})
+    if workflow_requests:
+        details.append({"workflow_requests": workflow_requests})
     original_parameters = fingerprint(details)
     parameters = (
         fingerprint([*details, {"ocr_source_revision": ocr_source_revision}])
@@ -231,6 +243,9 @@ def ingest(
         limit=1,
     )
     predecessor = previous[0] if previous else None
+    meta = frappe.get_meta(c.REVISION)
+    requests = {key: cint(meta.get_field(key).default) for key in c.WORKFLOW_REQUEST_FIELDS}
+    requests.update(workflow_requests or {})
     revision = frappe.get_doc(
         {
             "doctype": c.REVISION,
@@ -250,6 +265,8 @@ def ingest(
             "primary_name": parent.get(c.TARGET_NAME),
             "primary_creation": parent.get(c.TARGET_CREATION),
             "workflow_state": c.DRAFT,
+            c.REVIEW_REQUESTED: 0,
+            c.ACK_REQUESTED: requests[c.ACK_REQUESTED],
             "ingest_key": key,
             "ingest_fingerprint": parameters,
             "source_evidence": source_evidence,
@@ -259,5 +276,10 @@ def ingest(
     with allow_revision_write():
         revision.insert(ignore_permissions=True)
     frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)
+    if requests[c.REVIEW_REQUESTED]:
+        # The engine prepares the first round once the revision is the working edition.
+        update_draft_requests(revision, {c.REVIEW_REQUESTED: requests[c.REVIEW_REQUESTED]})
+        with allow_revision_write(mode="draft"):
+            revision.save(ignore_permissions=True)
     enqueue_processing(parent.name, version.name)
     return revision

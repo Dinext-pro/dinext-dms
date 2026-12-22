@@ -2,6 +2,7 @@
 
 import json
 from pathlib import PurePath
+from urllib.parse import urlencode
 
 import frappe
 from document_management.frappe_document_management.page.document_management_console.document_management_console import (
@@ -32,7 +33,6 @@ from dinext_dms.console_models import (
     ConsoleDocumentResponse,
     ConsoleFilters,
     ConsoleOptionsResponse,
-    ConsolePageFormInput,
     ConsolePageResponse,
     DocumentTagResponse,
     OpenDocumentFormInput,
@@ -40,11 +40,12 @@ from dinext_dms.console_models import (
     SaveViewFormInput,
     StandaloneDocumentResponse,
 )
+from dinext_dms.console_settings import page_size as console_page_size
 from dinext_dms.identity import fingerprint
-from dinext_dms.ingestion import ALLOWED_EXTENSIONS
 from dinext_dms.models import (
     CreationFieldsFormInput,
     CreationFieldsResponse,
+    DeskAttachmentPreview,
     DocumentFormInput,
     DocumentRevisionFormInput,
     DocumentRevisionTargetFormInput,
@@ -54,6 +55,8 @@ from dinext_dms.models import (
     RevisionActionResponse,
     RevisionFieldsResponse,
 )
+from dinext_dms.preview_handlers import allowed_upload_extensions, handler_for
+from dinext_dms.versions import version_fields, version_filters
 
 TAG = "Document Tag"
 VIEW = "Document Saved View"
@@ -185,31 +188,71 @@ def _add_file_metadata(rows):
     revisions = frappe.get_all(
         c.REVISION,
         filters={"name": ("in", list(visible))},
-        fields=["name", "document", "source_version_id", "original_file", "creation"],
+        fields=["name", "document", "source_version_id", "original_file", "original_sha256", "creation"],
     )
     sources = [row.source_version_id for row in revisions if row.source_version_id]
     versions = {
         row.name: row
         for row in frappe.get_all(
             c.VERSION,
-            filters={"name": ("in", sources)},
-            fields=["name", "document", "file_name", "original_id", "preview_checksum", "preview_status", "ocr_status"],
+            filters=version_filters(name=("in", sources)),
+            fields=version_fields("name", "document", "file_name", "original_id", "file_checksum",
+                                  "preview_checksum", "preview_status", "ocr_status"),
         )
     } if sources else {}
     for revision in revisions:
         version = versions.get(revision.source_version_id)
-        if version and (version.document != revision.document or version.original_id != revision.original_file):
+        if version and (
+            version.document != revision.document or version.original_id != revision.original_file
+            or version.file_checksum != revision.original_sha256
+        ):
             version = None
         filename = version.file_name if version else None
+        preview_ready = bool(
+            version and (version.preview_checksum or PurePath(filename or "").suffix.lower() == ".pdf")
+        )
+        preview_status = version.preview_status if version else None
         visible[revision.name].update(
             document_date=revision.creation,
             filename=filename,
-            preview_ready=bool(
-                version and (version.preview_checksum or PurePath(filename or "").suffix.lower() == ".pdf")
-            ),
-            preview_status=version.preview_status if version else None,
+            preview_ready=preview_ready,
+            preview_status="Skipped" if preview_status == "Completed" and not preview_ready else preview_status,
             ocr_status=version.ocr_status if version else None,
         )
+
+
+def revision_preview(revision, filename, preview_ready) -> DeskAttachmentPreview | None:
+    extension = PurePath(filename or "").suffix.lstrip(".").lower()
+    if preview_ready:
+        extension, representation = "pdf", "preview"
+    elif extension in c.INLINE_PREVIEW_TYPES:
+        representation = "inline"
+    else:
+        return None
+    params = urlencode({"revision": revision, "representation": representation})
+    return {"url": "/api/method/dinext_dms.api.read_revision?" + params, "format": extension}
+
+
+def _extend_revision_previews(item):
+    revision, filename = item["name"], item.get("filename")
+    if not filename or item.get("preview_ready"):
+        return
+    if preview := revision_preview(revision, filename, False):
+        item["inline_preview"] = preview
+        return
+    extension = PurePath(filename).suffix.lower()
+    if not (handler := handler_for(extension)):
+        return
+    if handler.mode == "inline":
+        params = urlencode({"revision": revision, "representation": "inline"})
+        item["inline_preview"] = {
+            "url": "/api/method/dinext_dms.api.read_revision?" + params,
+            "format": extension[1:],
+            "viewer": handler.viewer,
+            "bundle": handler.bundle,
+        }
+    else:
+        item["prepares_preview"] = True
 
 
 def _filter_options():
@@ -244,7 +287,7 @@ def options() -> ConsoleOptionsResponse:
     settings["semantic_available"] = settings["can_save_view"] and rag_config.configured()
     upload_limit = get_max_file_size()
     settings["upload_limits"] = {
-        "managed": {"allowed_file_types": sorted(ALLOWED_EXTENSIONS), "max_file_size": upload_limit},
+        "managed": {"allowed_file_types": sorted(allowed_upload_extensions()), "max_file_size": upload_limit},
         "native": {"allowed_file_types": sorted(NATIVE_FILE_EXTENSIONS), "max_file_size": upload_limit},
         "zip": {"allowed_file_types": [".zip"], "max_file_size": max_import_size()},
     }
@@ -276,9 +319,9 @@ def has_related_documents(target_doctype: str, target_name: str) -> bool:
 
 
 @frappe.whitelist(methods=["GET"])
-def semantic_documents(filters=None, start=0) -> ConsolePageResponse:
+def semantic_documents(filters=None, start=0, cursor: str | None = None) -> ConsolePageResponse:
     """Find readable effective revisions within the selected console filters."""
-    form_input: ConsolePageFormInput = {"filters": filters, "start": start}
+    form_input: ConsoleCatalogFormInput = {"filters": filters, "start": start, "cursor": cursor}
     return _search_page(semantic=True, **form_input)
 
 
@@ -287,6 +330,7 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
     from dinext_dms.search import is_number_query
 
     selected = _filters(filters)
+    size = console_page_size()
     can_use = _can_use_console()
     tag_options = _tag_options() if can_use else []
     browser = None
@@ -295,7 +339,7 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
 
         browser = FolderBrowser(selected)
     if not _available(selected, tag_options, can_use=can_use, tree=browser.tree if browser else None):
-        response: ConsolePageResponse = {"items": [], "next": None, "unavailable": True}
+        response: ConsolePageResponse = {"items": [], "next": None, "page_size": size, "unavailable": True}
         if browser and browser.folder and browser.folder not in browser.tree.visible:
             response["folder_unavailable"] = True
         return response
@@ -303,26 +347,26 @@ def _search_page(filters=None, *, start=0, semantic=False, cursor=None) -> Conso
     user = frappe.session.user
     if name := catalog.readable_document_identifier(query, user):
         return _catalog_page(
-            selected, tag_options, start, None, cursor=cursor, browser=browser, exact_document=name,
+            selected, tag_options, start, None, size, cursor=cursor, browser=browser, exact_document=name,
         )
     if (revision := catalog.identifier_record(c.REVISION, query)) and revision_allowed(revision, user):
-        return _catalog_page(selected, tag_options, start, revision, cursor=cursor, browser=browser)
+        return _catalog_page(selected, tag_options, start, revision, size, cursor=cursor, browser=browser)
     if explicit:
-        return {"items": [], "next": None, "exact_match": True}
+        return {"items": [], "next": None, "page_size": size, "exact_match": True}
 
     # Unqualified numbers and codes can still match a registration number locally.
     if semantic and not is_number_query(query):
         if selected["scope"] == "working" or selected["processing_errors"] or selected["my_approvals"]:
             frappe.throw(_("Semantic search is available for effective documents."))
-        return _semantic_page(selected, tag_options, start=start, browser=browser)
-    return _catalog_page(selected, tag_options, start, None, cursor=cursor, browser=browser, exact_document="")
+        return _semantic_page(selected, tag_options, size, start=start, cursor=cursor, browser=browser)
+    return _catalog_page(selected, tag_options, start, None, size, cursor=cursor, browser=browser, exact_document="")
 
 
-def _page_key(filters, start):
-    return fingerprint(["dinext-dms-catalog", frappe.session.user, filters, start])
+def _page_key(filters, start, size):
+    return fingerprint(["dinext-dms-catalog", frappe.session.user, filters, start, size])
 
 
-def _scan_position(token, filters, start):
+def _scan_position(token, filters, start, size):
     if not token or len(token) > 512:
         return 0
     try:
@@ -330,7 +374,7 @@ def _scan_position(token, filters, start):
     except frappe.ValidationError:
         frappe.clear_last_message()
         return 0
-    if signature == _page_key(filters, start) and position.isascii() and position.isdecimal():
+    if signature == _page_key(filters, start, size) and position.isascii() and position.isdecimal():
         return int(position)
     return 0
 
@@ -343,18 +387,22 @@ def _catalog_parameters(selected, revision=None, exact_document=None):
     } | {"include_action_revision": True, "exact_revision": revision, "exact_document": exact_document}
 
 
-def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browser=None,
+def _catalog_page(selected, tag_options, start, revision, size, *, cursor=None, browser=None,
                   exact_document=None) -> ConsolePageResponse:
     start = max(0, min(cint(start), 100000))
+    if selected["scope"] == "effective":
+        selected = {**selected, "scope": "catalog"}
     # The opaque continuation contains an internal row offset, which may include
     # records outside the user's access. Older callers can still use visible offsets.
-    scan_start = _scan_position(cursor, selected, start) if cursor is not None and frappe.conf.encryption_key else None
+    scan_start = (
+        _scan_position(cursor, selected, start, size) if cursor is not None and frappe.conf.encryption_key else None
+    )
     exact = bool(exact_document or revision)
     params = _catalog_parameters(selected, revision, exact_document)
     folders = browser.folder_rows() if browser and not exact else []
-    stop = start + catalog.PAGE_SIZE
+    stop = start + size
     prefix = browser.display_folders(folders[start:stop], params) if browser else []
-    remaining = catalog.PAGE_SIZE - len(prefix)
+    remaining = size - len(prefix)
     result = {"items": [], "next": None}
     if stop >= len(folders):
         result = catalog.list_documents(
@@ -364,7 +412,7 @@ def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browse
     more = stop < len(folders) or result["next"] is not None or (not remaining and bool(result["items"]))
     rows = result["items"] if remaining else []
     if exact and not rows:
-        return {"items": [], "next": None, "exact_match": True}
+        return {"items": [], "next": None, "page_size": size, "exact_match": True}
     if browser:
         browser.decorate_documents(rows)
     tags = _with_tags((item["document"] for item in rows), tag_options)
@@ -373,11 +421,11 @@ def _catalog_page(selected, tag_options, start, revision, *, cursor=None, browse
     _add_file_metadata(rows)
     items = prefix + rows
     next_start = start + len(items) if more else None
-    response: ConsolePageResponse = {"items": items, "next": next_start}
+    response: ConsolePageResponse = {"items": items, "next": next_start, "page_size": size}
     if exact:
         response["exact_match"] = True
     if remaining and next_start is not None and result.get("next_scan") is not None:
-        response["next_cursor"] = encrypt(f"{result['next_scan']}:{_page_key(selected, next_start)}")
+        response["next_cursor"] = encrypt(f"{result['next_scan']}:{_page_key(selected, next_start, size)}")
     if browser:
         response.update(browser.metadata())
     return response
@@ -405,59 +453,82 @@ def _workflow_actions(transitions, user_roles) -> list[RevisionActionResponse]:
     ]
 
 
-def _semantic_page(selected, tag_options, *, start=0, browser=None) -> ConsolePageResponse:
-    from dinext_dms.semantic import search
+def _semantic_page(selected, tag_options, size, *, start, cursor, browser) -> ConsolePageResponse:
+    from dinext_dms import semantic, semantic_catalog
+    from dinext_dms.folder_catalog import FolderBrowser
 
-    hits = search(selected["query"], filters=selected, limit=25)
-    notice = _("Configure the Dinext embedding connection in Document Management Settings.") if hits.get("status") == "unconfigured" else None
-    physical_scope = None
-    if browser:
-        # Semantic retrieval can outlive a permission or folder change.
-        from dinext_dms.folder_catalog import FolderBrowser
+    if not selected["query"]:
+        frappe.throw(_("Enter a search query of up to 4000 characters."))
+    config = semantic.get_config() if semantic.configured() else None
+    folder = browser.tree.visible.get(browser.folder) if browser and browser.folder else None
+    folder_creation = str(folder.creation) if folder else None
+    scope = semantic_catalog.signature(selected, size, config, folder_creation)
+    start = max(0, cint(start))
+    saved = semantic_catalog.restore(cursor, start, scope) if cursor else None
+    reset_paging = bool(cursor and not saved)
+    if reset_paging:
+        start = 0
 
-        browser = FolderBrowser(selected)
-        if browser.folder and browser.folder not in browser.tree.visible:
-            return {"items": [], "next": None, "unavailable": True, "folder_unavailable": True}
-        physical_scope = browser.physical_scope()
+    if saved:
+        snapshot, entries, position = saved
+        skip = 0
+    else:
+        snapshot, position, skip = None, 0, start
+        matches = []
+        if config:
+            filters = semantic.parse_filters(selected)
+            if semantic.folder_scope(filters, remember=True) != set():
+                matches = semantic.ranked_documents(selected["query"], filters, config)
+                semantic._refresh_reads()
+                tag_options = _tag_options()
+                if browser:
+                    browser = FolderBrowser(selected)
+        entries = matches
 
-    user = frappe.session.user
-    items = []
-    parents = {}
-    for hit in hits.get("results", []):
-        parent = frappe.get_doc(c.DOCUMENT, hit["document"])
-        if parent.get(c.EFFECTIVE) != hit["revision"] or not document_allowed(parent, user):
-            continue
-        record = frappe.get_doc(c.REVISION, hit["revision"])
-        if not revision_allowed(record, user, parent=parent):
-            continue
-        if physical_scope is not None and (record.folder or "") not in physical_scope:
-            continue
-        parents[parent.name] = parent
-        items.append({
+    if browser and browser.folder:
+        folder = browser.tree.visible.get(browser.folder)
+        if not folder or str(folder.creation) != folder_creation:
+            return {"items": [], "next": None, "page_size": size, "unavailable": True, "folder_unavailable": True}
+    if not _available(selected, tag_options, can_use=_can_use_console(), tree=browser.tree if browser else None):
+        return {"items": [], "next": None, "page_size": size, "unavailable": True}
+
+    folders = {row.name: row for row in browser.folder_rows()} if browser else {}
+    if browser and not saved:
+        browser.sort_semantic_matches(entries)
+        entries = [{"folder": row.name, "creation": str(row.creation)} for row in folders.values()] + entries
+
+    folder_rows, records, next_position = semantic_catalog.visible_page(
+        entries, selected, folders, browser.physical_scope() if browser else None,
+        position=position, skip=skip, size=size,
+    )
+    parents = {parent.name: parent for parent, _ in records}
+    tags = _with_tags(parents, tag_options)
+    documents = [
+        {
             **catalog.revision_view(record),
             **({"physical_folder": record.folder} if browser else {}),
             "company": parent.get(c.COMPANY),
             "category": parent.category,
-        })
+            "tags": tags[parent.name],
+        }
+        for parent, record in records
+    ]
+    catalog.add_page_actions(documents, parents)
+    _add_file_metadata(documents)
 
-    catalog.add_page_actions(items, parents)
-    tags = _with_tags(parents, tag_options)
-    for item in items:
-        item["tags"] = tags[item["document"]]
-    _add_file_metadata(items)
-    result: ConsolePageResponse = {"items": items, "next": None}
+    result: ConsolePageResponse = {"items": documents, "next": None, "page_size": size}
     if browser:
-        browser.sort_semantic_matches(items)
-        browser.decorate_documents(items)
-        folders = browser.folder_rows()
-        start = max(0, cint(start))
-        stop = start + catalog.PAGE_SIZE
-        prefix = browser.display_folders(folders[start:stop], _catalog_parameters(selected))
+        browser.decorate_documents(documents)
         result.update(browser.metadata())
-        result["items"] = prefix + items[max(0, start - len(folders)):max(0, stop - len(folders))]
-        result["next"] = stop if len(folders) + len(items) > stop else None
-    if notice:
-        result["notice"] = notice
+        result["items"] = browser.display_folders(folder_rows, _catalog_parameters(selected)) + documents
+    if next_position is not None:
+        next_start = start + len(result["items"])
+        result["next"] = next_start
+        result["next_cursor"] = semantic_catalog.continuation(snapshot, entries, scope, next_position, next_start)
+    if reset_paging:
+        result["reset_paging"] = True
+    if not config:
+        result["notice"] = _("Configure the Dinext embedding connection in Document Management Settings.")
     return result
 
 
@@ -494,6 +565,8 @@ def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResp
         "tags": _with_tags((parent.name,), _tag_options())[parent.name],
     }
     _add_file_metadata(card["history"])
+    for item in card["history"]:
+        _extend_revision_previews(item)
     return card
 
 

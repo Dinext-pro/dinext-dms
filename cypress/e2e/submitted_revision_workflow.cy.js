@@ -1,4 +1,4 @@
-import { loginDeskSession, selectUploadFiles, visitDesk } from "../support/desk";
+import { loginDeskSession, selectUploadFiles, visitDesk, prepareReviewRequest } from "../support/desk";
 
 const path = "/app/document-management-console";
 const editor = "dms-editor@example.test";
@@ -18,12 +18,13 @@ function open(user, document, revision) {
 	cy.get(picker).should("have.value", revision);
 }
 
-function startAcknowledgment() {
-	cy.intercept("POST", "**/api/method/dinext_dms.acknowledgment.start").as("startAcknowledgment");
-	cy.get('.paperless-sidebar button[data-action="acknowledgment"]').should("be.visible").click();
-	return cy.wait("@startAcknowledgment").then(({ response }) => {
+function startAcknowledgment(revision) {
+	button("Request Document Acknowledgment").should("be.visible").click();
+	cy.wait("@vote").then(({ response }) => {
 		expect(response.statusCode).to.equal(200);
-		return response.body.message.name;
+		expect(response.body.message.reference_doctype).to.eq("Dinext Document Revision");
+		expect(response.body.message.reference_name).to.eq(revision);
+		expect(response.body.message.transitioned).to.eq(true);
 	});
 }
 
@@ -51,9 +52,10 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 			expect(response.body.message.state).to.equal("Submitted");
 		});
 		cy.get(`${picker} option:checked`).should("contain.text", "Submitted").and("contain.text", "Effective Revision");
-		startAcknowledgment();
+		startAcknowledgment(directRevision);
 		open(reviewers[0], directDocument, directRevision);
 		action("Acknowledge Document Revision");
+		cy.get(`${picker} option:checked`).should("contain.text", "Pending Acknowledgment");
 		open(reviewers[1], directDocument, directRevision);
 		action("Acknowledge Document Revision");
 		cy.get(`${picker} option:checked`).should("contain.text", "Acknowledgment Completed");
@@ -81,6 +83,7 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 			fileName: "reworked.txt",
 		});
 		cy.get(`${picker} option:checked`).should("contain.text", "Revision 2").and("contain.text", "Draft");
+		prepareReviewRequest();
 		const requestReview = '.paperless-sidebar button[data-action="review"]';
 		cy.get(requestReview).should("be.visible");
 		cy.get('.paperless-sidebar [data-action="edit"]').click();
@@ -97,25 +100,42 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 		});
 	});
 
-	it("keeps acknowledgment actionable on a superseded revision", () => {
+	it("offers the start action to the assigned editor before requesting acknowledgment", () => {
+		const { ackDocument: document, ackV1: revision } = fixture();
+		cy.intercept("GET", "**/api/method/dinext_dms.console.get_revision_actions?*").as("revisionActions");
+		open(reviewers[0], document, revision);
+		cy.wait("@revisionActions").its("response.body.message").should("deep.equal", []);
+		open(editor, document, revision);
+		button("Request Document Acknowledgment").should("be.visible");
+	});
+
+	it("keeps the old revision readable and routes new acknowledgment only to its successor", () => {
 		const { ackDocument: document, ackV1: v1, ackV2: v2, ackTitle: title } = fixture();
-		open(reviewers[0], document, v1);
-		button("Acknowledge Document Revision").should("not.exist");
 		open(editor, document, v1);
-		startAcknowledgment().as("originalAcknowledgment");
+		startAcknowledgment(v1);
+		open(reviewers[0], document, v1);
+		action("Acknowledge Document Revision");
+		cy.get(`${picker} option:checked`).should("contain.text", "Pending Acknowledgment");
 		for (const reviewer of reviewers) {
 			open(reviewer, document, v2);
 			action("Approve");
 		}
 		cy.get(`${picker} option:checked`).should("contain.text", "Effective Revision");
-		open(editor, document, v2);
-		startAcknowledgment();
 
-		loginDeskSession(reviewers[0]);
+		cy.intercept("GET", "**/api/method/dinext_dms.console.get_revision_actions?*").as("oldRevisionActions");
+		open(reviewers[1], document, v1);
+		cy.wait("@oldRevisionActions").its("response.body.message").should("deep.equal", []);
+		cy.get(`${picker} option:checked`).should("contain.text", "Superseded").and("contain.text", "Pending Acknowledgment");
+		cy.location("search").should("include", `revision=${v1}`);
+		button("Acknowledge Document Revision").should("not.exist");
+
+		open(editor, document, v2);
+		startAcknowledgment(v2);
+		loginDeskSession(reviewers[1]);
 		visitDesk(path);
 		cy.get('.paperless-toolbar button[aria-label="My Tasks"]').click();
 		cy.window().then((win) => win.frappe.call("dinext_dms.console.save_saved_view", {
-			view_name: `Acknowledgment tasks ${v1}`,
+			view_name: `Acknowledgment tasks ${v2}`,
 			filters: JSON.stringify({ my_approvals: true, query: title }),
 		})).its("message.name").then((name) => {
 			visitDesk(path);
@@ -123,24 +143,8 @@ describe("Submitted revision workflows in the DMS sidebar", () => {
 			cy.get('.paperless-toolbar button[aria-label="My Tasks"]').should("have.attr", "aria-pressed", "true");
 		});
 		cy.contains(".paperless-card", title).find(".doc-action-marker").click();
-		cy.get(".modal:visible [data-fieldname='revision'] select").select(v1);
-		cy.contains(".modal:visible button", /^Open$/).click();
-		cy.get(picker).should("have.value", v1);
-		cy.get(`${picker} option:checked`).should("contain.text", "Superseded");
-		cy.location("search").should("include", `revision=${v1}`);
-		cy.get("@originalAcknowledgment").then((source) => {
-			visitDesk(`/app/dinext-document-acknowledgment/${source}`);
-		});
-		cy.location("pathname").should("eq", path);
-		cy.location("search").should("include", `revision=${v1}`);
-		cy.get(picker).should("have.value", v1);
+		cy.get(picker).should("have.value", v2);
+		cy.location("search").should("include", `revision=${v2}`);
 		action("Acknowledge Document Revision");
-		open(reviewers[1], document, v1);
-		action("Acknowledge Document Revision");
-		cy.get(picker).should("have.value", v1);
-		cy.get(`${picker} option:checked`).should("contain.text", "Acknowledgment Completed");
-		cy.location("search").should("include", `revision=${v1}`);
-		cy.get(`${picker} option`).filter((_, entry) => entry.value === v2).should("contain.text", "Effective Revision");
-		button("Acknowledge Document Revision").should("not.exist");
 	});
 });

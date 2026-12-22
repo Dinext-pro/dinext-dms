@@ -8,6 +8,7 @@ from dinext_dms import constants as c, rag_config, tagging
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, COMPANY, RESTRICTED, seed
+from dinext_dms.versions import version_filters
 
 
 class TestAutomaticTags(FrappeTestCase):
@@ -34,7 +35,8 @@ class TestAutomaticTags(FrappeTestCase):
             category=None if document else ARCHIVE_CATEGORY,
             document=document,
         )
-        frappe.db.set_value(c.VERSION, record.source_version_id, {"ocr_status": "Completed", "ocr_content": text})
+        frappe.db.set_value(c.VERSION, version_filters(record.document, name=record.source_version_id),
+                            {"ocr_status": "Completed", "ocr_content": text})
         return record
 
     def submit(self, record):
@@ -77,7 +79,10 @@ class TestAutomaticTags(FrappeTestCase):
         selected = {manual, any_word, all_words, exact, regex, self.invoices}
         self.assertEqual(self.assigned(record.document) & test_tags, selected)
         self.assertEqual(
-            frappe.db.count(c.TAG_LINK, {"parent": record.document, "tag": ("in", list(selected))}),
+            frappe.db.count("Document Tag Link", {
+                "parent": record.document, "parenttype": "Document", "parentfield": "tags",
+                "tag": ("in", list(selected)),
+            }),
             len(selected),
         )
         self.assertFalse(tagging.tag_effective_revision(record.document, version=record.source_version_id))

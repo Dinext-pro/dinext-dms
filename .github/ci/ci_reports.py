@@ -18,16 +18,21 @@ REQUIRED_CASE_SUITES = {
     "Document thumbnails in Grid View": "grid_thumbnails",
     "Adaptive Grid View layout": "grid_thumbnails",
     "DMS sidebar width": "sidebar_resize",
+    "Infinite scrolling in the DMS console": "document_infinite_scroll",
     "DMS saved view preferences": "saved_view_preferences",
     "DMS revision workflow diagram": "workflow_diagram",
+    "Document revision author": "revision_author",
 }
 BROWSER = {
+    "DXF and GLB previews in the DMS console": "preview_viewers",
     "Installed Document providers": "installed_providers",
+    "Document Management app launcher": "apps_launcher",
     **REQUIRED_CASE_SUITES,
     "Document tags in the DMS console": "grid_thumbnails",
     "Workflow help in the DMS sidebar": "sidebar_workflow_help",
     "Workspace loading after visiting Document Management Console": "workspace_skeleton",
     "Configured acknowledgment in the Documents console": "configured_acknowledgment",
+    "DMS access without primary record read permission": "primary_context_access",
     "Managed document search index": "semantic_rebuild",
     "Dinext AI diagnostics": "ai_system_health",
     "Related documents on a custom form": "custom_form_documents",
@@ -38,6 +43,9 @@ BROWSER = {
 }
 # The other case titles are literal strings in their specs.
 PARAMETERIZED_TITLES = {
+    "Infinite scrolling in the DMS console": {
+        f"loads each list using a server batch size of {size}" for size in (25, 10)
+    },
     "Installed Document providers": {
         f"opens the {kind} Document from the Desk list route" for kind in ("native", "managed")
     },
@@ -50,6 +58,9 @@ STAGES = ("fixtures", "catalog", "folders", "assigned-approvers", "release", "cl
 OPERATIONS = ("request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should")
 EVIDENCE = ("source-original", "restored-original", "source-history", "restored-history", "recovery", "resumed",
             "concurrent", "activation-race")
+BROWSER_PROFILES = ("catalog-0", "catalog-1", "catalog-2", "folders-catalog", "folders-actions", "folders-views",
+                    "assigned-approvers", "release")
+SERVER_PROFILES = ("server-0", "server-1")
 
 
 @lru_cache(maxsize=256)
@@ -153,8 +164,11 @@ def browser_case_titles(group, spec):
     return literal_titles + sorted(PARAMETERIZED_TITLES.get(group, ()))
 
 
-def check_browser(raw, output):
-    suite = write_junit(sorted(raw.glob("browser-*.xml")), output, "browser")
+def unsuccessful(suite):
+    return [case for case in suite if len(case)]
+
+
+def check_browser(suite):
     missing = BROWSER.keys() - {case.get("classname") for case in suite}
     if missing:
         print("Missing browser suites: " + ", ".join(sorted(missing)))
@@ -168,10 +182,10 @@ def check_browser(raw, output):
         print("Incomplete or repeated browser cases: " + ", ".join(incomplete))
     print(f"{len(suite)} browser tests, {suite.get('failures')} failed, "
           f"{suite.get('errors')} errors, {suite.get('skipped')} skipped")
-    unsuccessful = [case for case in suite if len(case)]
-    for case in unsuccessful:
+    failing = unsuccessful(suite)
+    for case in failing:
         print(f"{case.get('classname')} / {case.get('name')} | {case[0].get('message')}")
-    return bool(missing or incomplete or unsuccessful)
+    return bool(not len(suite) or missing or incomplete or failing)
 
 
 def publish(raw, destination):
@@ -183,7 +197,7 @@ def publish(raw, destination):
 
     summary = {"app_commits": {}, "evidence_sha256": {}, "browser_stages": []}
     summary["workflow_stages"] = {}
-    for stage in ("dependencies", "install", "upgrade", "verify", "browser_dependencies", "browser"):
+    for stage in ("dependencies", "install", "upgrade", "verify", "browser_dependencies", "browser", "prepared"):
         outcome = os.getenv(f"DMS_{stage.upper()}_OUTCOME")
         if outcome in {"success", "failure", "skipped", "cancelled"}:
             summary["workflow_stages"][stage] = outcome
@@ -217,11 +231,66 @@ def publish(raw, destination):
     (destination / "acceptance.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
 
+def assemble(groups, destination, sha):
+    destination.mkdir(parents=True, exist_ok=True)
+    recovery = groups / "dms-evidence-recovery"
+    summary = json.loads((recovery / "acceptance.json").read_text())
+    commits = summary["app_commits"]
+    if commits.get("dinext_dms") != sha or len(commits) != 5:
+        raise ValueError("Recovery did not test the current DMS revision and its four dependencies")
+    if not summary.get("original_matches") or not summary.get("history_matches"):
+        raise ValueError("Recovery evidence is incomplete")
+    stages = summary["workflow_stages"]
+    if any(stages.get(name) != "success" for name in ("dependencies", "install", "upgrade", "verify")):
+        raise ValueError("One or more DMS installation and recovery stages failed")
+    server_reports = []
+    for profile in SERVER_PROFILES:
+        group = groups / f"dms-evidence-{profile}"
+        evidence = json.loads((group / "acceptance.json").read_text())
+        server_stages = evidence["workflow_stages"]
+        server_passed = "success" in (server_stages.get("verify"), server_stages.get("prepared"))
+        if evidence["app_commits"] != commits or not server_passed:
+            raise ValueError(f"{profile} evidence did not verify the current DMS revision")
+        report = group / "server-tests.xml"
+        cases = list(ET.parse(report).iter("testcase"))
+        if not cases or any(len(case) for case in cases):
+            raise ValueError(f"Missing or unsuccessful tests in {profile}")
+        server_reports.append(report)
+    write_junit(server_reports, destination / "server-tests.xml", "server")
+
+    reports = []
+    for profile in BROWSER_PROFILES:
+        group = groups / f"dms-evidence-{profile}"
+        evidence = json.loads((group / "acceptance.json").read_text())
+        if evidence["app_commits"] != commits:
+            raise ValueError(f"DMS revisions differ in the {profile} profile")
+        ran = evidence["workflow_stages"]
+        required = ("prepared",) if ran.get("prepared") in {"success", "failure"} else (
+            "dependencies", "install", "browser_dependencies", "browser"
+        )
+        for stage in required:
+            if ran.get(stage) != "success":
+                raise ValueError(f"Missing or unsuccessful {stage} stage in the {profile} profile")
+        stages.update({stage: "success" for stage in required})
+        summary["browser_stages"].extend(evidence["browser_stages"])
+        summary["evidence_sha256"].update(evidence["evidence_sha256"])
+        reports.append(group / "browser-tests.xml")
+    if not set(EVIDENCE) <= summary["evidence_sha256"].keys():
+        raise ValueError("Missing concurrent operation or recovery evidence")
+    suite = write_junit(reports, destination / "browser-tests.xml", "browser")
+    if check_browser(suite):
+        raise ValueError("Missing or unsuccessful DMS browser tests")
+    (destination / "acceptance.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
     action, raw, destination = sys.argv[1:]
-    if action == "check-browser":
-        sys.exit(check_browser(Path(raw), Path(destination)))
+    if action in {"check-browser", "collect-browser"}:
+        suite = write_junit(sorted(Path(raw).glob("browser-*.xml")), Path(destination), "browser")
+        sys.exit(check_browser(suite) if action == "check-browser" else bool(not len(suite) or unsuccessful(suite)))
     if action == "publish":
         publish(Path(raw), Path(destination))
+    elif action == "assemble":
+        assemble(Path(raw), Path(destination), os.environ["GITHUB_SHA"])
     else:
-        sys.exit("Use check-browser or publish")
+        sys.exit("Use check-browser, collect-browser, publish or assemble")

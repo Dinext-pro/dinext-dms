@@ -13,6 +13,7 @@ from dinext_dms.semantic import _refresh_reads
 from dinext_dms.access import revision_allowed
 from dinext_dms.document_fields import can_read_ocr
 from dinext_dms.revisions import is_published_revision, revision_fields, revision_text
+from dinext_dms.versions import version_filters
 
 _TAG = "Document Tag"
 _AUTO = "Auto (Machine Learning)"
@@ -113,8 +114,8 @@ def _effective_text(parent, revision, version, *, for_update=False):
         return None
     source = frappe.db.get_value(
         c.VERSION,
-        {"name": record.source_version_id, "document": parent.name, "file_checksum": record.original_sha256,
-         "original_id": record.original_file},
+        version_filters(parent.name, name=record.source_version_id, attachment=record.original_file,
+                        **{c.VERSION_SHA256: record.original_sha256}),
         ["ocr_content", "ocr_status"], as_dict=True, for_update=for_update,
     )
     if source and (source.ocr_status == "Completed" or "ocr_content" in revision_fields(record)):

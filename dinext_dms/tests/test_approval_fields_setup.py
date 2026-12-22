@@ -34,8 +34,18 @@ class TestApprovalFieldsSetup(TestCase):
         self.assertFalse(category["hidden"] or category["read_only"])
         document = fields["Document"]
         tab = document["custom_dinext_approvers_tab"]
-        self.assertEqual((tab["fieldtype"], tab["insert_after"], tab["hidden"]), ("Tab Break", "ocr_content", 1))
+        self.assertEqual((tab["fieldtype"], tab["insert_after"], tab["label"]), ("Tab Break", "ocr_content", "Workflow"))
         after = tab["fieldname"]
+        for name in ("review_requested", "ack_requested"):
+            self.assertEqual(document[name]["fieldtype"], "Check")
+            self.assertEqual(document[name]["insert_after"], after)
+            self.assertTrue(document[name]["is_virtual"])
+            after = name
+        section = document["custom_dinext_approvers_section"]
+        self.assertEqual(section["fieldtype"], "Section Break")
+        self.assertEqual(section["insert_after"], after)
+        self.assertEqual(section["depends_on"], "eval:doc.__dinext_approver_selection_enabled")
+        after = section["fieldname"]
         for fieldname, child in (
             ("custom_dinext_approval_users", "User Group Member"),
             ("custom_dinext_approval_groups", "Dinext DMS Approval Group"),

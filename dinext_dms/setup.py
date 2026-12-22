@@ -1,9 +1,12 @@
 """Install app-owned roles and fields on the upstream document types."""
 
+import json
+
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
+from dinext_dms import console_settings
 from dinext_dms import constants as c
 from dinext_dms.document_fields import (
     DEFAULT_FIELD_VERSION_RULE,
@@ -17,6 +20,7 @@ from dinext_dms.document_fields import (
 def configure():
     from dinext_dms.access import PROTECTED_DOCTYPES, require_no_protected_shares
     from dinext_dms.document_states import configure_document_states
+    from dinext_dms.versions import configure_fields as configure_version_fields
     from dinext_dms.workflow_setup import configure_acknowledgment_route, configure_approval_route
 
     require_no_protected_shares(PROTECTED_DOCTYPES)
@@ -38,11 +42,19 @@ def configure():
             _field(c.EFFECTIVE_DATE, "Effective Date", "Date", insert_after="review_date",
                    hidden=0, read_only=0, no_copy=1,
                    depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'"),
-            _field(c.TAGS_FIELD, "Tags", "Table", options=c.TAG_LINK, no_copy=1),
-            _field(c.APPROVAL_TAB, "Approvers", "Tab Break", insert_after="ocr_content", read_only=0),
+            _field(
+                c.APPROVAL_TAB, "Workflow", "Tab Break", insert_after="ocr_content", hidden=0, read_only=0,
+                depends_on=f"eval:doc.{c.OWNER_FIELD} == '{c.PROVIDER}'",
+            ),
+            _field(c.REVIEW_REQUESTED, "Request Review", "Check", insert_after=c.APPROVAL_TAB,
+                   is_virtual=1, no_copy=1, hidden=0, read_only=0),
+            _field(c.ACK_REQUESTED, "Request Acknowledgment", "Check", insert_after=c.REVIEW_REQUESTED,
+                   is_virtual=1, no_copy=1, hidden=0, read_only=0),
+            _field(c.APPROVAL_SECTION, "Approvers", "Section Break", insert_after=c.ACK_REQUESTED,
+                   depends_on="eval:doc.__dinext_approver_selection_enabled", hidden=0, read_only=0),
             _field(
                 c.APPROVAL_USERS, "Approver Users", "Table MultiSelect", options="User Group Member",
-                insert_after=c.APPROVAL_TAB, hidden=0, read_only=0, no_copy=1,
+                insert_after=c.APPROVAL_SECTION, hidden=0, read_only=0, no_copy=1,
             ),
             _field(
                 c.APPROVAL_GROUPS, "Approver Groups", "Table MultiSelect", options="Dinext DMS Approval Group",
@@ -54,7 +66,16 @@ def configure():
                 insert_after=c.APPROVAL_GROUPS, hidden=0, read_only=0, no_copy=1,
             ),
         ],
+        "Document Chat Session": [
+            _field(c.OWNER_FIELD, "Document Provider", "Data", no_copy=1, insert_after="user"),
+        ],
         c.SETTINGS: [
+            _field(
+                console_settings.PAGE_SIZE_FIELD, "DMS Results Page Size", "Int",
+                default=str(console_settings.DEFAULT_PAGE_SIZE),
+                insert_after="enable_full_text_search", hidden=0, read_only=0,
+                description="Number of cards loaded at a time in Document Management Console.",
+            ),
             _field(
                 "custom_dinext_ai_options", "Dinext AI Connection Options", "Code", options="JSON",
                 insert_after="openai_compatible_api_key", hidden=0, read_only=0,
@@ -68,8 +89,12 @@ def configure():
                 insert_after="custom_dinext_link_rules_section", hidden=0, read_only=0,
             ),
             _field(
+                c.ALLOW_WITHOUT_PRIMARY_READ, "Allow DMS Access Without Primary Record Read", "Check",
+                default="0", insert_after=c.LINK_RULES, hidden=0, read_only=0,
+            ),
+            _field(
                 "custom_dinext_field_version_section", "Document Field Versioning", "Section Break",
-                insert_after=c.LINK_RULES, hidden=0, read_only=0,
+                insert_after=c.ALLOW_WITHOUT_PRIMARY_READ, hidden=0, read_only=0,
             ),
             _field(
                 FIELD_VERSION_RULES, "Document Field Versioning", "Table", options=FIELD_VERSION_RULE,
@@ -97,18 +122,55 @@ def configure():
             ),
         ],
     }
+    configure_document_folder_index()
     create_custom_fields(fields, update=True)
+    configure_document_details()
+    console_settings.configure_default()
+    configure_version_fields()
     configure_file_marker()
-    configure_folder_indexes()
+    configure_file_folder_index()
     configure_link_doctypes()
     configure_field_versioning()
-    _set_document_layout_defaults()
+    _set_document_field_defaults()
     configure_document_states()
     from dinext_dms.sharing import configure as configure_sharing
 
     configure_sharing()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def configure_document_details():
+    create_custom_fields({c.DOCUMENT: [
+        _field(c.DOCUMENT_DATA_TAB, "Data", "Tab Break"),
+        _field(c.REVISION_AUTHOR, "Author", "Data", insert_after="title", hidden=0, is_virtual=1),
+    ]}, update=True)
+
+    meta = frappe.get_meta(c.DOCUMENT, cached=False)
+    current = [field.fieldname for field in meta.fields]
+    order = [c.DOCUMENT_DATA_TAB]
+    for fieldname in current:
+        if fieldname in (c.DOCUMENT_DATA_TAB, c.REVISION_AUTHOR):
+            continue
+        order.append(fieldname)
+        if fieldname == "title":
+            order.append(c.REVISION_AUTHOR)
+
+    saved_order = json.loads(meta.get("field_order") or "[]")
+    if current == order and saved_order[:1] == [c.DOCUMENT_DATA_TAB]:
+        return
+
+    value = json.dumps(order)
+    existing = frappe.db.get_value("Property Setter", {
+        "doc_type": c.DOCUMENT, "doctype_or_field": "DocType", "property": "field_order",
+    })
+    if existing:
+        setter = frappe.get_doc("Property Setter", existing, for_update=True)
+        setter.value = value
+        setter.save(ignore_permissions=True)
+    else:
+        make_property_setter(c.DOCUMENT, None, "field_order", value, "Data", for_doctype=True,
+                             is_system_generated=False)
 
 
 def configure_file_marker():
@@ -121,10 +183,25 @@ def configure_file_marker():
     ]}, update=True)
 
 
-def configure_folder_indexes():
-    for doctype in ("File", c.DOCUMENT):
-        if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "folder"):
-            frappe.db.add_index(doctype, ["folder"])
+def configure_document_folder_index():
+    if not frappe.db.table_exists(c.DOCUMENT):
+        return
+    folder = frappe.get_meta(c.DOCUMENT, cached=False).get_field("folder")
+    if not folder:
+        return
+
+    if not folder.search_index:
+        make_property_setter(c.DOCUMENT, "folder", "search_index", 1, "Check")
+
+    if frappe.db.has_column(c.DOCUMENT, "folder") and not frappe.db.get_column_index(
+        f"tab{c.DOCUMENT}", "folder"
+    ):
+        frappe.db.add_index(c.DOCUMENT, ["folder"])
+
+
+def configure_file_folder_index():
+    if frappe.db.table_exists("File") and frappe.db.has_column("File", "folder"):
+        frappe.db.add_index("File", ["folder"])
 
 
 def install_default_categories():
@@ -178,11 +255,19 @@ def configure_field_versioning():
     frappe.clear_document_cache(c.SETTINGS, c.SETTINGS)
 
 
-def _set_document_layout_defaults():
-    for fieldname in ("tab_versions", "sb_party"):
-        settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": "hidden"}
-        if not frappe.db.exists("Property Setter", settings):
-            make_property_setter(c.DOCUMENT, fieldname, "hidden", 1, "Check")
+def _set_document_field_defaults():
+    checks = {
+        "hidden": ("tab_versions", "sb_party"),
+        "allow_on_submit": (
+            "expiry_date", "review_date", c.ACK_REQUESTED, "ocr_content", "folder",
+            "only_me", "roles_with_access", "departments_with_access",
+        ),
+    }
+    for property_name, fieldnames in checks.items():
+        for fieldname in fieldnames:
+            settings = {"doc_type": c.DOCUMENT, "field_name": fieldname, "property": property_name}
+            if not frappe.db.exists("Property Setter", settings):
+                make_property_setter(c.DOCUMENT, fieldname, property_name, 1, "Check")
 
 
 def _field(fieldname, label, fieldtype, **options):

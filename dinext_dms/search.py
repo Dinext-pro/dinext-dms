@@ -7,10 +7,13 @@ import frappe
 from document_management.search.query import TextQuery, build_natural_query, fold_text, make_excerpt
 from filelock import FileLock
 
-from dinext_dms import constants as c
+from dinext_dms import authors, constants as c
 from dinext_dms.revisions import is_published_revision, revision_text
+from dinext_dms.versions import version_fields, version_filters
 
 INDEX_GENERATION = "2"
+MORPHOLOGY_GENERATION = "3"
+LEMMA_FIELDS = ("title_lemmas", "content_lemmas")
 INDEX_FIELDS = {"title": 4.0, "title_normalized": 4.0, "content": 1.0, "content_normalized": 1.0}
 IDENTITY_FIELDS = ("document", "revision", "original_sha256", "site", "generation")
 REVISION_FIELDS = (
@@ -18,6 +21,7 @@ REVISION_FIELDS = (
     "title",
     "document_number",
     "source_version_id",
+    "original_file",
     "metadata_snapshot",
     "current_field_values",
     "original_sha256",
@@ -31,11 +35,28 @@ REVISION_FIELDS = (
 )
 
 
-def _index_path():
-    return Path(frappe.get_site_path("private", "dinext_dms_search", f"gen-{INDEX_GENERATION}"))
+def _index_root():
+    return Path(frappe.get_site_path("private", "dinext_dms_search"))
 
 
-def _schema():
+def morphology_index_ready():
+    return (_index_root() / "morphology-ready").is_file() and _index_path(MORPHOLOGY_GENERATION).is_dir()
+
+
+def _active_generation():
+    if morphology_index_ready():
+        from dinext_dms.portal_search import morphology_enabled
+
+        if morphology_enabled():
+            return MORPHOLOGY_GENERATION
+    return INDEX_GENERATION
+
+
+def _index_path(generation=INDEX_GENERATION):
+    return _index_root() / f"gen-{generation}"
+
+
+def _schema(generation=INDEX_GENERATION):
     import tantivy
 
     schema = tantivy.SchemaBuilder()
@@ -43,6 +64,9 @@ def _schema():
         schema.add_text_field(field, stored=True, tokenizer_name="raw")
     for field in INDEX_FIELDS:
         schema.add_text_field(field)
+    if generation == MORPHOLOGY_GENERATION:
+        for field in LEMMA_FIELDS:
+            schema.add_text_field(field)
     return schema.build()
 
 
@@ -50,7 +74,7 @@ def _snapshot(title, text):
     return sha256((title + "\0" + text).encode()).hexdigest()
 
 
-def _record(revision, revision_name, text):
+def _record(revision, revision_name, text, generation):
     import tantivy
 
     record = tantivy.Document()
@@ -58,27 +82,30 @@ def _record(revision, revision_name, text):
     record.add_text("revision", revision_name)
     record.add_text("original_sha256", revision.original_sha256)
     record.add_text("site", frappe.local.site)
-    record.add_text("generation", INDEX_GENERATION)
+    record.add_text("generation", generation)
     title = " ".join(filter(None, (revision.title, revision.document_number)))
     record.add_text("source_snapshot", _snapshot(title, text))
     record.add_text("title", title)
     record.add_text("title_normalized", fold_text(title))
     record.add_text("content", text)
     record.add_text("content_normalized", fold_text(text))
+    if generation == MORPHOLOGY_GENERATION:
+        from dinext_common.portal.language import indexed_terms
+
+        record.add_text("title_lemmas", indexed_terms(title))
+        record.add_text("content_lemmas", indexed_terms(text))
     return record
 
 
-def index_revision(revision_name):
+def index_revision(revision_name, *, generation=None):
     """Index a committed effective revision. Publication and OCR jobs share this path."""
-    import tantivy
-
     revision = frappe.db.get_value(c.REVISION, revision_name, REVISION_FIELDS, as_dict=True)
     if not revision or not revision.sealed_at or not is_published_revision(revision):
         return False
 
-    path = _index_path()
-    path.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with FileLock(str(path / "index.lock"), timeout=5):
+    root = _index_root()
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with FileLock(str(root / "index.lock"), timeout=15):
         # Serialize publication and indexing in Document -> Revision -> technical Version order.
         # Use locking reads so an earlier transaction snapshot cannot resurrect an old pointer.
         parent = frappe.db.get_value(
@@ -98,24 +125,74 @@ def index_revision(revision_name):
             return False
         original = frappe.db.get_value(
             c.VERSION,
-            {"name": revision.source_version_id, "document": revision.document},
-            ["file_checksum", "ocr_content"],
+            version_filters(revision.document, name=revision.source_version_id, attachment=revision.original_file),
+            version_fields("file_checksum", "ocr_content"),
             as_dict=True,
             for_update=True,
         )
         if not original or not revision.original_sha256 or original.file_checksum != revision.original_sha256:
             return False
-        index = (
-            tantivy.Index.open(str(path))
-            if tantivy.Index.exists(str(path))
-            else tantivy.Index(_schema(), path=str(path))
-        )
-        writer = index.writer()
-        writer.delete_documents_by_term("document", revision.document)
-        writer.add_document(_record(revision, revision_name, revision_text(revision, original.ocr_content)))
-        writer.commit()
-        del writer
+        generations = [generation or INDEX_GENERATION]
+        if generation is None and _index_path(MORPHOLOGY_GENERATION).is_dir():
+            from dinext_dms.portal_search import morphology_enabled
+
+            if morphology_enabled():
+                generations.append(MORPHOLOGY_GENERATION)
+        text = revision_text(revision, original.ocr_content)
+        for target in generations:
+            _write_record(revision, revision_name, text, target)
     return True
+
+
+def _write_record(revision, revision_name, text, generation):
+    import tantivy
+
+    path = _index_path(generation)
+    path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    index = (
+        tantivy.Index.open(str(path))
+        if tantivy.Index.exists(str(path))
+        else tantivy.Index(_schema(generation), path=str(path))
+    )
+    writer = index.writer()
+    writer.delete_documents_by_term("document", revision.document)
+    writer.add_document(_record(revision, revision_name, text, generation))
+    writer.commit()
+
+
+def rebuild_morphology():
+    """Build the new generation alongside the current index from effective revisions."""
+    import tantivy
+
+    from dinext_dms.portal_search import morphology_enabled
+
+    if not morphology_enabled():
+        return 0
+    root = _index_root()
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    count = 0
+    with FileLock(str(root / "rebuild.lock"), timeout=1):
+        path = _index_path(MORPHOLOGY_GENERATION)
+        path.mkdir(mode=0o700, exist_ok=True)
+        filters = {
+            c.OWNER_FIELD: c.PROVIDER, "is_deleted": 0, c.EFFECTIVE: ("is", "set"),
+        }
+        last_name = ""
+        while rows := frappe.get_all(
+            c.DOCUMENT, filters={**filters, "name": (">", last_name)},
+            fields=["name", c.EFFECTIVE], order_by="name", page_length=100,
+        ):
+            for row in rows:
+                count += int(index_revision(row.get(c.EFFECTIVE), generation=MORPHOLOGY_GENERATION))
+                frappe.db.commit()
+            last_name = rows[-1].name
+        with FileLock(str(root / "index.lock"), timeout=15):
+            if not tantivy.Index.exists(str(path)):
+                tantivy.Index(_schema(MORPHOLOGY_GENERATION), path=str(path))
+            marker = root / ".morphology-ready"
+            marker.write_text(MORPHOLOGY_GENERATION)
+            marker.replace(root / "morphology-ready")
+    return count
 
 
 def index_processed_version(document, version_id):
@@ -144,13 +221,28 @@ def candidate_revisions(query, *, with_snapshot=False):
     query = str(query or "").strip()[:180]
     if not query:
         return []
-    path = _index_path()
+    generation = _active_generation()
+    path = _index_path(generation)
     try:
         if not tantivy.Index.exists(str(path)):
             return []
         index = tantivy.Index.open(str(path))
         searcher = index.searcher()
         search_query = build_natural_query(index, query, INDEX_FIELDS, require_all=True)
+        if generation == MORPHOLOGY_GENERATION and (morph := _morphology_query(TextQuery(query))):
+            terms = [
+                tantivy.Query.boolean_query([
+                    (tantivy.Occur.Should, tantivy.Query.term_query(index.schema, field, term))
+                    for field in LEMMA_FIELDS for term in group
+                ])
+                for group in morph.groups
+            ]
+            if terms:
+                inflected = tantivy.Query.boolean_query([(tantivy.Occur.Must, term) for term in terms])
+                search_query = tantivy.Query.boolean_query([
+                    (tantivy.Occur.Should, tantivy.Query.boost_query(search_query, 4.0)),
+                    (tantivy.Occur.Should, inflected),
+                ])
         hits = searcher.search(search_query, limit=500, count=False).hits
         if not hits and not is_number_query(query):
             fallback = build_natural_query(index, query, INDEX_FIELDS, require_all=True, allow_prefix=False, fuzzy=True)
@@ -163,7 +255,7 @@ def candidate_revisions(query, *, with_snapshot=False):
         record = searcher.doc(address)
         if (
             record.get_first("site") != frappe.local.site
-            or record.get_first("generation") != INDEX_GENERATION
+            or record.get_first("generation") != generation
         ):
             continue
         row = {field: record.get_first(field) for field in ("document", "revision", "original_sha256")}
@@ -172,42 +264,71 @@ def candidate_revisions(query, *, with_snapshot=False):
         result.append(row)
     return result
 
+def _morphology_query(matcher):
+    if matcher.phrases or matcher.excluded or is_number_query(matcher.query):
+        return None
+    if _active_generation() != MORPHOLOGY_GENERATION:
+        return None
+    from dinext_common.portal.language import RUSSIAN, SearchQuery
+
+    query = SearchQuery(matcher.query)
+    return query if any(RUSSIAN.fullmatch(word) for word in query.tokens) else None
+
+
 def matches_revision_text(query, title, document_number, text=""):
     matcher = query if isinstance(query, TextQuery) else TextQuery(query)
     if is_number_query(matcher.query) and not matcher.phrases and not matcher.excluded:
         fragment = matcher.query.casefold()
         return any(fragment in (value or "").casefold() for value in (document_number, title, text))
-    return matcher.matches(document_number, title, text, fuzzy=True)
+    if matcher.matches(document_number, title, text, fuzzy=True):
+        return True
+    morph = _morphology_query(matcher)
+    return bool(morph and morph.inflected_in(" ".join(filter(None, (document_number, title, text)))))
 
 
-def match_revision_batch(revision_names, matcher, *, include_content, candidates):
+def match_revision_batch(
+    revision_names, matcher, *, include_content, candidates, content_revisions=None, include_author=False,
+):
     revisions = frappe.get_all(
         c.REVISION, filters={"name": ("in", revision_names)},
-        fields=["name", "document", "title", "document_number", "source_version_id", "original_file",
+        fields=["name", "owner", "document", "title", "document_number", "source_version_id", "original_file",
                 "original_sha256", "metadata_snapshot", "current_field_values"],
     )
+    profiles = authors.profiles(row.owner for row in revisions) if include_author else {}
+    content_names = {
+        row.name for row in revisions
+        if include_content and (content_revisions is None or row.name in content_revisions)
+    }
+    source_ids = {row.source_version_id for row in revisions if row.name in content_names and row.source_version_id}
     sources = {}
-    if include_content:
-        source_ids = {row.source_version_id for row in revisions if row.source_version_id}
-        if source_ids:
-            sources = {
-                row.name: row for row in frappe.get_all(
-                    c.VERSION, filters={"name": ("in", sorted(source_ids))},
-                    fields=["name", "document", "original_id", "file_checksum", "ocr_content"],
-                )
-            }
+    if source_ids:
+        sources = {
+            row.name: row for row in frappe.get_all(
+                c.VERSION, filters=version_filters(name=("in", sorted(source_ids))),
+                fields=version_fields("name", "document", "original_id", "file_checksum", "ocr_content"),
+            )
+        }
     return {
         row.name for row in revisions
         if revision_search_excerpt(
-            matcher, row, include_content=include_content, candidate=candidates.get(row.document), sources=sources,
+            matcher,
+            row,
+            include_content=row.name in content_names,
+            candidate=candidates.get(row.document),
+            sources=sources,
+            author=profiles.get(row.owner),
         ) is not None
     }
 
 
-def revision_search_excerpt(matcher, record, *, include_content, candidate=None, sources=None):
+def revision_search_excerpt(matcher, record, *, include_content, candidate=None, sources=None, author=None):
     """Match live revision text. Callers must authorize the revision before returning the excerpt."""
     if matcher.terms and not matcher.excluded and matcher.query.casefold() in record.document.casefold():
         return record.document
+    if author and not matcher.excluded:
+        email = (author.email or "").strip()
+        if (email and matcher.query.casefold() == email.casefold()) or matcher.matches("", author.full_name or ""):
+            return authors.label(author)
     title = " ".join(filter(None, (record.title, record.document_number)))
     title_matches = matches_revision_text(matcher, record.title, record.document_number)
     if not include_content or (title_matches and not matcher.excluded):
@@ -215,8 +336,8 @@ def revision_search_excerpt(matcher, record, *, include_content, candidate=None,
     if sources is None:
         source = frappe.db.get_value(
             c.VERSION,
-            {"name": record.source_version_id, "document": record.document, "original_id": record.original_file},
-            ["file_checksum", "ocr_content"], as_dict=True,
+            version_filters(record.document, name=record.source_version_id, attachment=record.original_file),
+            version_fields("file_checksum", "ocr_content"), as_dict=True,
         )
     else:
         source = sources.get(record.source_version_id)
@@ -232,4 +353,9 @@ def revision_search_excerpt(matcher, record, *, include_content, candidate=None,
     )
     if not indexed_match and not matches_revision_text(matcher, record.title, record.document_number, text):
         return None
+    morph = _morphology_query(matcher)
+    if morph and morph.inflected_in(text or title):
+        from dinext_common.portal.language import excerpt
+
+        return excerpt(text or title, morph, maximum=280)
     return make_excerpt(text or title, matcher.query, maximum=280)

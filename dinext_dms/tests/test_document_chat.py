@@ -6,13 +6,19 @@ from unittest.mock import patch
 
 import frappe
 import numpy as np
+from frappe.api.v1 import read_doc
+from frappe.desk.form.load import getdoc
+from frappe.handler import execute_cmd, upload_file, uploadfile
 from frappe.tests.utils import FrappeTestCase
+from werkzeug.wrappers import Request
 
-from dinext_dms import chat, semantic
+from dinext_dms import api, chat, chat_storage, semantic
 from dinext_dms import constants as c
 from dinext_dms.rag_config import ChatConfig, EmbeddingConfig
+from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, COMPANY, READER, RESTRICTED, seed
 from dinext_dms.tests.test_native_features import make_revision, register
+from dinext_dms.versions import version_filters
 
 
 class TestDocumentChat(FrappeTestCase):
@@ -54,7 +60,7 @@ class TestDocumentChat(FrappeTestCase):
     def published(self, text, document=None):
         frappe.set_user("Administrator")
         row = make_revision(document=document, content=text.encode())
-        frappe.db.set_value(c.VERSION, row.source_version_id, "ocr_content", text)
+        frappe.db.set_value(c.VERSION, version_filters(row.document, name=row.source_version_id), "ocr_content", text)
         register(row)
         self.assertTrue(semantic.index_revision(row.name))
         return row
@@ -63,6 +69,133 @@ class TestDocumentChat(FrappeTestCase):
         turn = chat.ask_question(session, query)
         chat.generate_answer(turn["message"], turn["user_message"], frappe.session.user)
         return turn["message"]
+
+    @staticmethod
+    def rpc_call(method, **kwargs):
+        with (
+            patch.object(frappe.local, "form_dict", frappe._dict(kwargs)),
+            patch.object(frappe.local, "request", Request.from_values(method="POST"), create=True),
+        ):
+            return execute_cmd(method)
+
+    def native_call(self, method, **kwargs):
+        prefix = "document_management.frappe_document_management.page.document_chat.document_chat"
+        return self.rpc_call(f"{prefix}.{method}", **kwargs)
+
+    def test_managed_scope_and_history_use_encrypted_standard_rows(self):
+        revision = self.published("Synthetic cobalt storage evidence")
+        frappe.set_user(READER)
+        session = chat.open_session(revision.document, revision.name)["session"]
+        turn = chat.ask_question(session, "Synthetic storage question")
+        chat.generate_answer(turn["message"], turn["user_message"], READER)
+        chat.rename_session(session, "Synthetic storage title")
+
+        stored = frappe.db.get_value(
+            "Document Chat Session", session, ["title", "user", "filters_json"], as_dict=True,
+        )
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.user, READER)
+        self.assertNotIn("Synthetic", stored.title)
+        self.assertNotIn(revision.name, stored.filters_json)
+        rows = frappe.get_all(
+            "Document Chat Message", filters={"session": session},
+            fields=["role", "status", "content", "references_json"], order_by="creation asc",
+        )
+        self.assertEqual([(row.role, row.status) for row in rows], [("user", "Completed"), ("assistant", "Completed")])
+        for row in rows:
+            self.assertTrue(row.content)
+            self.assertNotIn("Synthetic", row.content)
+            self.assertFalse(row.references_json)
+
+        reopened = chat.get_session(session)
+        self.assertEqual(reopened["session"]["title"], "Synthetic storage title")
+        self.assertEqual(reopened["messages"][0]["content"], "Synthetic storage question")
+        self.assertEqual(reopened["messages"][1]["references"][0]["revision"], revision.name)
+
+    def test_native_chat_and_direct_resources_keep_providers_separate(self):
+        native = self.native_call("create_session")["name"]
+        native_turn = self.native_call("ask_question", session=native, query="Autonomous synthetic question")
+        managed = chat.open_session(filters=self.filters)["session"]
+        turn = chat.ask_question(managed, "Managed synthetic question")
+
+        self.assertEqual({r.name for r in self.native_call("list_sessions")} & {managed, native}, {native})
+        callback = f"{chat_storage.native.__name__}.list_sessions"
+        for handler in (upload_file, uploadfile):
+            with (
+                self.subTest(handler=handler.__name__),
+                patch.object(frappe.local, "form_dict", frappe._dict(method=callback)),
+                patch.object(frappe.local, "request", Request.from_values(method="POST"), create=True),
+            ):
+                chat_storage.route_chat_upload_callback()
+                self.assertEqual({row.name for row in handler()} & {managed, native}, {native})
+        self.assertEqual({r["name"] for r in chat.list_sessions()} & {managed, native}, {managed})
+        native_history = self.native_call("get_session", session=native, after_message=turn["user_message"])
+        self.assertEqual(native_history["session"]["name"], native)
+        self.assertEqual([row.content for row in native_history["messages"] if row.role == "user"],
+                         ["Autonomous synthetic question"])
+        self.assertEqual(
+            self.native_call("get_message", message=native_turn["user_message"])["content"],
+            "Autonomous synthetic question",
+        )
+
+        for method, args in (
+            ("get_session", {"session": managed}),
+            ("get_message", {"message": turn["user_message"]}),
+            ("ask_question", {"session": managed, "query": "Autonomous question"}),
+            ("cancel_message", {"message": turn["message"]}),
+            ("update_session_filters", {"session": managed}),
+            ("rename_session", {"session": managed, "title": "Autonomous title"}),
+            ("delete_session", {"session": managed}),
+        ):
+            with self.subTest(method=method), self.assertRaises(frappe.PermissionError):
+                self.native_call(method, **args)
+        self.assertEqual(chat.get_message(turn["message"])["status"], "Queued")
+        with self.assertRaises(frappe.PermissionError):
+            chat.get_session(native)
+        with self.assertRaises(frappe.PermissionError):
+            chat.get_message(native_turn["user_message"])
+
+        for doctype, managed_id, native_id in (
+            ("Document Chat Session", managed, native),
+            ("Document Chat Message", turn["user_message"], native_turn["user_message"]),
+        ):
+            with self.subTest(doctype=doctype):
+                self.assertEqual(
+                    frappe.get_list(doctype, filters={"name": ["in", [managed_id, native_id]]}, pluck="name"),
+                    [native_id],
+                )
+                self.assertEqual(read_doc(doctype, native_id).name, native_id)
+                with self.assertRaises(frappe.PermissionError):
+                    read_doc(doctype, managed_id)
+                with self.assertRaises(frappe.PermissionError):
+                    getdoc(doctype, managed_id)
+                with self.assertRaises(frappe.PermissionError):
+                    self.rpc_call("frappe.client.validate_link", doctype=doctype, docname=managed_id)
+                with self.assertRaises(frappe.PermissionError):
+                    frappe.delete_doc(doctype, managed_id)
+
+        native_record = frappe.get_doc("Document Chat Session", native)
+        native_record.set(c.OWNER_FIELD, c.PROVIDER)
+        with self.assertRaises(frappe.PermissionError):
+            native_record.save()
+
+        native_message = frappe.get_doc("Document Chat Message", native_turn["user_message"])
+        native_message.session = managed
+        with self.assertRaises(frappe.PermissionError):
+            native_message.save()
+
+        self.assertEqual(
+            self.native_call("rename_session", session=native, title="Autonomous title")["title"],
+            "Autonomous title",
+        )
+        self.assertEqual(self.native_call("cancel_message", message=native_turn["message"])["status"], "Cancelled")
+        self.assertEqual(self.native_call("delete_session", session=native)["deleted"], native)
+
+    def test_native_pdf_route_cannot_open_managed_citations(self):
+        revision = self.published("Synthetic scoped PDF route")
+        frappe.set_user(READER)
+        with self.assertRaises(frappe.DoesNotExistError):
+            self.native_call("get_document_pdf_url", document=revision.document, version=revision.revision_number)
 
     def test_chat_uses_only_readable_text_when_no_semantic_chunks_are_available(self):
         allowed = self.published("The synthetic zircon ledger contains teal.")
@@ -150,7 +283,10 @@ class TestDocumentChat(FrappeTestCase):
         config = ocr_worker.OCRConfig("auto", "auto", "eng", 1)
         with patch.object(ocr_worker, "_ocr_config", return_value=config), patch.object(frappe.db, "commit"):
             processing.process_version(first.document, first.source_version_id)
-        self.assertEqual(frappe.db.get_value(c.VERSION, first.source_version_id, "ocr_content"), COVER + "\f" + SCAN)
+        self.assertEqual(
+            frappe.db.get_value(c.VERSION, version_filters(first.document, name=first.source_version_id), "ocr_content"),
+            COVER + "\f" + SCAN,
+        )
 
         def vectors_for_scan(texts, config, *, before_send, query=False):
             for text in texts:
@@ -158,7 +294,7 @@ class TestDocumentChat(FrappeTestCase):
             return np.asarray([[1, 0] if "cobalt" in text.lower() else [0, 1] for text in texts], dtype="float32")
 
         self.embed.side_effect = vectors_for_scan
-        approvals.request_review(first.name, frappe.generate_hash(length=22))
+        start_review(first.name, frappe.generate_hash(length=22))
         for approver in (REVIEWER_1, REVIEWER_2):
             frappe.set_user(approver)
             task = frappe.db.get_value("Workflow Task", {
@@ -170,8 +306,11 @@ class TestDocumentChat(FrappeTestCase):
         self.assertTrue(semantic.index_revision(first.name))
         frappe.set_user(AUTHOR)
         pending = make_revision(c.CONTROLLED, document=first.document, content=b"Synthetic withheld revision")
-        frappe.db.set_value(c.VERSION, pending.source_version_id, "ocr_content", "Synthetic withheld revision")
-        self.assertEqual(approvals.request_review(pending.name, frappe.generate_hash(length=22)).workflow_state, c.PENDING)
+        frappe.db.set_value(
+            c.VERSION, version_filters(pending.document, name=pending.source_version_id),
+            "ocr_content", "Synthetic withheld revision",
+        )
+        self.assertEqual(start_review(pending.name, frappe.generate_hash(length=22)).workflow_state, c.PENDING)
         self.assertFalse(semantic.index_revision(pending.name))
 
         frappe.set_user(READER)
@@ -217,10 +356,15 @@ class TestDocumentChat(FrappeTestCase):
         session = chat.open_session(filters=self.filters)["session"]
         message = self.turn(session, "Use both synthetic documents.")
         reference = chat.get_message(message)["references"][0]
+        self.assertEqual(api.read_revision(reference["revision"]).status_code, 200)
         uncited = first if reference["revision"] == second.name else second
-        frappe.db.set_value(c.DOCUMENT, uncited.document, "is_deleted", 1)
+        frappe.db.set_value(c.DOCUMENT, uncited.document, "only_me", 1)
         self.assertFalse(chat.get_message(message)["content"])
         self.assertNotIn("Synthetic answer", json.dumps(chat.get_session(session), default=str))
+
+        frappe.db.set_value(c.DOCUMENT, reference["document"], "only_me", 1)
+        with self.assertRaises(frappe.PermissionError):
+            api.read_revision(reference["revision"])
 
     def test_revision_changed_during_generation_cancels_answer(self):
         first = self.published("Synthetic withdrawn passage")

@@ -25,7 +25,8 @@ describe("Related documents on a custom form", () => {
             expect(params.get("target_doctype")).to.eq(target.doctype);
             expect(params.get("target_name")).to.eq(target.name);
         });
-        cy.wait("@customRelatedDocuments").then(({ response }) => {
+        cy.get(".paperless-toolbar:visible").should("have.length", 1);
+        cy.wait("@customRelatedDocuments", { requestTimeout: Cypress.config("defaultCommandTimeout") }).then(({ response }) => {
             expect(response.statusCode).to.eq(200);
             expect(response.body.message.items.map(item => item.document)).to.deep.eq([target.document]);
         });

@@ -1,7 +1,11 @@
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import frappe
+from dinext_common.dinext_dashboard.api import get_dashboard
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms.navigation import configure_navigation, get_workspace_hub
+from dinext_dms.navigation import configure_navigation, target_access
 from dinext_dms.tests.fixtures import READER, seed
 
 
@@ -29,24 +33,32 @@ class TestNavigation(FrappeTestCase):
             [("My Work", "My Documents")],
         )
         with self.assertRaises(frappe.PermissionError):
-            get_workspace_hub("Settings")
+            get_dashboard("Settings")
+
+    def test_console_guard_uses_the_documents_workspace_visibility(self):
+        target = SimpleNamespace(kind="Page", name="document-management-console")
+        with patch("dinext_dms.navigation.desktop.get_workspace_sidebar_items", return_value={"pages": []}):
+            self.assertIs(target_access(target, "open"), False)
+        with patch(
+            "dinext_dms.navigation.desktop.get_workspace_sidebar_items",
+            return_value={"pages": [{"name": "Documents"}]},
+        ):
+            self.assertIs(target_access(target, "open"), True)
+        self.assertIsNone(target_access(target, "report_metadata"))
 
     def test_existing_card_gets_description_and_preserves_admin_edit(self):
         self.addCleanup(frappe.set_user, "Administrator")
         frappe.set_user("Administrator")
         configure_navigation()
-        item = frappe.db.get_value(
-            "Dinext Workspace Settings Item",
-            {"parent": "Dinext", "target": "/app/document-management-console", "source_app": "dinext_dms"},
-            "name",
-        )
-        for previous, expected in (
-            ("", "Find documents and view their revisions."),
-            ("Custom description", "Custom description"),
-        ):
-            frappe.db.set_value("Dinext Workspace Settings Item", item, "description", previous)
-            configure_navigation()
-            self.assertEqual(frappe.db.get_value("Dinext Workspace Settings Item", item, "description"), expected)
+        from dinext_common.dinext_dashboard.api import save_layout
+
+        page = get_dashboard("Dinext", shared=1)
+        card = next(w for w in page["widgets"] if w.get("app") == "dinext_dms")
+        self.assertTrue(card["description"])
+        save_layout("Dinext", page["revision"], {card["id"]: {"description": "Custom description"}}, shared=1)
+        configure_navigation()
+        after = get_dashboard("Dinext", shared=1)
+        self.assertEqual(next(w for w in after["widgets"] if w["id"] == card["id"])["description"], "Custom description")
 
     def test_reconfiguration_preserves_the_site_administrators_settings(self):
         from dinext_dms import constants as c
@@ -56,6 +68,9 @@ class TestNavigation(FrappeTestCase):
         from dinext_dms.workflow_setup import INDEPENDENT_ACKNOWLEDGMENT
 
         frappe.set_user("Administrator")
+        frappe.db.savepoint("dms_reconfiguration")
+        self.addCleanup(frappe.clear_cache)
+        self.addCleanup(frappe.db.rollback, save_point="dms_reconfiguration")
         frappe.db.set_value("Workspace", "Documents", "title", "Our library")
         workspace = frappe.get_doc("Workspace", SETTINGS_WORKSPACE)
         shortcut_labels = {row.label for row in workspace.shortcuts if row.link_to == ATTACHMENT_PAGE}
@@ -84,7 +99,13 @@ class TestNavigation(FrappeTestCase):
 
         for run in (1, 2):
             with self.subTest(run=run):
-                configure()
+                # Frappe's physical schema updates commit the surrounding transaction.
+                with (
+                    patch.object(frappe.db, "updatedb"),
+                    patch.object(frappe.db, "add_index"),
+                    patch.object(frappe.db, "commit", side_effect=AssertionError("Unexpected commit during reconfiguration")),
+                ):
+                    configure()
                 workspace.reload()
                 settings.reload()
                 self.assertEqual(frappe.db.get_value("Workspace", "Documents", "title"), "Our library")
@@ -103,10 +124,7 @@ class TestNavigation(FrappeTestCase):
                 )
 
     @staticmethod
-    def cards(hub, route):
-        return [
-            (section["section_key"], item["label"])
-            for section in get_workspace_hub(hub)["sections"]
-            for item in section["items"]
-            if item["route"] == route
-        ]
+    def cards(workspace, route):
+        widgets = get_dashboard(workspace)["widgets"]
+        sections = {w["id"]: w["title"] for w in widgets if w["kind"] == "section"}
+        return [(sections[w["parent"]], w["title"]) for w in widgets if w["data"].get("route") == route]

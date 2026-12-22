@@ -1,4 +1,4 @@
-import { expandDesktopSearch, loginDeskSession, visitDesk } from "../support/desk";
+import { expandDesktopSearch, loginDeskSession, searchDeskDocuments, visitDesk } from "../support/desk";
 import {
 	base, listing, toggle, trail, editor, data, row, home, openRoot, enter, folderRow,
 	focusFolderControl, openFolder, openMenu, checkFolderPage, menu,
@@ -170,6 +170,15 @@ describe("Folder browsing in the native DMS console", () => {
 
 	it("sorts real folder pages, retries a failed page and discards an old append after leaving the folder", () => {
 		const f = data();
+		// Drive this test's requests with the Load More button.
+		cy.on("window:before:load", win => {
+			const Observer = win.IntersectionObserver;
+			win.IntersectionObserver = class extends Observer {
+				observe(element) {
+					if (!element.matches(".paperless-pagination")) super.observe(element);
+				}
+			};
+		});
 		cy.viewport(1100, 700);
 		enter();
 		const goParent = navigate => checkFolderPage(f.parent, f.parent_label, navigate, page => {
@@ -240,7 +249,7 @@ describe("Folder browsing in the native DMS console", () => {
 		cy.get(currentFolder).should("have.text", f.parent_label);
 		expandDesktopSearch();
 		cy.get(layout).click().should("have.class", "active");
-		cy.get(search).type(f.child_label).blur();
+		searchDeskDocuments(f.child_label);
 		row(f.child_label).should("be.visible");
 		cy.window().then(win => { initialLength = win.history.length; });
 

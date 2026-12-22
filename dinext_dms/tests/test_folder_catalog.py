@@ -3,11 +3,13 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import frappe
+from frappe.database.mariadb.schema import MariaDBTable
 from frappe.tests.utils import FrappeTestCase
 
 from dinext_dms import catalog, console, constants as c
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
+from dinext_dms.tests.fixtures import set_workflow_request
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
 from dinext_dms.tests.test_thumbnails import sample_pdf
 
@@ -59,6 +61,18 @@ class TestFolderCatalog(FrappeTestCase):
     def page(self, folder=None, **filters):
         return console.list_documents({"folder_mode": True, "folder": self.root if folder is None else folder, **filters})
 
+    def test_document_folder_index_survives_schema_sync(self):
+        table = MariaDBTable(c.DOCUMENT)
+        table.setup_table_columns()
+        folder = table.columns["folder"]
+
+        self.assertTrue(folder.set_index)
+        self.assertIsNotNone(frappe.db.get_column_index(table.table_name, "folder"))
+
+        folder.build_for_alter_table(table.current_columns["folder"])
+        self.assertNotIn(folder, table.drop_index)
+        self.assertNotIn(folder, table.add_index)
+
     def test_saved_folder_is_restored_and_an_unavailable_view_fails_closed(self):
         view = console.save_saved_view("Catalog " + frappe.generate_hash(), {"folder_mode": True, "folder": self.root})
         self.assertEqual(view["filters"].get("folder"), self.root)
@@ -102,7 +116,7 @@ class TestFolderCatalog(FrappeTestCase):
             frappe.db.set_value("File", child, {"modified": "2026-01-01", "creation": "2026-01-01"}, update_modified=False)
         documents = [self.document(n, self.root).document for n in ("Zulu", "Alpha", "Beta")]
         for option in sorted(catalog.SORT_OPTIONS):
-            with self.subTest(sort=option), patch.object(catalog, "PAGE_SIZE", len(children) if option == "title_desc" else 2):
+            with self.subTest(sort=option), patch.object(console, "console_page_size", return_value=len(children) if option == "title_desc" else 2):
                 settings = {"folder_mode": True, "folder": self.root, "sort_by": option}
                 items, offset, token = [], 0, ""
                 while True:
@@ -170,6 +184,7 @@ class TestFolderCatalog(FrappeTestCase):
                             document=v1.document, operation_id=frappe.generate_hash(),
                             field_values={"folder": b, c.EFFECTIVE_DATE: str(date),
                                           c.APPROVAL_USERS: [{"user": REVIEWER_1}]})
+                set_workflow_request(v2, c.REVIEW_REQUESTED)
                 api.request_review(v2.name, frappe.generate_hash(), ASSIGNED_APPROVAL)
                 frappe.set_user(REVIEWER_1)
                 tasks = self.page(b, my_approvals=True, query=v1.document)["items"]
@@ -190,24 +205,33 @@ class TestFolderCatalog(FrappeTestCase):
 
     def test_folder_search_scopes_semantic_candidates_before_ranking(self):
         from dinext_dms import semantic
+        from dinext_dms.rag_config import EmbeddingConfig
 
-        nested = self.folder("Nested", self.root)
+        nested = self.folder("Access Policy", self.root)
         inside = self.document("Embedding candidate", nested)
         outside = self.document("Outside semantic candidate")
-        filters = semantic.parse_filters({"folder_mode": True, "folder": self.root})
-        candidates = {r["document"] for r in semantic._eligible(filters)}
-        self.assertEqual(candidates, {inside.document})
-        # A stale result from the index is independently checked at the console boundary.
-        hits = {"results": [{"document": r.document, "revision": r.name} for r in (outside, inside)]}
-        with patch.object(semantic, "search", return_value=hits):
-            page = console.semantic_documents({"folder_mode": True, "folder": self.root, "query": "access policy"})
-        self.assertEqual([row["document"] for row in page["items"]], [inside.document])
         second = self.document("Zebra candidate", nested)
-        hits["results"].append({"document": second.document, "revision": second.name})
-        with patch.object(semantic, "search", return_value=hits):
-            page = console.semantic_documents({"folder_mode": True, "folder": self.root, "query": "access policy",
-                                               "sort_by": "title_desc"})
-        self.assertEqual([row["document"] for row in page["items"]], [second.document, inside.document])
+        scoped = {"folder_mode": True, "folder": self.root, "query": "access policy", "sort_by": "title_desc"}
+        candidates = {row["document"] for row in semantic._eligible(semantic.parse_filters(scoped))}
+        self.assertEqual(candidates, {inside.document, second.document})
+
+        # A stale hit from outside the folder is checked independently at the console boundary.
+        hits = [semantic.binding(row.document, row.name, effective=True) for row in (outside, inside, second)]
+        config = EmbeddingConfig(document_model="document", query_model="query")
+        with (
+            patch.object(semantic, "configured", return_value=True),
+            patch.object(semantic, "get_config", return_value=config),
+            patch.object(semantic, "ranked_documents", return_value=hits) as rank,
+            patch.object(console, "console_page_size", return_value=1),
+        ):
+            page = console.semantic_documents(scoped)
+            self.assertEqual([row["folder_id"] for row in page["items"]], [nested])
+            page = console.semantic_documents(scoped, start=page["next"], cursor=page["next_cursor"])
+            self.assertEqual([row["document"] for row in page["items"]], [second.document])
+            page = console.semantic_documents(scoped, start=page["next"], cursor=page["next_cursor"])
+            self.assertEqual([row["document"] for row in page["items"]], [inside.document])
+            self.assertIsNone(page["next"])
+            rank.assert_called_once()
 
     def test_collages_and_working_scope_follow_the_selected_revision(self):
         a = self.folder("A", self.root)

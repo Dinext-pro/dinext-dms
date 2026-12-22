@@ -24,8 +24,8 @@ from dinext_dms.models import (
     SubmitRevisionFormInput,
     UnlinkDocumentFormInput,
 )
+from dinext_dms.preview_handlers import handler_for
 from dinext_dms.processing import enqueue_processing
-from dinext_dms.storage import read_blob, version_for
 from dinext_dms.revisions import (
     allow_revision_write,
     assert_working,
@@ -33,6 +33,7 @@ from dinext_dms.revisions import (
     read_original,
     submit_revision as publish_draft,
 )
+from dinext_dms.storage import read_blob, version_for
 
 
 @frappe.whitelist(methods=["GET"])
@@ -156,6 +157,7 @@ def discard_draft(revision: str) -> RevisionSummary:
     if not record.approval_outcome:
         record.workflow_state = c.WITHDRAWN
     record.publication_status = c.WITHDRAWN
+    record.review_requested = 0
     with allow_revision_write(mode="discard"):
         record.save(ignore_permissions=True)
     return catalog.revision_view(record)
@@ -179,18 +181,25 @@ def unlink(document: str, reference: str) -> None:
 
 
 @frappe.whitelist(methods=["GET"])
-def read_revision(revision: str, representation: str = "original"):
+def read_revision(revision: str | None = None, representation: str = "original", source_version_id: str | None = None):
+    if not revision:
+        frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
     record = frappe.get_doc(c.REVISION, revision)
     require_revision(record)
+    if source_version_id is not None and source_version_id != record.source_version_id:
+        frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
     if representation in ("original", "inline"):
         filename, content = read_original(record)
         content_type = "application/octet-stream"
         disposition = "attachment"
         if representation == "inline":
-            extension = PurePath(filename).suffix.lstrip(".").lower()
-            if extension not in c.INLINE_PREVIEW_TYPES:
+            extension = PurePath(filename).suffix.lower()
+            mime_type = c.INLINE_PREVIEW_TYPES.get(extension.lstrip("."))
+            if not mime_type and (handler := handler_for(extension)) and handler.mode == "inline":
+                mime_type = handler.mime_type
+            if not mime_type:
                 frappe.throw(_("The preview is not ready."), frappe.DoesNotExistError)
-            content_type = c.INLINE_PREVIEW_TYPES[extension]
+            content_type = mime_type
             disposition = "inline"
     elif representation in ("preview", "thumbnail"):
         version = version_for(record.document, record.source_version_id)

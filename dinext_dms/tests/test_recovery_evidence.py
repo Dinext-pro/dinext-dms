@@ -18,7 +18,7 @@ class TestRecoveryEvidence(FrappeTestCase):
         tasks = evidence[0]["tasks"]
         partial = next(t for t in tasks if t["reference_name"] == case["new"] and t["approver"] == recovery_case.REVIEWER_1 and t["status"] == "Completed")
         self.assertEqual((partial["performed_by"], partial["performed_as"], partial["vote_comment"]),
-                         ("Administrator", recovery_case.REVIEWER_1, recovery_case.COMMENT))
+                         (case["partial_performer"], recovery_case.REVIEWER_1, recovery_case.COMMENT))
         self.assertTrue(any(r["revision"] == case["old"] for r in evidence[0]["references"]))
         self.assertEqual(len(evidence[0]["versions"]), 2)
         frappe.db.delete("Workflow Request Receipt", {"name": case["partial_receipt"]})

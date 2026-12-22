@@ -40,6 +40,7 @@ class TestEffectiveSearch(TestCase):
             docstatus=1, workflow_state=c.APPROVED,
             sealed_at="2026-11-18",
             source_version_id=source,
+            original_file=source,
             original_sha256=source,
         )
 
@@ -51,7 +52,9 @@ class TestEffectiveSearch(TestCase):
                 return self.effective
             return frappe._dict({c.EFFECTIVE: self.effective, "is_deleted": 0, c.OWNER_FIELD: c.PROVIDER})
         if doctype == c.VERSION:
-            return self.originals.get(name["name"])
+            if name.get("attachment") == name.get("name"):
+                return self.originals.get(name["name"])
+            return None
         raise AssertionError(doctype)
 
     def test_id_fragments_are_literal_without_ocr(self):
@@ -138,3 +141,29 @@ class TestEffectiveSearch(TestCase):
         self.assertTrue(self.search.index_revision(record.name))
         self.assertEqual(self.search.candidate_revisions("freighter"), [])
         self.assertEqual(len(self.search.candidate_revisions("railroad")), 1)
+
+    def test_russian_ocr_matches_only_the_current_permitted_revision(self):
+        record = self.revisions["REV-1"]
+        record.update(name="REV-1", original_file="original-one")
+        self.originals["original-one"].ocr_content = "Утверждён порядок продления договоров."
+        with patch("dinext_dms.portal_search.morphology_enabled", return_value=True), patch.object(
+            frappe, "get_all",
+            side_effect=[
+                [frappe._dict({"name": "DOC-1", c.EFFECTIVE: "REV-1"})],
+                [],
+            ],
+        ):
+            self.assertEqual(self.search.rebuild_morphology(), 1)
+            candidates = self.search.candidate_revisions("продлением договора", with_snapshot=True)
+            self.assertEqual([row["revision"] for row in candidates], ["REV-1"])
+            matcher = self.search.TextQuery("продлением договора")
+            self.assertIn("продления договоров", self.search.revision_search_excerpt(
+                matcher, record, include_content=True, candidate=candidates[0],
+            ))
+            self.assertIsNone(self.search.revision_search_excerpt(
+                matcher, record, include_content=False, candidate=candidates[0],
+            ))
+            self.originals["original-one"].ocr_content = "Новый порядок обслуживания."
+            self.assertIsNone(self.search.revision_search_excerpt(
+                matcher, record, include_content=True, candidate=candidates[0],
+            ))

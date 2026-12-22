@@ -30,12 +30,14 @@ Dinext DMS extends Frappe Document Management for Dinext sites on Frappe and ERP
 
 Document owners, reviewers and readers work in the same console. Access follows Frappe permissions and the site's DMS rules, including the user's access to the selected revision and any linked business records.
 
+Managed file versions use the standard **Document Version** in a protected Document table. DMS serves originals and PDFs from private storage after checking access to the selected revision. Managed chat keeps encrypted history in **Document Chat Session** and **Document Chat Message**.
+
 ## ✨ Features
 
 - **Catalog.** Browse folders in Grid View, List Cards or Table View. Filter by category, tags and related records, save views, and use browser history to return to a folder or revision.
 - **Document card.** Preview PDFs, switch revisions and edit metadata in place. Configure which fields require a new revision and which can change in the current revision.
 - **Release and approval.** Select an approval Workflow by category, company or other conditions. Support role-based and explicitly assigned reviewers, comments and scheduled effective dates.
-- **Acknowledgment.** Send tasks and scheduled email digests for a specific revision. The original task link remains usable after replacement while its recipient retains access.
+- **Acknowledgment.** Send tasks and scheduled email digests for a specific revision. Publishing a successor closes the previous revision's open tasks and keeps its decisions in history.
 - **Search.** Find documents by text, number or revision ID. OCR provides searchable text. Optional semantic search, document chat and model-based tagging use the site's configured AI service.
 - **Business records.** Link documents to projects, tasks or other Frappe records. Open them from **Attachments** or **View → Documents** where available.
 - **File exchange.** Upload files, import from a monitored folder and import or export ZIP archives. Issue revocable guest links to a specific revision and manage deleted documents in Trash.
@@ -97,7 +99,7 @@ Open **Folders** next to the view controls to browse the folder tree. Use **New 
 ### Access, Workflow and metadata
 
 - **Access.** Assign the Frappe permissions, DMS roles and company access each user needs. Use **Document Category** for category-level access and the card's **Permissions** tab for document-level restrictions.
-- **Workflows.** Configure revision approvals on **Dinext Document Revision** and new acknowledgment routes on **Dinext Document Acknowledgment**. Enable and scope the supplied routes in the standard **Workflow** form. You can set roles, steps, transitions, conditions and mandatory comments. Control direct **Submit** in **Role Permission Manager**. Starting acknowledgment also requires edit access to the document. Tasks and digests keep the original revision link and recheck each recipient's access. In-progress legacy acknowledgments continue on their original routes.
+- **Workflows.** Configure approval and acknowledgment on **Dinext Document Revision** in the standard **Workflow** form. Set `acknowledgment_state` as the state field for acknowledgment. Use the form to manage roles, steps, transitions, conditions and mandatory comments. Control direct **Submit** in **Role Permission Manager**. Editors request acknowledgment on an effective revision. Tasks and digests link to that revision and check each recipient's current access.
 - **Document fields.** Use **Customize Form** to arrange fields and set permissions and dependencies. Set category overrides in **Document Category** and choose which edits create revisions in **Document Field Versioning**. The first revision captures Document defaults, including zero and unchecked values. Existing revisions and imports retain saved values. A hidden or read-only column remains protected while the user edits permitted columns. The sidebar and server apply the same field and category rules.
 
 For conditional mandatory and read-only rules, use field references, comparisons and membership checks against literal lists. For `fn:name` rules, enable a Document Event Server Script with the same name and the **Before Save** event on the relevant DocType. The script can compare the proposed `doc` with `doc.get_doc_before_save()`.
@@ -190,6 +192,8 @@ Record the change in the shared OpenSpec store and follow the feature branch →
 - [Installer](scripts/install.sh) · [Pinned dependencies](apps.lock) · [Acceptance workflow](.github/workflows/dinext-acceptance.yml)
 
 ### Upgrade an existing site
+
+This version uses the new storage layout on clean installations. For a site with existing Dinext DMS records, use the instructions from its installed release. The commands below document maintenance of earlier installations.
 
 Preview the derived File marks and the folder assignments of existing revisions before applying either change.
 

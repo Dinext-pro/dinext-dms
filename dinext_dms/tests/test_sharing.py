@@ -11,6 +11,7 @@ from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import register_archive
 from dinext_dms.storage import remove_blob, write_blob
 from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, seed
+from dinext_dms.versions import version_filters
 
 
 # The content boundary checks PDF magic and SHA. No viewer is needed by these server tests.
@@ -33,7 +34,10 @@ class TestDinextGuestShare(FrappeTestCase):
         self.revision = self._archive()
         self.preview_hash = write_blob(self.revision.source_version_id, "preview", PDF)
         self.addCleanup(remove_blob, self.revision.source_version_id, "preview", self.preview_hash)
-        frappe.db.set_value(c.VERSION, self.revision.source_version_id, "preview_checksum", self.preview_hash)
+        frappe.db.set_value(
+            c.VERSION, version_filters(self.revision.document, name=self.revision.source_version_id),
+            "preview_checksum", self.preview_hash,
+        )
 
     def _restore(self):
         frappe.set_user("Administrator")
@@ -134,7 +138,8 @@ class TestDinextGuestShare(FrappeTestCase):
         with self.assertRaisesRegex(frappe.ValidationError, "PDF preview is not ready"):
             self._issue()
         frappe.db.set_value(
-            c.VERSION, self.revision.source_version_id, "preview_checksum", self.revision.original_sha256
+            c.VERSION, version_filters(self.revision.document, name=self.revision.source_version_id),
+            "preview_checksum", self.revision.original_sha256,
         )
         with self.assertRaisesRegex(frappe.ValidationError, "PDF preview is not ready"):
             self._issue(file_version=sharing.ORIGINAL, hide_download_button=1)
@@ -149,7 +154,8 @@ class TestDinextGuestShare(FrappeTestCase):
     def test_guest_pdf_uses_distinct_rendered_bytes_when_original_pdf_had_no_preview(self):
         self.revision = self._archive(filename="private-original.pdf", content=PDF)
         version = self.revision.source_version_id
-        frappe.db.set_value(c.VERSION, version, "preview_status", "Completed")
+        filters = version_filters(self.revision.document, name=version)
+        frappe.db.set_value(c.VERSION, filters, "preview_status", "Completed")
         rendered = PDF + b" from PDF renderer"
         checksum = sha256(rendered).hexdigest()
         self.addCleanup(remove_blob, version, "preview", checksum)
@@ -160,7 +166,7 @@ class TestDinextGuestShare(FrappeTestCase):
         link = frappe.get_doc(sharing.DOCTYPE, name)
         self.assertEqual(link.get(sharing.PREVIEW_SHA_FIELD), checksum)
         self.assertNotEqual(checksum, link.get(sharing.SHA_FIELD))
-        self.assertEqual(frappe.db.get_value(c.VERSION, version, "preview_checksum"), checksum)
+        self.assertEqual(frappe.db.get_value(c.VERSION, filters, "preview_checksum"), checksum)
 
         frappe.set_user("Guest")
         response = native.download_shared_document(token, download=0)
@@ -202,7 +208,7 @@ class TestDinextGuestShare(FrappeTestCase):
         version = self.revision.source_version_id
         replacement = write_blob(version, "preview", PDF + b" new")
         self.addCleanup(remove_blob, version, "preview", replacement)
-        frappe.db.set_value(c.VERSION, version, "preview_checksum", replacement)
+        frappe.db.set_value(c.VERSION, version_filters(self.revision.document, name=version), "preview_checksum", replacement)
         self._assert_guest_denied(token)
 
     def test_expiry_and_revocation_deny_both_response_paths(self):

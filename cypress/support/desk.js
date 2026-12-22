@@ -55,6 +55,23 @@ export function visitDesk(path) {
 	});
 }
 
+
+export function prepareReviewRequest() {
+	const sidebar = ".managed-sidebar";
+	const edit = sidebar + ' button[data-action="edit"]';
+	const tab = sidebar + ' [role="tab"][data-fieldname="custom_dinext_approvers_tab"]';
+	cy.get(sidebar).then(($card) => {
+		if ($card.find('button[data-action="review"]').length) return;
+		cy.get(edit).click();
+		cy.get(tab).click();
+		cy.get(sidebar + ' input[data-fieldname="review_requested"][type="checkbox"]').check();
+		cy.intercept("POST", "**/api/method/dinext_dms.console.edit_document").as("prepareReviewRequest");
+		cy.get(sidebar + ' button[data-action="save-edit"]').click();
+		cy.wait("@prepareReviewRequest").its("response.statusCode").should("eq", 200);
+		cy.get(edit).should("be.visible");
+	});
+}
+
 export function impersonateDeskUser({ actor = "Administrator", email, label, reason }) {
 	loginDeskSession(actor);
 	visitDesk("/app/document-management-console");
@@ -101,25 +118,24 @@ export function searchDeskDocuments(query) {
 
 export const uploadModal = ".modal.show:visible:has(.file-uploader)";
 
-function readyUpload() {
+export function readyDeskDialog(selector) {
 	// The visible class is set before Bootstrap emits shown.bs.modal.
 	cy.window({ log: false }).should(win => {
 		const dialog = win.cur_dialog;
-		const ready = Boolean(dialog?.display && dialog.$wrapper.is(uploadModal));
-		expect(ready, "native Upload dialog finished opening").to.equal(true);
+		expect(Boolean(dialog?.display && dialog.$wrapper.is(selector)), "Desk dialog finished opening").to.equal(true);
 	});
-	return cy.get(uploadModal);
+	return cy.get(selector);
 }
 
 export function confirmUpload(label = "Upload") {
-	readyUpload().find(".file-preview-container > :first-child").should("be.visible");
+	readyDeskDialog(uploadModal).find(".file-preview-container > :first-child").should("be.visible");
 	cy.get(uploadModal).contains(".modal-footer button.btn-primary", label).click();
 	return cy.get(".modal:has(.file-uploader)").should("not.exist");
 }
 
 export function selectUploadFiles(files, { dragDrop = false, confirm = "Upload" } = {}) {
 	const source = dragDrop ? ".file-upload-area" : 'input[type="file"]';
-	readyUpload().find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
+	readyDeskDialog(uploadModal).find(source).selectFile(files, dragDrop ? { action: "drag-drop" } : { force: true });
 	return confirmUpload(confirm);
 }
 

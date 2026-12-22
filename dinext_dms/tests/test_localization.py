@@ -1,6 +1,8 @@
 import re
+from pathlib import Path
 
 import frappe
+from frappe.modules.utils import get_doc_path
 from frappe.tests.utils import FrappeTestCase
 from frappe.translate import get_translations_from_apps
 
@@ -10,11 +12,16 @@ TECHNICAL_NAMES = {"LM Studio", "Ollama", "OpenAI"}
 class TestDmsRussianLocalization(FrappeTestCase):
     def test_visible_dms_metadata_resolves_in_russian(self):
         modules = [
-            frappe.unscrub(module)
-            for app in ("dinext_dms", "document_management")
-            for module in frappe.local.app_modules[app]
+            module for app in ("dinext_dms", "document_management") for module in frappe.get_module_list(app)
         ]
-        doctypes = frappe.get_all("DocType", {"module": ("in", modules)}, pluck="name")
+        overrides = frappe.get_hooks("override_doctype_class", {})
+        doctypes = []
+        for row in frappe.get_all(
+            "DocType", filters={"module": ("in", modules)}, fields=["name", "module", "custom"],
+        ):
+            definition = Path(get_doc_path(row.module, "DocType", row.name)) / f"{frappe.scrub(row.name)}.json"
+            if row.custom or row.name in overrides or definition.is_file():
+                doctypes.append(row.name)
         locale = get_translations_from_apps("ru")
         missing = set()
 

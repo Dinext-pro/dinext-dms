@@ -5,9 +5,12 @@ from typing import Literal
 
 from typing_extensions import NotRequired, TypedDict
 
-from dinext_dms.models import DocumentRevisionFormInput, RevisionActionResponse, RevisionFieldsResponse, RevisionSummary, TargetRecord
+from dinext_dms.models import (
+    DeskAttachmentPreview, DocumentRevisionFormInput, RevisionActionResponse, RevisionFieldsResponse,
+    RevisionSummary, TargetRecord,
+)
 
-DocumentScope = Literal["effective", "working", "related"]
+DocumentScope = Literal["effective", "working", "related", "catalog"]
 DocumentSort = Literal["modified_desc", "modified_asc", "creation_desc", "title_asc", "title_desc", "document_code_asc"]
 ViewMode = Literal["grid", "large", "list"]
 
@@ -109,15 +112,20 @@ class ReviewTransition(TypedDict):
     comment_is_required: bool
 
 
+class ConsoleInlinePreview(DeskAttachmentPreview):
+    viewer: NotRequired[str]
+    bundle: NotRequired[str]
+
+
 class CardRevision(RevisionSummary, RevisionFileMetadata):
+    inline_preview: NotRequired[ConsoleInlinePreview]
+    prepares_preview: NotRequired[bool]
     can_submit: NotRequired[bool]
     can_request_review: NotRequired[bool]
     can_discard: NotRequired[bool]
     review_workflow: NotRequired[str | None]
     review_transition: NotRequired[ReviewTransition]
     review_transitions: NotRequired[list[ReviewTransition]]
-    acknowledgment_workflow: NotRequired[str]
-    acknowledgment_transitions: NotRequired[list[ReviewTransition]]
     approval_actions: NotRequired[list[RevisionActionResponse]]
     routing_error: NotRequired[str]
 
@@ -138,6 +146,7 @@ class ManagedDocumentResponse(TypedDict):
     working: CardRevision | None
     history: list[CardRevision]
     references: list[DocumentReference]
+    can_edit_references: bool
     can_revise: bool
 
 
@@ -243,7 +252,9 @@ class FolderBreadcrumb(TypedDict):
 class ConsolePageResponse(TypedDict):
     items: list[ConsoleCatalogDocument | ConsoleCatalogFolder]
     next: int | None
+    page_size: int
     next_cursor: NotRequired[str]
+    reset_paging: NotRequired[bool]
     exact_match: NotRequired[bool]
     unavailable: NotRequired[bool]
     folder_unavailable: NotRequired[bool]
@@ -288,4 +299,5 @@ class TrashedDocument(TrashedRecord):
 class TrashCatalogResponse(TypedDict):
     items: list[TrashedRevision | TrashedDocument]
     next: int | None
+    page_size: int
     unavailable: NotRequired[bool]

@@ -197,7 +197,8 @@ def clear_case(case, fixture):
     assert parent.title == case["title"] and parent.title.startswith(PREFIX)
 
     versions = frappe.get_all(
-        c.VERSION, filters={"document": document}, fields=["name", "file_checksum", "preview_checksum"],
+        c.VERSION, filters={"parent": document, "parenttype": c.DOCUMENT, "parentfield": c.VERSIONS_FIELD},
+        fields=["name", f"{c.VERSION_SHA256} as file_checksum", "preview_checksum"],
     )
     revisions = frappe.get_all(c.REVISION, filters={"document": document}, pluck="name")
     for doctype, keys in ((c.DOCUMENT, (document,)), (c.REVISION, revisions)):
@@ -212,7 +213,7 @@ def clear_case(case, fixture):
             frappe.db.delete(artifact, references)
 
     delete_records(c.REFERENCE, frappe.get_all(c.REFERENCE, filters={"document": document}, pluck="name"), sealed=True)
-    delete_records(c.VERSION, [row.name for row in versions], sealed=True)
+    frappe.db.delete(c.VERSION, {"parent": document, "parenttype": c.DOCUMENT, "parentfield": c.VERSIONS_FIELD})
     delete_records(c.REVISION, revisions, sealed=True)
     delete_records(c.DOCUMENT, [document], sealed=True)
     for row in versions:
@@ -247,8 +248,10 @@ def verify_no_review_tasks(records_file):
         "reference_doctype": c.REVISION,
         "reference_name": fixture["cases"]["inaccessible"]["revision"],
     }
-    for doctype in ("Workflow Task", "Workflow Action"):
-        assert not frappe.db.exists(doctype, reference), f"Blocked review created a {doctype}"
+    tasks = frappe.get_all("Workflow Task", filters=reference, fields=["status", "workflow_state"])
+    assert tasks and all((row.status, row.workflow_state) == ("Working", c.DRAFT) for row in tasks), (
+        "Blocked review must keep only its prepared start tasks"
+    )
 
 
 def cleanup(records_file, sessions_file):

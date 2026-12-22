@@ -1,0 +1,8 @@
+{
+  "name": "dinext-dms",
+  "private": true,
+  "dependencies": {
+    "@google/model-viewer": "4.4.0",
+    "three": "0.183.0"
+  }
+}
