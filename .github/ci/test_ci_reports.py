@@ -118,7 +118,7 @@ class TestPublishedReports(unittest.TestCase):
         self.assertNotIn("Missing", pending.stdout)
 
     def test_assembly_requires_every_report_from_the_current_revision(self):
-        from ci_reports import BROWSER_PROFILES, EVIDENCE
+        from ci_reports import BROWSER_PROFILES, EVIDENCE, SERVER_PROFILES
 
         sha = "a" * 40
         commits = dict.fromkeys(("frappe", "erpnext", "dinext_common", "document_management", "dinext_dms"), sha)
@@ -128,12 +128,13 @@ class TestPublishedReports(unittest.TestCase):
         recovery = self.raw / "dms-evidence-recovery"
         recovery.mkdir()
         (recovery / "acceptance.json").write_text(json.dumps(evidence))
-        server_group = self.raw / "dms-evidence-server"
-        server_group.mkdir()
-        (server_group / "acceptance.json").write_text(json.dumps(evidence))
-        server = ET.Element("testsuite")
-        ET.SubElement(server, "testcase", name="Example")
-        ET.ElementTree(server).write(server_group / "server-tests.xml")
+        for profile in SERVER_PROFILES:
+            server_group = self.raw / f"dms-evidence-{profile}"
+            server_group.mkdir()
+            (server_group / "acceptance.json").write_text(json.dumps(evidence))
+            server = ET.Element("testsuite")
+            ET.SubElement(server, "testcase", name="Example")
+            ET.ElementTree(server).write(server_group / "server-tests.xml")
 
         browser = list(self.complete_browser_suite())
         for index, profile in enumerate(BROWSER_PROFILES):
@@ -148,6 +149,7 @@ class TestPublishedReports(unittest.TestCase):
         result = self.invoke("assemble", self.raw, self.public, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(list(ET.parse(self.public / "browser-tests.xml").iter("testcase"))), len(browser))
+        self.assertEqual(len(list(ET.parse(self.public / "server-tests.xml").iter("testcase"))), len(SERVER_PROFILES))
         stale = evidence | {"app_commits": commits | {"dinext_dms": "c" * 40}}
         (directory / "acceptance.json").write_text(json.dumps(stale))
         stale_result = self.invoke("assemble", self.raw, self.public, env=env)

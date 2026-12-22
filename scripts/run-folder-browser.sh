@@ -6,6 +6,12 @@ bench=$(cd -- "${1:?Usage: run-folder-browser.sh BENCH_DIR [CYPRESS_OPTIONS...]}
 shift
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench/apps/frappe/node_modules}
+case "${DINEXT_DMS_FOLDER_SUITES:-all}" in
+    all) specs=(folder_catalog folder_actions folder_views) ;;
+    catalog) specs=(folder_catalog) ;;
+    actions) specs=(folder_actions folder_views) ;;
+    *) printf 'Unknown DMS folder test group\n' >&2; exit 2 ;;
+esac
 state=$(mktemp -d)
 manifest=$state/sessions.json
 fixture="$repo/dinext_dms/tests/folder_browser.py"
@@ -24,7 +30,7 @@ unset CYPRESS_RECORD_KEY
 cd -- "$repo"
 config="baseUrl=http://localhost:${DINEXT_DMS_BROWSER_PORT:-8000},viewportWidth=1440,viewportHeight=900,defaultCommandTimeout=60000,pageLoadTimeout=90000,responseTimeout=90000,screenshotOnRunFailure=false,trashAssetsBeforeRuns=false"
 status=0
-for spec in folder_catalog folder_actions folder_views; do
+for spec in "${specs[@]}"; do
     "$modules/.bin/cypress" run --headless --browser electron --project "$repo" \
         --config "$config" "$@" --spec "cypress/e2e/$spec.cy.js" || status=1
 done

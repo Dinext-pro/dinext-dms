@@ -5,7 +5,7 @@ src=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$1"
 profile=${2:-all}
 case "$profile" in
-    all|recovery|server) ;;
+    all|recovery|server|server-0|server-1) ;;
     *) printf 'Unknown DMS install verification profile: %s\n' "$profile" >&2; exit 2 ;;
 esac
 site=ci.test
@@ -28,7 +28,11 @@ bench --site "$site" execute frappe.client.set_value --args '["Document Manageme
 
 run_server_tests() {
     "env/bin/python" -m pip install unittest-xml-reporting==3.2.0
-    CI=true bench --site "$site" run-tests --app dinext_dms --junit-xml-output "$results/server-tests.xml"
+    if [[ "$profile" = server-* ]]; then
+        (cd sites && CI=true ../env/bin/python "$src/run_server_group.py" "$site" "${profile#server-}" "$results/server-tests.xml")
+    else
+        CI=true bench --site "$site" run-tests --app dinext_dms --junit-xml-output "$results/server-tests.xml"
+    fi
     python - "$results/server-tests.xml" <<'PY'
 import sys
 from xml.etree import ElementTree
@@ -44,7 +48,7 @@ print(f"All {len(cases)} DMS server tests passed")
 PY
 }
 
-if [[ "$profile" = server ]]; then
+if [[ "$profile" = server || "$profile" = server-* ]]; then
     run_server_tests
     exit
 fi

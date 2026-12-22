@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -59,7 +58,8 @@ STAGES = ("fixtures", "catalog", "folders", "assigned-approvers", "release", "cl
 OPERATIONS = ("request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should")
 EVIDENCE = ("source-original", "restored-original", "source-history", "restored-history", "recovery", "resumed",
             "concurrent", "activation-race")
-BROWSER_PROFILES = ("catalog-0", "catalog-1", "catalog-2", "folders", "assigned-approvers", "release")
+BROWSER_PROFILES = ("catalog-0", "catalog-1", "catalog-2", "folders-catalog", "folders-actions", "assigned-approvers", "release")
+SERVER_PROFILES = ("server-0", "server-1")
 
 
 @lru_cache(maxsize=256)
@@ -242,17 +242,20 @@ def assemble(groups, destination, sha):
     stages = summary["workflow_stages"]
     if any(stages.get(name) != "success" for name in ("dependencies", "install", "upgrade", "verify")):
         raise ValueError("One or more DMS installation and recovery stages failed")
-    server_group = groups / "dms-evidence-server"
-    server_evidence = json.loads((server_group / "acceptance.json").read_text())
-    server_stages = server_evidence["workflow_stages"]
-    server_passed = "success" in (server_stages.get("verify"), server_stages.get("prepared"))
-    if server_evidence["app_commits"] != commits or not server_passed:
-        raise ValueError("Server evidence did not verify the current DMS revision")
-    server = server_group / "server-tests.xml"
-    cases = list(ET.parse(server).iter("testcase"))
-    if not cases or any(len(case) for case in cases):
-        raise ValueError("Missing or unsuccessful server tests")
-    shutil.copyfile(server, destination / "server-tests.xml")
+    server_reports = []
+    for profile in SERVER_PROFILES:
+        group = groups / f"dms-evidence-{profile}"
+        evidence = json.loads((group / "acceptance.json").read_text())
+        server_stages = evidence["workflow_stages"]
+        server_passed = "success" in (server_stages.get("verify"), server_stages.get("prepared"))
+        if evidence["app_commits"] != commits or not server_passed:
+            raise ValueError(f"{profile} evidence did not verify the current DMS revision")
+        report = group / "server-tests.xml"
+        cases = list(ET.parse(report).iter("testcase"))
+        if not cases or any(len(case) for case in cases):
+            raise ValueError(f"Missing or unsuccessful tests in {profile}")
+        server_reports.append(report)
+    write_junit(server_reports, destination / "server-tests.xml", "server")
 
     reports = []
     for profile in BROWSER_PROFILES:

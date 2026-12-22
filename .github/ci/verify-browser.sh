@@ -5,7 +5,7 @@ bench_dir=$(cd -- "$1" && pwd -P)
 results=$(realpath -m -- "$2")
 profile=${3:-all}
 case "$profile" in
-    all|catalog-0|catalog-1|catalog-2|folders|assigned-approvers|release) ;;
+    all|catalog-0|catalog-1|catalog-2|folders|folders-catalog|folders-actions|assigned-approvers|release) ;;
     *) printf 'Unknown DMS browser profile: %s\n' "$profile" >&2; exit 2 ;;
 esac
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -93,6 +93,8 @@ verify_profile() {
                 --config "$ui_config" "${report[@]}"
             ;;
         folders) stage folders bash scripts/run-folder-browser.sh "$bench_dir" "${report[@]}" ;;
+        folders-*) DINEXT_DMS_FOLDER_SUITES="${1#folders-}" stage folders \
+            bash scripts/run-folder-browser.sh "$bench_dir" "${report[@]}" ;;
         assigned-approvers) stage assigned-approvers bash scripts/run-assigned-approvers-browser.sh "$bench_dir" "${report[@]}" ;;
         release) stage release bash scripts/run-release-browser.sh "$bench_dir" "${report[@]}" ;;
     esac

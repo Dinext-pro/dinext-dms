@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [recovery, server, catalog-0, catalog-1, catalog-2, folders, assigned-approvers, release]
+        profile: [recovery, server-0, server-1, catalog-0, catalog-1, catalog-2, folders-catalog, folders-actions,
+                  assigned-approvers, release]
     defaults:
       run:
         shell: bash
@@ -58,7 +59,7 @@ jobs:
           persist-credentials: false
       - name: Select the verified dependency image
         if: >-
-          contains(fromJSON('["server", "catalog-1", "catalog-2", "assigned-approvers", "release"]'), matrix.profile) &&
+          contains(fromJSON('["server-0", "server-1", "catalog-1", "catalog-2", "assigned-approvers", "release"]'), matrix.profile) &&
           github.event_name == 'pull_request' && github.base_ref == 'develop' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           (vars.DINEXT_DMS_CI_ENABLED == 'true' || format('{0}', github.event.pull_request.number) == vars.DINEXT_DMS_CI_PILOT_PR)
@@ -103,17 +104,17 @@ jobs:
         id: upgrade
         run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/upgrade.log" 2>&1
       - name: Verify DMS tests and recovery
-        if: matrix.profile == 'recovery' || (matrix.profile == 'server' && steps.image.outputs.image == '')
+        if: matrix.profile == 'recovery' || (startsWith(matrix.profile, 'server-') && steps.image.outputs.image == '')
         id: verify
         env:
           DMS_PROFILE: ${{ matrix.profile }}
         run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench" "$DMS_PROFILE" > "$RUNNER_TEMP/dms-install-results/verification.log" 2>&1
       - name: Install isolated browser test dependencies
-        if: matrix.profile != 'recovery' && matrix.profile != 'server' && steps.image.outputs.image == ''
+        if: matrix.profile != 'recovery' && !startsWith(matrix.profile, 'server-') && steps.image.outputs.image == ''
         id: browser_dependencies
         run: npm install --prefix "$RUNNER_TEMP/dms-cypress" --no-audit --no-fund cypress@13.17.0
       - name: Verify concurrent operations and browser contracts
-        if: matrix.profile != 'recovery' && matrix.profile != 'server' && steps.image.outputs.image == ''
+        if: matrix.profile != 'recovery' && !startsWith(matrix.profile, 'server-') && steps.image.outputs.image == ''
         id: browser
         env:
           DINEXT_DMS_TEST_SITE: ci.test
@@ -131,9 +132,9 @@ jobs:
         run: |
           reports="$RUNNER_TEMP/dms-prepared"
           install -d -m 700 "$reports/dms-install-results"
-          if [[ "$DMS_PROFILE" = server ]]; then
+          if [[ "$DMS_PROFILE" = server-* ]]; then
             command=(bash -euc 'python /source/.github/ci/dms_bench.py restore /source
-              bash /source/.github/ci/verify-install.sh /home/frappe/frappe-bench server')
+              bash /source/.github/ci/verify-install.sh /home/frappe/frappe-bench "$1"' bash "$DMS_PROFILE")
           else
             command=(python /source/.github/ci/dms_bench.py run /source "$DMS_PROFILE")
           fi
