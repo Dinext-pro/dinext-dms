@@ -117,6 +117,44 @@ class TestPublishedReports(unittest.TestCase):
         self.assertIn("1 skipped", pending.stdout)
         self.assertNotIn("Missing", pending.stdout)
 
+    def test_assembly_requires_every_report_from_the_current_revision(self):
+        from ci_reports import BROWSER_PROFILES, EVIDENCE
+
+        sha = "a" * 40
+        commits = dict.fromkeys(("frappe", "erpnext", "dinext_common", "document_management", "dinext_dms"), sha)
+        stages = dict.fromkeys(("dependencies", "install", "upgrade", "verify", "browser_dependencies", "browser"), "success")
+        evidence = {"app_commits": commits, "workflow_stages": stages, "browser_stages": [],
+                    "evidence_sha256": dict.fromkeys(EVIDENCE, "b" * 64), "original_matches": True, "history_matches": True}
+        recovery = self.raw / "dms-evidence-recovery"
+        recovery.mkdir()
+        (recovery / "acceptance.json").write_text(json.dumps(evidence))
+        server = ET.Element("testsuite")
+        ET.SubElement(server, "testcase", name="Example")
+        ET.ElementTree(server).write(recovery / "server-tests.xml")
+
+        browser = list(self.complete_browser_suite())
+        for index, profile in enumerate(BROWSER_PROFILES):
+            directory = self.raw / f"dms-evidence-{profile}"
+            directory.mkdir()
+            (directory / "acceptance.json").write_text(json.dumps(evidence))
+            suite = ET.Element("testsuite")
+            suite.extend(browser[index::len(BROWSER_PROFILES)])
+            ET.ElementTree(suite).write(directory / "browser-tests.xml")
+
+        env = os.environ | {"GITHUB_SHA": sha}
+        result = self.invoke("assemble", self.raw, self.public, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(list(ET.parse(self.public / "browser-tests.xml").iter("testcase"))), len(browser))
+        stale = evidence | {"app_commits": commits | {"dinext_dms": "c" * 40}}
+        (directory / "acceptance.json").write_text(json.dumps(stale))
+        stale_result = self.invoke("assemble", self.raw, self.public, env=env)
+        self.assertNotEqual(stale_result.returncode, 0)
+        self.assertIn("revisions differ", stale_result.stderr)
+        (directory / "acceptance.json").write_text(json.dumps(evidence))
+        (directory / "browser-tests.xml").unlink()
+        missing_result = self.invoke("assemble", self.raw, self.public, env=env)
+        self.assertNotEqual(missing_result.returncode, 0)
+
     def test_required_browser_reports_require_each_source_case_once(self):
         groups_and_cases = {
             "Folder browsing in the native DMS console":

@@ -13,10 +13,14 @@ permissions:
   contents: read
 
 jobs:
-  install:
-    name: Cypress acceptance
+  profile:
+    name: DMS ${{ matrix.profile }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [recovery, catalog, folders, assigned-approvers, release]
     defaults:
       run:
         shell: bash
@@ -71,36 +75,51 @@ jobs:
         run: |
           install -d -m 700 "$RUNNER_TEMP/dms-install-results"
           bash scripts/install.sh "$RUNNER_TEMP/dinext-dms-bench" ci.test > "$RUNNER_TEMP/dms-install-results/install.log" 2>&1
+          for app in frappe erpnext dinext_common document_management dinext_dms; do
+            printf '%s %s\n' "$app" "$(git -C "$RUNNER_TEMP/dinext-dms-bench/apps/$app" rev-parse HEAD)"
+          done > "$RUNNER_TEMP/dms-install-results/app-commits.txt"
       - name: Upgrade a standalone document and its original from 2221535
+        if: matrix.profile == 'recovery'
         id: upgrade
         run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/upgrade.log" 2>&1
       - name: Verify DMS tests and recovery
+        if: matrix.profile == 'recovery'
         id: verify
         run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/verification.log" 2>&1
       - name: Install isolated browser test dependencies
+        if: matrix.profile != 'recovery'
         id: browser_dependencies
         run: npm install --prefix "$RUNNER_TEMP/dms-cypress" --no-audit --no-fund cypress@13.17.0
       - name: Verify concurrent operations and browser contracts
+        if: matrix.profile != 'recovery'
         id: browser
         env:
           DINEXT_DMS_TEST_SITE: ci.test
+          DMS_PROFILE: ${{ matrix.profile }}
         run: |
           repo="$GITHUB_WORKSPACE"
           export DINEXT_DMS_CYPRESS_NODE_MODULES="$RUNNER_TEMP/dms-cypress/node_modules"
           reports="$RUNNER_TEMP/dms-install-results"
           cd "$RUNNER_TEMP/dinext-dms-bench"
           bench --site ci.test set-config host_name http://localhost:8000
+          bench --site ci.test set-config allow_tests True --parse
+          bench --site ci.test set-config mute_emails True --parse
+          bench --site ci.test execute dinext_dms.tests.fixtures.seed --kwargs '{"with_workflow": False}'
+          bench --site ci.test execute frappe.client.set_value \
+            --args '["Document Management Settings", "Document Management Settings", "enable_file_encryption", 1]'
           bench --site ci.test serve --port 8000 --noreload > "$reports/web.log" 2>&1 &
           web=$!
           bench worker --queue short,default,long > "$reports/worker.log" 2>&1 &
           worker=$!
           trap 'kill "$web" "$worker" 2>/dev/null || true' EXIT
           curl --retry 30 --retry-connrefused --retry-delay 2 -fsS http://localhost:8000/api/method/ping
-          bench --site ci.test execute dinext_dms.tests.concurrent_use_cases.run > "$reports/concurrent.json" 2> "$reports/concurrent.log"
-          bench --site ci.test execute dinext_dms.tests.test_release_concurrency.run > "$reports/activation-race.json" 2> "$reports/activation-race.log"
-          bash "$repo/.github/ci/verify-browser.sh" "$PWD" "$reports"
+          if [[ "$DMS_PROFILE" = release ]]; then
+            bench --site ci.test execute dinext_dms.tests.concurrent_use_cases.run > "$reports/concurrent.json" 2> "$reports/concurrent.log"
+            bench --site ci.test execute dinext_dms.tests.test_release_concurrency.run > "$reports/activation-race.json" 2> "$reports/activation-race.log"
+          fi
+          bash "$repo/.github/ci/verify-browser.sh" "$PWD" "$reports" "$DMS_PROFILE"
       - name: Test acceptance report generation
-        if: always()
+        if: always() && matrix.profile == 'recovery'
         run: python3 -m unittest discover -s .github/ci -p test_ci_reports.py
       - name: Prepare shareable acceptance reports
         if: always()
@@ -115,10 +134,39 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: dms-install-results
+          name: dms-evidence-${{ matrix.profile }}
           path: |
             ${{ runner.temp }}/dms-acceptance-public/acceptance.json
             ${{ runner.temp }}/dms-acceptance-public/browser-tests.xml
             ${{ runner.temp }}/dms-acceptance-public/server-tests.xml
           if-no-files-found: warn
           retention-days: 14
+          overwrite: true
+
+  acceptance:
+    name: Cypress acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: profile
+    if: always()
+    steps:
+      - name: Require every DMS profile
+        env:
+          RESULT: ${{ needs.profile.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: dms-evidence-*
+          path: ${{ runner.temp }}/dms-evidence
+      - name: Verify and collect the complete DMS acceptance reports
+        run: python3 .github/ci/ci_reports.py assemble "$RUNNER_TEMP/dms-evidence" "$RUNNER_TEMP/dms-acceptance-public"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dms-install-results
+          path: ${{ runner.temp }}/dms-acceptance-public/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

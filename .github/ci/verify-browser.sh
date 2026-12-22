@@ -3,6 +3,11 @@ set -euo pipefail
 umask 077
 bench_dir=$(cd -- "$1" && pwd -P)
 results=$(realpath -m -- "$2")
+profile=${3:-all}
+case "$profile" in
+    all|catalog|folders|assigned-approvers|release) ;;
+    *) printf 'Unknown DMS browser profile: %s\n' "$profile" >&2; exit 2 ;;
+esac
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench_dir/apps/frappe/node_modules}
 export NODE_PATH="$modules"
@@ -35,7 +40,9 @@ cleanup() {
     local status=$?
     stage cleanup run_fixture close || status=1
     rmdir -- "$state" || status=1
-    python3 "$repo/.github/ci/ci_reports.py" check-browser "$raw" "$results/browser-tests.xml" || status=1
+    local report_command=collect-browser
+    [[ "$profile" != all ]] || report_command=check-browser
+    python3 "$repo/.github/ci/ci_reports.py" "$report_command" "$raw" "$results/browser-tests.xml" || status=1
     if ((status)); then printf 'Private browser diagnostics: %s\n' "$raw" >&2; fi
     exit "$status"
 }
@@ -70,15 +77,27 @@ catalog_specs=(
     cypress/e2e/saved_view_preferences.cy.js
 )
 catalog_spec_list=$(IFS=,; printf '%s' "${catalog_specs[*]}")
+
+verify_profile() {
+    case "$1" in
+        catalog)
+            DINEXT_DMS_BROWSER_FIXTURE="$state/session.json" stage catalog "$modules/.bin/cypress" run \
+                --headless --browser electron --project "$repo" --spec "$catalog_spec_list" \
+                --config "$ui_config" "${report[@]}"
+            ;;
+        folders) stage folders bash scripts/run-folder-browser.sh "$bench_dir" "${report[@]}" ;;
+        assigned-approvers) stage assigned-approvers bash scripts/run-assigned-approvers-browser.sh "$bench_dir" "${report[@]}" ;;
+        release) stage release bash scripts/run-release-browser.sh "$bench_dir" "${report[@]}" ;;
+    esac
+}
+
+profiles=("$profile")
+[[ "$profile" != all ]] || profiles=(catalog folders assigned-approvers release)
 status=0
-if stage fixtures run_fixture seed; then
-    DINEXT_DMS_BROWSER_FIXTURE="$state/session.json" stage catalog "$modules/.bin/cypress" run --headless --browser electron --project "$repo" \
-        --spec "$catalog_spec_list" \
-        --config "$ui_config" "${report[@]}" || status=1
-else
-    status=1
-fi
-stage folders bash scripts/run-folder-browser.sh "$bench_dir" "${report[@]}" || status=1
-stage assigned-approvers bash scripts/run-assigned-approvers-browser.sh "$bench_dir" "${report[@]}" || status=1
-stage release bash scripts/run-release-browser.sh "$bench_dir" "${report[@]}" || status=1
+stage fixtures run_fixture seed || status=1
+for browser_profile in "${profiles[@]}"; do
+    if [[ "$browser_profile" != catalog || "$status" = 0 ]]; then
+        verify_profile "$browser_profile" || status=1
+    fi
+done
 exit "$status"
