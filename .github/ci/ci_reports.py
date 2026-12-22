@@ -244,7 +244,9 @@ def assemble(groups, destination, sha):
         raise ValueError("One or more DMS installation and recovery stages failed")
     server_group = groups / "dms-evidence-server"
     server_evidence = json.loads((server_group / "acceptance.json").read_text())
-    if server_evidence["app_commits"] != commits or server_evidence["workflow_stages"].get("verify") != "success":
+    server_stages = server_evidence["workflow_stages"]
+    server_passed = "success" in (server_stages.get("verify"), server_stages.get("prepared"))
+    if server_evidence["app_commits"] != commits or not server_passed:
         raise ValueError("Server evidence did not verify the current DMS revision")
     server = server_group / "server-tests.xml"
     cases = list(ET.parse(server).iter("testcase"))

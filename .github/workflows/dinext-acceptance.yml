@@ -58,7 +58,7 @@ jobs:
           persist-credentials: false
       - name: Select the verified dependency image
         if: >-
-          contains(fromJSON('["catalog-1", "catalog-2", "assigned-approvers", "release"]'), matrix.profile) &&
+          contains(fromJSON('["server", "catalog-1", "catalog-2", "assigned-approvers", "release"]'), matrix.profile) &&
           github.event_name == 'pull_request' && github.base_ref == 'develop' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           (vars.DINEXT_DMS_CI_ENABLED == 'true' || format('{0}', github.event.pull_request.number) == vars.DINEXT_DMS_CI_PILOT_PR)
@@ -103,7 +103,7 @@ jobs:
         id: upgrade
         run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/upgrade.log" 2>&1
       - name: Verify DMS tests and recovery
-        if: matrix.profile == 'recovery' || matrix.profile == 'server'
+        if: matrix.profile == 'recovery' || (matrix.profile == 'server' && steps.image.outputs.image == '')
         id: verify
         env:
           DMS_PROFILE: ${{ matrix.profile }}
@@ -121,7 +121,7 @@ jobs:
         run: |
           export DINEXT_DMS_CYPRESS_NODE_MODULES="$RUNNER_TEMP/dms-cypress/node_modules"
           bash .github/ci/verify-browser-profile.sh "$RUNNER_TEMP/dinext-dms-bench" "$DMS_PROFILE"
-      - name: Verify the same browser profile on the prepared Bench
+      - name: Run the same DMS checks on the prepared Bench
         if: steps.image.outputs.image != ''
         id: prepared
         env:
@@ -129,12 +129,21 @@ jobs:
           DMS_PROFILE: ${{ matrix.profile }}
           DINEXT_DMS_TEST_SITE: ci.test
         run: |
-          reports="$RUNNER_TEMP/dms-install-results"
-          install -d -m 700 "$reports"
+          reports="$RUNNER_TEMP/dms-prepared"
+          install -d -m 700 "$reports/dms-install-results"
+          if [[ "$DMS_PROFILE" = server ]]; then
+            command=(bash -euc 'python /source/.github/ci/dms_bench.py restore /source
+              bash /source/.github/ci/verify-install.sh /home/frappe/frappe-bench server')
+          else
+            command=(python /source/.github/ci/dms_bench.py run /source "$DMS_PROFILE")
+          fi
+          status=0
           docker run --rm --network host --shm-size 1g -e GITHUB_SHA -e DINEXT_DMS_TEST_SITE -e DINEXT_DMS_ADMIN_PASSWORD \
             -e DINEXT_DMS_DB_ROOT_PASSWORD -e RUNNER_TEMP=/reports \
-            --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$reports:/reports/dms-install-results" \
-            "$IMAGE" python /source/.github/ci/dms_bench.py run /source "$DMS_PROFILE" > "$reports/prepared.log" 2>&1
+            --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$reports:/reports" \
+            "$IMAGE" "${command[@]}" > "$reports/dms-install-results/prepared.log" 2>&1 || status=$?
+          mv "$reports/dms-install-results" "$RUNNER_TEMP/"
+          exit "$status"
       - name: Test acceptance report generation
         if: always() && matrix.profile == 'recovery'
         run: python3 -m unittest discover -s .github/ci -p test_ci_reports.py
