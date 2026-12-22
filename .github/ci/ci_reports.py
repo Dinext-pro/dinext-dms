@@ -58,7 +58,8 @@ STAGES = ("fixtures", "catalog", "folders", "assigned-approvers", "release", "cl
 OPERATIONS = ("request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should")
 EVIDENCE = ("source-original", "restored-original", "source-history", "restored-history", "recovery", "resumed",
             "concurrent", "activation-race")
-BROWSER_PROFILES = ("catalog-0", "catalog-1", "catalog-2", "folders-catalog", "folders-actions", "assigned-approvers", "release")
+BROWSER_PROFILES = ("catalog-0", "catalog-1", "catalog-2", "folders-catalog", "folders-actions", "folders-views",
+                    "assigned-approvers", "release")
 SERVER_PROFILES = ("server-0", "server-1")
 
 

@@ -5,7 +5,7 @@ bench_dir=$(cd -- "$1" && pwd -P)
 results=$(realpath -m -- "$2")
 profile=${3:-all}
 case "$profile" in
-    all|catalog-0|catalog-1|catalog-2|folders|folders-catalog|folders-actions|assigned-approvers|release) ;;
+    all|catalog-0|catalog-1|catalog-2|folders|folders-catalog|folders-actions|folders-views|assigned-approvers|release) ;;
     *) printf 'Unknown DMS browser profile: %s\n' "$profile" >&2; exit 2 ;;
 esac
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)

@@ -9,7 +9,8 @@ modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench/apps/frappe/node_modules}
 case "${DINEXT_DMS_FOLDER_SUITES:-all}" in
     all) specs=(folder_catalog folder_actions folder_views) ;;
     catalog) specs=(folder_catalog) ;;
-    actions) specs=(folder_actions folder_views) ;;
+    actions) specs=(folder_actions) ;;
+    views) specs=(folder_views) ;;
     *) printf 'Unknown DMS folder test group\n' >&2; exit 2 ;;
 esac
 state=$(mktemp -d)
