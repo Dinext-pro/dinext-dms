@@ -8,7 +8,7 @@ from dinext_common.checklists import api, model
 from dinext_common.checklists.schema import ITEMS, LISTS, is_host
 from dinext_dms import constants as c, revisions
 from dinext_dms.access import (
-    dms_submit_permissions, document_allowed, require_document, require_revision, revision_allowed,
+    dms_submit_permissions, document_allowed, read_catalog_record, require_document, require_revision, revision_allowed,
 )
 
 CHANGE = "dinext_checklist_changes"
@@ -16,7 +16,7 @@ SNAPSHOT = "dinext_checklist_snapshot"
 
 
 def permission(revision):
-    parent = frappe.get_doc(c.DOCUMENT, revision.document)
+    parent = read_catalog_record(c.DOCUMENT, revision.document)
     user = frappe.session.user
     read = revision_allowed(revision, user, parent=parent)
     edit = read and document_allowed(parent, user, "edit") and (

@@ -3,7 +3,6 @@
 import json
 import re
 import sys
-from uuid import uuid4
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -188,28 +187,28 @@ def close_custom_form_target(fixture):
 
 
 def seed_checklist_revision(project):
-    from dinext_common.checklists import schema
-    from dinext_dms.checklists import CHANGE
-    from dinext_dms.console import edit_document, get_revision_fields
+    from dinext_common.checklists import api, schema
+    from dinext_dms.access import permission_user
 
     settings = frappe.get_single(schema.SETTINGS)
     if c.REVISION not in schema.enabled_types():
         settings.append("enabled_doctypes", {"reference_doctype": c.REVISION})
         settings.save()
     token = frappe.generate_hash(length=12)
-    revision = ingest(
-        filename="checklist-browser.txt", content=b"Synthetic checklist acceptance", title=f"Checklist QA {token}",
-        operation_id=token, company=COMPANY, category=ARCHIVE_CATEGORY, primary_doctype="Project", primary_name=project,
-    )
-    key = uuid4().hex
-    fields = get_revision_fields(revision.document, revision.name)
-    edit_document(revision.document, revision.name, {CHANGE: {
-        "lists": [{"checklist_key": key, "title": "Revision QA"}],
-        "items": [
-            {"checklist_key": key, "subject": "Collect files", "completed": 1},
-            {"checklist_key": key, "subject": "Sign acceptance", "completed": 0},
-        ],
-    }}, expected=fields["stamp"])
+    with permission_user(AUTHOR):
+        revision = ingest(
+            filename="checklist-browser.txt", content=b"Synthetic checklist acceptance", title=f"Checklist QA {token}",
+            operation_id=token, company=COMPANY, category=ARCHIVE_CATEGORY, primary_doctype="Project", primary_name=project,
+        )
+        checklist = api.prepare_list(c.REVISION, revision.name, "Revision QA")["list"]
+        key = checklist["checklist_key"]
+        api.save(c.REVISION, revision.name, str(revision.modified), {
+            "lists": [checklist],
+            "items": [
+                {"checklist_key": key, "subject": "Collect files", "completed": 1},
+                {"checklist_key": key, "subject": "Sign acceptance", "completed": 0},
+            ],
+        })
     return {"document": revision.document, "revision": revision.name}
 
 
@@ -241,7 +240,7 @@ def main():
                 close_tracked_sessions(data.get("dmsSessions", {}))
             path.unlink(missing_ok=True)
             return
-        assert action in {"seed", "primary", "required-tasks", "original-preview", "preview-viewers"} and not (
+        assert action in {"seed", "seed-checklists", "primary", "required-tasks", "original-preview", "preview-viewers"} and not (
             path.exists() or custom_form_path.exists()
         )
         frappe.flags.mute_emails = True
@@ -300,6 +299,7 @@ def main():
         start_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
         layout = seed_layout_fixtures(project)
         frappe.set_user("Administrator")
+        checklist_revision = seed_checklist_revision(project) if action == "seed-checklists" else None
         frappe.db.commit()
         acknowledgment = seed_configured_acknowledgment(publish_successor=True)
         doctype = "DMS Acceptance Link " + frappe.generate_hash(length=8).upper()
@@ -325,7 +325,6 @@ def main():
             settings.enabled_providers = "dinext_dms.portal_search.search"
             settings.save()
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
-        checklist_revision = seed_checklist_revision(project)
         frappe.db.commit()
         create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user,
                                          revision_author["author"]])
@@ -340,7 +339,8 @@ def main():
         data["dmsPilotViewers"] = viewers
         data["dmsPrimaryContextAccess"] = primary
         data["dmsRevisionAuthor"] = revision_author
-        data["dmsChecklists"] = checklist_revision
+        if checklist_revision:
+            data["dmsChecklists"] = checklist_revision
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},
