@@ -66,8 +66,6 @@ jobs:
           set -euo pipefail
           image="ghcr.io/dinext-pro/dinext-dms-ci-bench:dependencies-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           key=$(python3 .github/ci/dms_bench.py key .)
-          docker build --build-arg PYTHON_VERSION=3.12 --build-arg NODE_VERSION=22 \
-            --file shared-ci/.github/ci/common-bench.Dockerfile --tag dms-ci-toolchain shared-ci/.github/ci
           docker build --file .github/ci/dms-bench.Dockerfile --tag dms-ci-system .github/ci
           container=$(docker create --network host -e GITHUB_SHA --volume "$GITHUB_WORKSPACE:/source:ro" \
             --volume "$GITHUB_WORKSPACE/shared-ci/.github/ci:/inputs/shared:ro" \
