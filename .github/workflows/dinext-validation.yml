@@ -29,4 +29,7 @@ jobs:
   acceptance:
     name: Acceptance
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/dinext-acceptance.yml

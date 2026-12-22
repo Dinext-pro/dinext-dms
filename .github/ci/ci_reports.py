@@ -196,7 +196,7 @@ def publish(raw, destination):
 
     summary = {"app_commits": {}, "evidence_sha256": {}, "browser_stages": []}
     summary["workflow_stages"] = {}
-    for stage in ("dependencies", "install", "upgrade", "verify", "browser_dependencies", "browser"):
+    for stage in ("dependencies", "install", "upgrade", "verify", "browser_dependencies", "browser", "prepared"):
         outcome = os.getenv(f"DMS_{stage.upper()}_OUTCOME")
         if outcome in {"success", "failure", "skipped", "cancelled"}:
             summary["workflow_stages"][stage] = outcome
@@ -258,10 +258,14 @@ def assemble(groups, destination, sha):
         evidence = json.loads((group / "acceptance.json").read_text())
         if evidence["app_commits"] != commits:
             raise ValueError(f"DMS revisions differ in the {profile} profile")
-        for stage in ("dependencies", "install", "browser_dependencies", "browser"):
-            if evidence["workflow_stages"].get(stage) != "success":
+        ran = evidence["workflow_stages"]
+        required = ("prepared",) if ran.get("prepared") in {"success", "failure"} else (
+            "dependencies", "install", "browser_dependencies", "browser"
+        )
+        for stage in required:
+            if ran.get(stage) != "success":
                 raise ValueError(f"Missing or unsuccessful {stage} stage in the {profile} profile")
-            stages[stage] = "success"
+        stages.update({stage: "success" for stage in required})
         summary["browser_stages"].extend(evidence["browser_stages"])
         summary["evidence_sha256"].update(evidence["evidence_sha256"])
         reports.append(group / "browser-tests.xml")
