@@ -6,7 +6,7 @@ COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && apt-get update -qq \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-       ca-certificates curl git build-essential pkg-config python3.12 python3.12-venv python3.12-dev \
+       ca-certificates curl file git build-essential pkg-config python3.12 python3.12-venv python3.12-dev \
        jq mariadb-client libmariadb-dev libmariadb-dev-compat libxml2-dev libxslt1-dev libffi-dev \
        libjpeg-dev zlib1g-dev redis-tools ghostscript tesseract-ocr tesseract-ocr-rus libreoffice-writer \
        xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64 xauth fonts-liberation fonts-dejavu-core \
