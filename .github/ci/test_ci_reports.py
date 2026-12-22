@@ -128,9 +128,12 @@ class TestPublishedReports(unittest.TestCase):
         recovery = self.raw / "dms-evidence-recovery"
         recovery.mkdir()
         (recovery / "acceptance.json").write_text(json.dumps(evidence))
+        server_group = self.raw / "dms-evidence-server"
+        server_group.mkdir()
+        (server_group / "acceptance.json").write_text(json.dumps(evidence))
         server = ET.Element("testsuite")
         ET.SubElement(server, "testcase", name="Example")
-        ET.ElementTree(server).write(recovery / "server-tests.xml")
+        ET.ElementTree(server).write(server_group / "server-tests.xml")
 
         browser = list(self.complete_browser_suite())
         for index, profile in enumerate(BROWSER_PROFILES):

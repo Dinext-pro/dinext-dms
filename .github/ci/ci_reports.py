@@ -59,7 +59,7 @@ STAGES = ("fixtures", "catalog", "folders", "assigned-approvers", "release", "cl
 OPERATIONS = ("request", "visit", "session", "get", "contains", "click", "type", "wait", "intercept", "task", "should")
 EVIDENCE = ("source-original", "restored-original", "source-history", "restored-history", "recovery", "resumed",
             "concurrent", "activation-race")
-BROWSER_PROFILES = ("catalog", "folders", "assigned-approvers", "release")
+BROWSER_PROFILES = ("catalog-0", "catalog-1", "catalog-2", "folders", "assigned-approvers", "release")
 
 
 @lru_cache(maxsize=256)
@@ -242,7 +242,11 @@ def assemble(groups, destination, sha):
     stages = summary["workflow_stages"]
     if any(stages.get(name) != "success" for name in ("dependencies", "install", "upgrade", "verify")):
         raise ValueError("One or more DMS installation and recovery stages failed")
-    server = recovery / "server-tests.xml"
+    server_group = groups / "dms-evidence-server"
+    server_evidence = json.loads((server_group / "acceptance.json").read_text())
+    if server_evidence["app_commits"] != commits or server_evidence["workflow_stages"].get("verify") != "success":
+        raise ValueError("Server evidence did not verify the current DMS revision")
+    server = server_group / "server-tests.xml"
     cases = list(ET.parse(server).iter("testcase"))
     if not cases or any(len(case) for case in cases):
         raise ValueError("Missing or unsuccessful server tests")

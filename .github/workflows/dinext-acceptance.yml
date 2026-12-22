@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [recovery, catalog, folders, assigned-approvers, release]
+        profile: [recovery, server, catalog-0, catalog-1, catalog-2, folders, assigned-approvers, release]
     defaults:
       run:
         shell: bash
@@ -83,15 +83,17 @@ jobs:
         id: upgrade
         run: bash .github/ci/verify-standalone-upgrade.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/upgrade.log" 2>&1
       - name: Verify DMS tests and recovery
-        if: matrix.profile == 'recovery'
+        if: matrix.profile == 'recovery' || matrix.profile == 'server'
         id: verify
-        run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench" > "$RUNNER_TEMP/dms-install-results/verification.log" 2>&1
+        env:
+          DMS_PROFILE: ${{ matrix.profile }}
+        run: bash .github/ci/verify-install.sh "$RUNNER_TEMP/dinext-dms-bench" "$DMS_PROFILE" > "$RUNNER_TEMP/dms-install-results/verification.log" 2>&1
       - name: Install isolated browser test dependencies
-        if: matrix.profile != 'recovery'
+        if: matrix.profile != 'recovery' && matrix.profile != 'server'
         id: browser_dependencies
         run: npm install --prefix "$RUNNER_TEMP/dms-cypress" --no-audit --no-fund cypress@13.17.0
       - name: Verify concurrent operations and browser contracts
-        if: matrix.profile != 'recovery'
+        if: matrix.profile != 'recovery' && matrix.profile != 'server'
         id: browser
         env:
           DINEXT_DMS_TEST_SITE: ci.test
@@ -107,6 +109,9 @@ jobs:
           bench --site ci.test execute dinext_dms.tests.fixtures.seed --kwargs '{"with_workflow": False}'
           bench --site ci.test execute frappe.client.set_value \
             --args '["Document Management Settings", "Document Management Settings", "enable_file_encryption", 1]'
+          if [[ "$DMS_PROFILE" != catalog-* ]]; then
+            bench --site ci.test execute erpnext.setup.utils.before_tests
+          fi
           bench --site ci.test serve --port 8000 --noreload > "$reports/web.log" 2>&1 &
           web=$!
           bench worker --queue short,default,long > "$reports/worker.log" 2>&1 &

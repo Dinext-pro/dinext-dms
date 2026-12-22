@@ -5,7 +5,7 @@ bench_dir=$(cd -- "$1" && pwd -P)
 results=$(realpath -m -- "$2")
 profile=${3:-all}
 case "$profile" in
-    all|catalog|folders|assigned-approvers|release) ;;
+    all|catalog-0|catalog-1|catalog-2|folders|assigned-approvers|release) ;;
     *) printf 'Unknown DMS browser profile: %s\n' "$profile" >&2; exit 2 ;;
 esac
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -38,7 +38,9 @@ stage() {
 
 cleanup() {
     local status=$?
-    stage cleanup run_fixture close || status=1
+    if [[ "$profile" = all || "$profile" = catalog-* ]]; then
+        stage cleanup run_fixture close || status=1
+    fi
     rmdir -- "$state" || status=1
     local report_command=collect-browser
     [[ "$profile" != all ]] || report_command=check-browser
@@ -76,11 +78,18 @@ catalog_specs=(
     cypress/e2e/sidebar_resize.cy.js
     cypress/e2e/saved_view_preferences.cy.js
 )
-catalog_spec_list=$(IFS=,; printf '%s' "${catalog_specs[*]}")
+selected_specs=("${catalog_specs[@]}")
+if [[ "$profile" = catalog-* ]]; then
+    selected_specs=()
+    for (( index=${profile#catalog-}; index<${#catalog_specs[@]}; index+=3 )); do
+        selected_specs+=("${catalog_specs[index]}")
+    done
+fi
+catalog_spec_list=$(IFS=,; printf '%s' "${selected_specs[*]}")
 
 verify_profile() {
     case "$1" in
-        catalog)
+        catalog|catalog-*)
             DINEXT_DMS_BROWSER_FIXTURE="$state/session.json" stage catalog "$modules/.bin/cypress" run \
                 --headless --browser electron --project "$repo" --spec "$catalog_spec_list" \
                 --config "$ui_config" "${report[@]}"
@@ -94,9 +103,11 @@ verify_profile() {
 profiles=("$profile")
 [[ "$profile" != all ]] || profiles=(catalog folders assigned-approvers release)
 status=0
-stage fixtures run_fixture seed || status=1
+if [[ "$profile" = all || "$profile" = catalog-* ]]; then
+    stage fixtures run_fixture seed || status=1
+fi
 for browser_profile in "${profiles[@]}"; do
-    if [[ "$browser_profile" != catalog || "$status" = 0 ]]; then
+    if [[ "$browser_profile" != catalog* || "$status" = 0 ]]; then
         verify_profile "$browser_profile" || status=1
     fi
 done
