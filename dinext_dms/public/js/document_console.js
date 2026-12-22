@@ -1969,6 +1969,9 @@
 							if (!host || !payload) return;
 							try {
 								const meta = await layoutAPI.metadata();
+								if (payload.checklists) {
+									await frappe.require(["/assets/dinext_common/js/checklists.js", "/assets/dinext_common/css/checklists.css"]);
+								}
 								if (current !== building) return;
 								const revisionFields = session?.payload.new_revision_fields;
 								const onChanges = revisionFields?.length ? changes => {

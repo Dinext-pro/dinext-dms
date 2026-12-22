@@ -50,6 +50,7 @@ workflow_approval_fingerprint_excluded_fields = [
         "Dinext Document Revision": [
             "review_requested", "ack_requested", "sealed_at", "review_key", "register_key", "acknowledgment_state",
             "current_field_values", "approval_outcome", "publication_status", "superseded_by", "effective_date",
+            "dinext_checklist_snapshot",
             # The roster is set before review and protected by the revision controller.
             "assigned_approvers",
             # Native folder renames update the live Link while the sealed snapshot retains the original path.
@@ -213,3 +214,7 @@ portal_search_providers = ["dinext_dms.portal_search.search"]
 portal_search_rebuilders = ["dinext_dms.portal_search.queue_rebuild"]
 
 dinext_dashboard_providers = ["dinext_dms.navigation.dashboard_sources"]
+
+
+checklist_document_policy = {"Dinext Document Revision": "dinext_dms.checklists.permission"}
+checklist_document_context = {"Dinext Document Revision": "dinext_dms.checklists.write_context"}

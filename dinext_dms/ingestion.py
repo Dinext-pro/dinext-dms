@@ -273,6 +273,13 @@ def ingest(
             "source_attachment_key": source_attachment_key,
         }
     )
+    from dinext_dms.checklists import carry_forward
+
+    source = existing_original or (predecessor.name if predecessor else None)
+    if source:
+        source_record = frappe.get_doc(c.REVISION, source) if isinstance(source, str) else source
+        if source_record.document == parent.name:
+            carry_forward(revision, source_record)
     with allow_revision_write():
         revision.insert(ignore_permissions=True)
     frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)

@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from uuid import uuid4
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -186,6 +187,32 @@ def close_custom_form_target(fixture):
     frappe.db.commit()
 
 
+def seed_checklist_revision(project):
+    from dinext_common.checklists import schema
+    from dinext_dms.checklists import CHANGE
+    from dinext_dms.console import edit_document, get_revision_fields
+
+    settings = frappe.get_single(schema.SETTINGS)
+    if c.REVISION not in schema.enabled_types():
+        settings.append("enabled_doctypes", {"reference_doctype": c.REVISION})
+        settings.save()
+    token = frappe.generate_hash(length=12)
+    revision = ingest(
+        filename="checklist-browser.txt", content=b"Synthetic checklist acceptance", title=f"Checklist QA {token}",
+        operation_id=token, company=COMPANY, category=ARCHIVE_CATEGORY, primary_doctype="Project", primary_name=project,
+    )
+    key = uuid4().hex
+    fields = get_revision_fields(revision.document, revision.name)
+    edit_document(revision.document, revision.name, {CHANGE: {
+        "lists": [{"checklist_key": key, "title": "Revision QA"}],
+        "items": [
+            {"checklist_key": key, "subject": "Collect files", "completed": 1},
+            {"checklist_key": key, "subject": "Sign acceptance", "completed": 0},
+        ],
+    }}, expected=fields["stamp"])
+    return {"document": revision.document, "revision": revision.name}
+
+
 def main():
     import pikepdf
 
@@ -298,6 +325,7 @@ def main():
             settings.enabled_providers = "dinext_dms.portal_search.search"
             settings.save()
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
+        checklist_revision = seed_checklist_revision(project)
         frappe.db.commit()
         create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user,
                                          revision_author["author"]])
@@ -312,6 +340,7 @@ def main():
         data["dmsPilotViewers"] = viewers
         data["dmsPrimaryContextAccess"] = primary
         data["dmsRevisionAuthor"] = revision_author
+        data["dmsChecklists"] = checklist_revision
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},

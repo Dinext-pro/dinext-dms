@@ -253,3 +253,9 @@ On a clean installation, CI verifies the pinned dependencies and checks restored
 ## License
 
 Dinext DMS is licensed under the [GNU General Public License, version 3](LICENSE).
+
+## Checklists in document revisions
+
+Enable **Dinext Document Revision** in **Checklist Settings** in Dinext Common. Open a revision in Documents, choose **Edit**, then add a checklist in **Details** or edit the existing lists in **Checklists**. Save the form to apply the checklist and document field changes together.
+
+A new revision copies the list structure and resets completion. Its history starts with its own saved actions. Checklists in review, superseded or withdrawn revisions are available for viewing. Editing the effective revision requires its normal permissions and preserves the checklist snapshot recorded when the revision was sealed.
