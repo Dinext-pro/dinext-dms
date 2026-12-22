@@ -38,9 +38,7 @@ stage() {
 
 cleanup() {
     local status=$?
-    if [[ "$profile" = all || "$profile" = catalog-* ]]; then
-        stage cleanup run_fixture close || status=1
-    fi
+    stage cleanup run_fixture close || status=1
     rmdir -- "$state" || status=1
     local report_command=collect-browser
     [[ "$profile" != all ]] || report_command=check-browser
@@ -103,9 +101,7 @@ verify_profile() {
 profiles=("$profile")
 [[ "$profile" != all ]] || profiles=(catalog folders assigned-approvers release)
 status=0
-if [[ "$profile" = all || "$profile" = catalog-* ]]; then
-    stage fixtures run_fixture seed || status=1
-fi
+stage fixtures run_fixture seed || status=1
 for browser_profile in "${profiles[@]}"; do
     if [[ "$browser_profile" != catalog* || "$status" = 0 ]]; then
         verify_profile "$browser_profile" || status=1

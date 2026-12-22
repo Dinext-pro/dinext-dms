@@ -109,9 +109,6 @@ jobs:
           bench --site ci.test execute dinext_dms.tests.fixtures.seed --kwargs '{"with_workflow": False}'
           bench --site ci.test execute frappe.client.set_value \
             --args '["Document Management Settings", "Document Management Settings", "enable_file_encryption", 1]'
-          if [[ "$DMS_PROFILE" != catalog-* ]]; then
-            bench --site ci.test execute erpnext.setup.utils.before_tests
-          fi
           bench --site ci.test serve --port 8000 --noreload > "$reports/web.log" 2>&1 &
           web=$!
           bench worker --queue short,default,long > "$reports/worker.log" 2>&1 &
