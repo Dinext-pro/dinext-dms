@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - name: Select the verified dependency image
         if: >-
-          contains(fromJSON('["server-0", "server-1", "catalog-1", "catalog-2", "folders-views", "assigned-approvers", "release"]'), matrix.profile) &&
+          matrix.profile != 'recovery' &&
           github.event_name == 'pull_request' && github.base_ref == 'develop' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           (vars.DINEXT_DMS_CI_ENABLED == 'true' || format('{0}', github.event.pull_request.number) == vars.DINEXT_DMS_CI_PILOT_PR)
