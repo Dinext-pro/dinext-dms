@@ -141,6 +141,7 @@ jobs:
           status=0
           docker run --rm --network host --shm-size 1g -e GITHUB_SHA -e DINEXT_DMS_TEST_SITE -e DINEXT_DMS_ADMIN_PASSWORD \
             -e DINEXT_DMS_DB_ROOT_PASSWORD -e RUNNER_TEMP=/reports \
+            -e CYPRESS_screenshotsFolder=/tmp/dms-browser-screenshots \
             --volume "$GITHUB_WORKSPACE:/source:ro" --volume "$reports:/reports" \
             "$IMAGE" "${command[@]}" > "$reports/dms-install-results/prepared.log" 2>&1 || status=$?
           mv "$reports/dms-install-results" "$RUNNER_TEMP/"
