@@ -319,10 +319,18 @@ def main():
         revision_author = seed_revision_author_scenario()
         if frappe.local.site == "ci.test":
             from dinext_common.portal import search_settings
+            from dinext_dms.portal_search import PROVIDER
 
             settings = frappe.get_single(search_settings.SETTINGS)
             settings.enabled = 1
-            settings.enabled_providers = "dinext_dms.portal_search.search"
+            provider = next((row for row in settings.providers if row.provider_id == PROVIDER), None)
+            if provider is None:
+                provider = settings.append("providers", {"provider_id": PROVIDER})
+            provider.enabled = 1
+            language = next((row for row in settings.language_profiles if row.language == "ru"), None)
+            if language is None:
+                language = settings.append("language_profiles", {"language": "ru"})
+            language.enabled = 1
             settings.save()
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
