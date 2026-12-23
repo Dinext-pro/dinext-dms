@@ -1,5 +1,5 @@
 # app  GitHub source  commit
 frappe https://github.com/frappe/frappe.git 62fa5cc844a463a75e97962f03d6eafd536a5749
 erpnext https://github.com/frappe/erpnext.git e864addb6c367688d2b264f284c2dd9b9360a97d
-dinext_common https://github.com/Dinext-pro/dinext-common.git 345b70387d249f2dc255634ed4bd856c53227f55
+dinext_common https://github.com/Dinext-pro/dinext-common.git f35c8b008d1610fa61e0ec6fa3d4f169a0198580
 document_management https://github.com/Dinext-pro/frappe-document-management.git bc499798c3514f12129fdbe7fb8f22504ef2db10
