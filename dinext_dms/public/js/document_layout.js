@@ -10,8 +10,12 @@
 	);
 	const preparedScripts = new WeakSet();
 
-	async function metadata() {
+	async function metadata(payload) {
 		await frappe.model.with_doctype(doctype);
+		if (payload.checklists) {
+			await frappe.require(["/assets/dinext_common/js/checklists.js", "/assets/dinext_common/css/checklists.css"]);
+			await window.dinext.checklists.loadItemMeta();
+		}
 		return frappe.get_meta(doctype);
 	}
 
@@ -70,10 +74,13 @@
 			{ fieldtype: "HTML", fieldname: "dms_details_slot", parent: doctype, options: "<div></div>" },
 		);
 		if (payload.checklists) {
-			const detailsEnd = consoleFields.findIndex(field => field.fieldname === "dms_details_slot") + 1;
-			consoleFields.splice(detailsEnd, 0, {
-				fieldtype: "HTML", fieldname: "dms_checklist_commands", parent: doctype,
-			});
+			if (payload.checklists.has_history || payload.checklists.lists.length ||
+				(editing && !withPreview && payload.checklists.summary.can_add)) {
+				const detailsEnd = consoleFields.findIndex(field => field.fieldname === "dms_details_slot") + 1;
+				consoleFields.splice(detailsEnd, 0, {
+					fieldtype: "HTML", fieldname: "dms_checklist_commands", parent: doctype,
+				});
+			}
 			consoleFields.push(
 				{ fieldtype: "Tab Break", fieldname: checklistTab, label: __("Checklists"), parent: doctype,
 					hidden: Number(!payload.checklists.lists.length) },
@@ -216,6 +223,7 @@
 		const { editing = false, withPreview = false, active, onTab, versions = [], openVersion } = options;
 		let onChanges = options.onChanges;
 		let checklistChanges = null;
+		let checklistEditor;
 		let changesFrame = null;
 
 		function notifyChanges() {
@@ -330,7 +338,7 @@
 			const detail = payload.checklists;
 			const checklistAPI = window.dinext.checklists;
 			const section = layout.tabs.find(tab => tab.df.fieldname === checklistTab);
-			const editor = new checklistAPI.Editor(
+			checklistEditor = new checklistAPI.Editor(
 				layout.fields_dict.dms_checklist_editor.$wrapper, detail.target,
 				{ ...detail, summary: {
 					...detail.summary,
@@ -338,21 +346,26 @@
 					can_edit: editing && detail.summary.can_edit,
 				}},
 				data => {
-					const wasHidden = section.df.hidden;
 					checklistChanges = data;
-					section.df.hidden = Number(!data.lists.length);
-					layout.refresh_tabs();
-					if (wasHidden && data.lists.length) layout.activate(section);
-					if (!data.lists.length) layout.activate(layout.tabs.find(tab => !tab.hidden));
+					const hidden = Number(!data.lists.length);
+					if (section.df.hidden !== hidden) {
+						section.df.hidden = hidden;
+						layout.refresh_tabs();
+						layout.activate(hidden ? layout.tabs.find(tab => !tab.hidden) : section);
+					}
 					notifyChanges();
 				},
+				{ showAdd: !withPreview },
 			);
-			const commands = layout.fields_dict.dms_checklist_commands.$wrapper.addClass("dms-checklist-commands");
-			const button = (label, fn) => $("<button>", { type: "button", class: "btn btn-default btn-sm" })
-				.text(label).appendTo(commands).on("click", fn);
-			if (editor.canAdd) button(__("Add Checklist"), () => editor.add());
-			if (detail.has_history || detail.lists.length) {
-				button(__("Checklist History"), () => checklistAPI.showHistory(detail.target));
+			const commands = layout.fields_dict.dms_checklist_commands?.$wrapper.addClass("dms-checklist-commands");
+			if (commands) {
+				if (!withPreview && checklistEditor.canAdd) {
+					checklistAPI.iconAction(commands, __("Add Checklist"), "add", () => checklistEditor.add());
+				}
+				if (detail.has_history || detail.lists.length) {
+					checklistAPI.iconAction(commands, __("Checklist History"), "calendar",
+						() => checklistAPI.showHistory(detail.target));
+				}
 			}
 		}
 		const initialValues = { ...payload.values };
@@ -404,6 +417,7 @@
 
 		return {
 			detailsHost: layout.fields_dict.dms_details_slot?.$wrapper.get(0),
+			addChecklist: () => checklistEditor?.canAdd && checklistEditor.add(),
 			changes,
 			hasChanges: () => Object.keys(changes(false)).length > 0,
 			destroy() {
@@ -426,7 +440,7 @@
 	}
 
 	async function edit(payload, active, submit, creating = false) {
-		const meta = await metadata();
+		const meta = await metadata(payload);
 		let layout;
 		const dialog = new frappe.ui.Dialog({
 			title: creating ? __("Document Details") : __("Edit"),
