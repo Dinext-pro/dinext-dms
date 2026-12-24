@@ -77,6 +77,7 @@ doc_events["DocShare"] = {
 doc_events["Document Management Settings"] = {
     "on_update": ["dinext_dms.rag_config.rebuild_after_settings_change"],
     "validate": [
+        "dinext_dms.console_settings.validate_settings",
         "dinext_dms.link_rules.validate_settings",
         "dinext_dms.rag_config.validate_settings",
         "dinext_dms.document_fields.validate_version_settings",
@@ -154,7 +155,7 @@ app_include_js = [
 ]
 app_include_css = ["/assets/dinext_dms/css/desk_attachments.css"]
 update_website_context = ["dinext_dms.navigation.update_apps_page_context"]
-dinext_hub_target_access = ["dinext_dms.navigation.hub_target_access"]
+dinext_dashboard_target_access = ["dinext_dms.navigation.target_access"]
 
 override_whitelisted_methods = {
     "frappe.desk.form.load.getdoctype": "dinext_dms.document_desk.getdoctype",
@@ -173,8 +174,6 @@ override_whitelisted_methods = {
     "frappe.desk.search.search_widget": "dinext_dms.link_permissions.search_widget",
     "frappe.utils.global_search.search": "dinext_dms.link_permissions.search_global",
     "frappe.desk.desktop.get_desktop_page": "dinext_dms.navigation.get_desktop_page",
-    "dinext_common.workspace_hub.get_workspace_hub": "dinext_dms.navigation.get_workspace_hub",
-    "dinext_common.workspace_hub.get_dinext_hub": "dinext_dms.navigation.get_dinext_hub",
 }
 
 
@@ -226,3 +225,5 @@ portal_search_provider_info = [
     },
 ]
 portal_search_rebuilders = ["dinext_dms.portal_search.queue_rebuild"]
+
+dinext_dashboard_providers = ["dinext_dms.navigation.dashboard_sources"]

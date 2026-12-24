@@ -252,7 +252,9 @@ class FolderBreadcrumb(TypedDict):
 class ConsolePageResponse(TypedDict):
     items: list[ConsoleCatalogDocument | ConsoleCatalogFolder]
     next: int | None
+    page_size: int
     next_cursor: NotRequired[str]
+    reset_paging: NotRequired[bool]
     exact_match: NotRequired[bool]
     unavailable: NotRequired[bool]
     folder_unavailable: NotRequired[bool]
@@ -297,4 +299,5 @@ class TrashedDocument(TrashedRecord):
 class TrashCatalogResponse(TypedDict):
     items: list[TrashedRevision | TrashedDocument]
     next: int | None
+    page_size: int
     unavailable: NotRequired[bool]

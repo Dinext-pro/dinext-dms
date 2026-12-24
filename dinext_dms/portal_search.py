@@ -147,7 +147,7 @@ def search(query, *, source=None, date_from=None, date_to=None, limit=100):
                     "name": row["document"],
                     "source": c.DOCUMENT,
                     "title": row["title"],
-                    "summary": snippet,
+                    "summary": " · ".join(filter(None, (row.get("category"), snippet))),
                     "route": f"/app/document-management-console?{params}",
                     "date": row.get("effective_date"),
                     "score": query.score(number_and_title, snippet) or 10,

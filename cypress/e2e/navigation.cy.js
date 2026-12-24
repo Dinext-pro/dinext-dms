@@ -38,7 +38,7 @@ describe("Dinext DMS navigation", () => {
 
 	it("shows both card titles and descriptions in Russian", () => {
 		login("Administrator");
-		cy.intercept("POST", "**/api/method/dinext_common.workspace_hub.get_workspace_hub", (request) => {
+		cy.intercept("POST", "**/api/method/dinext_common.dinext_dashboard.api.get_dashboard", (request) => {
 			request.query._lang = "ru";
 		});
 		visitDesk("/app/dinext?_lang=ru");
