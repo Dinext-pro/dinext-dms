@@ -53,13 +53,9 @@
 .paperless-toolbar .dms-search-toggle {
     display: grid;
     place-items: center;
-    width: var(--dms-search-toggle-size);
-    height: var(--dms-search-toggle-size);
-    padding: 0;
 }
 
-.paperless-toolbar .dms-search-toggle:focus-visible,
-.paperless-toolbar .dms-chat-launch:focus-visible {
+.paperless-toolbar .dms-search-toggle-host > button:focus-visible {
     outline: 2px solid var(--pc-primary);
     outline-offset: 2px;
 }
@@ -104,7 +100,7 @@
     }
 
     .paperless-toolbar .dms-toolbar-icon,
-    .paperless-toolbar .dms-search-toggle-host .dms-chat-launch,
+    .paperless-toolbar .dms-search-toggle-host > button,
     .paperless-toolbar .saved-view-box .btn-refresh,
     .paperless-toolbar .dms-related-filter > .btn-refresh:not([data-dms-related-filter]) {
         flex: none;
@@ -177,22 +173,28 @@
         --dms-search-row-height: 54px;
     }
 
-    .paperless-toolbar .dms-chat-launch {
+    .paperless-toolbar .dms-search-toggle-host > button {
         width: var(--dms-search-toggle-size);
         height: var(--dms-search-toggle-size);
         padding: 0;
     }
 
     .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box {
-        --dms-search-actions-width: var(--dms-search-toggle-size);
-        flex: 1 0 calc(100% - var(--dms-search-actions-width) - var(--dms-search-gap));
+        --dms-search-action-count: 1;
+        flex: 1 0 calc(
+            100% - var(--dms-search-action-count) * (var(--dms-search-toggle-size) + var(--dms-search-gap))
+        );
         max-width: none;
         min-width: 0;
         order: 0;
     }
 
-    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box:has(+ .dms-search-toggle-host > .dms-chat-launch) {
-        --dms-search-actions-width: calc(2 * var(--dms-search-toggle-size) + var(--dms-search-gap));
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box:has(+ .dms-search-toggle-host > button:nth-of-type(2)) {
+        --dms-search-action-count: 2;
+    }
+
+    .paperless-app[data-dms-search-layout] > .paperless-toolbar > .search-box:has(+ .dms-search-toggle-host > button:nth-of-type(3)) {
+        --dms-search-action-count: 3;
     }
 
     .paperless-app[data-dms-search-layout] > .paperless-toolbar .search-box input,
