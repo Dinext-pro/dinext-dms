@@ -229,6 +229,7 @@ class RevisionFieldProjection(FieldProjection):
 
 class RevisionFieldsResponse(RevisionFieldProjection):
     workflow_diagram_available: bool
+    checklists: NotRequired[dict]
 
 
 class CreationFieldsFormInput(TypedDict, total=False):

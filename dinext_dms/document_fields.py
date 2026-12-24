@@ -808,6 +808,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         allow_revision_write, revision_fields, save_current_fields, update_draft_requests, write_snapshot,
     )
     from dinext_dms.lifecycle import document_dates
+    from dinext_dms import checklists
 
     frappe.db.get_value("User", frappe.session.user, "name", for_update=True)
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
@@ -831,6 +832,7 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
     request_values = {key: cint(revision.get(key)) for key in c.WORKFLOW_REQUEST_FIELDS}
     previous = {**old_values, **{key: parent.get(key) for key in SHARED_FIELDS}, **request_values}
     submitted = frappe.parse_json(changes) if changes is not None else {}
+    checklist_changes = submitted.pop(checklists.CHANGE, None)
     changes = {}
     for key, value in _normalized(parent, submitted, editable, "write", previous=previous).items():
         df = parent.meta.get_field(key)
@@ -856,19 +858,26 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         changes=changes, previous={**previous, "title": revision.title, "document_code": revision.document_number},
     )
     identity_changed = title != revision.title or number != (revision.document_number or "")
+    if checklist_changes is not None:
+        checklists.apply_changes(revision, checklist_changes)
     if _is_working_draft(parent, revision):
         if revised or identity_changed:
             revision.title, revision.document_number = title, number
             write_snapshot(parent, revision, snapshot_values(proposed, old_values.keys() | revised.keys()))
-        if revised or requests or identity_changed or c.APPROVAL_FIELDS.intersection(old_values):
+        if revised or requests or identity_changed or checklist_changes is not None or c.APPROVAL_FIELDS.intersection(old_values):
             update_draft_requests(revision, requests)
             sync_draft(revision)
-            with allow_revision_write(mode="draft"):
-                revision.save(ignore_permissions=True)
+            if checklist_changes is not None:
+                checklists.save_revision(revision, "draft")
+            else:
+                with allow_revision_write(mode="draft"):
+                    revision.save(ignore_permissions=True)
             if "folder" in revised and not parent.get(c.EFFECTIVE):
                 parent.folder = revision.folder
                 frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
     elif identity_changed or (revised.keys() | requests.keys()) - current_fields:
+        if checklist_changes is not None:
+            checklists.save_revision(revision, "current_fields")
         revision = ingest(
             existing_original=revision, operation_id=operation_id, title=title, document_number=number,
             document=parent.name, field_values={key: submitted[key] for key in revised}, carry_ocr=True,
@@ -876,7 +885,12 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
         )
         parent.reload()
     elif revised or requests:
-        save_current_fields(parent, revision, snapshot_values(proposed, revised), requests=requests)
+        save_current_fields(
+            parent, revision, snapshot_values(proposed, revised), requests=requests,
+            checklists_changed=checklist_changes is not None,
+        )
+    elif checklist_changes is not None:
+        checklists.save_revision(revision, "current_fields")
     if shared:
         parent.update(snapshot_values(proposed, shared))
         parent.flags.ignore_mandatory = True  # The projection with revision values passed the standard check.
