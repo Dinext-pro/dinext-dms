@@ -421,12 +421,12 @@
 		return {
 			detailsHost: layout.fields_dict.dms_details_slot?.$wrapper.get(0),
 			addChecklist: () => checklistEditor?.canAdd && checklistEditor.add(),
-			async prepareSave() {
+			async prepareChecklistChanges() {
 				if (await checklistEditor?.prepareSave?.() === false) {
 					layout.activate(layout.tabs.find(tab => tab.df.fieldname === checklistTab));
-					return false;
+					return null;
 				}
-				return true;
+				return checklistChanges ? { dinext_checklist_changes: checklistChanges } : {};
 			},
 			changes,
 			hasChanges: () => checklistEditor?.hasPendingChanges?.() || Object.keys(changes(false)).length > 0,

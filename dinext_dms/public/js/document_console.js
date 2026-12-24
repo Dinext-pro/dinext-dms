@@ -1013,13 +1013,15 @@
 			const layout = cardLayout.value;
 			if (!session || !layout || savingEdit.value || editBlocked.value) return;
 			editFeedback.value = null;
+			const changes = layout.changes();
+			if (!changes) return;
 
 			savingEdit.value = true;
 			let result;
 			try {
-				if (!await layout.prepareSave() || layout !== cardLayout.value || session !== editSession.value) return;
-				const changes = layout.changes();
-				if (!changes) return;
+				const checklist = await layout.prepareChecklistChanges();
+				if (!checklist || layout !== cardLayout.value || session !== editSession.value) return;
+				Object.assign(changes, checklist);
 				if (!Object.keys(changes).length) return endEdit();
 				const payload = JSON.stringify(changes);
 				if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
