@@ -210,7 +210,21 @@ scheduler_events = {
 }
 
 # Permission-filtered search of effective managed revisions.
-portal_search_providers = ["dinext_dms.portal_search.search"]
+portal_search_providers = ["dinext_dms.portal_search.search", "dinext_dms.portal_search.semantic_search"]
+portal_search_provider_info = [
+    {
+        "method": portal_search_providers[0], "application": "Dinext DMS",
+        "label": "DMS Full-Text Search", "mode": "Full Text",
+        "description": "Search titles, document numbers and readable file and scan text.",
+        "health": "dinext_dms.portal_search.text_health",
+    },
+    {
+        "method": portal_search_providers[1], "application": "Dinext DMS",
+        "label": "DMS Semantic Search", "mode": "Semantic", "confirmed": True,
+        "description": "Enter or Search sends the submitted query to the embedding service configured in DMS.",
+        "health": "dinext_dms.portal_search.semantic_health",
+    },
+]
 portal_search_rebuilders = ["dinext_dms.portal_search.queue_rebuild"]
 
 dinext_dashboard_providers = ["dinext_dms.navigation.dashboard_sources"]

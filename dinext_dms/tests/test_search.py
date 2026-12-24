@@ -14,6 +14,7 @@ class TestEffectiveSearch(TestCase):
         from dinext_dms import search
 
         self.search = search
+        self.enterContext(patch.object(frappe.utils, "now", return_value="2026-12-15 09:00:00"))
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.object(frappe, "local", SimpleNamespace(site="search.test")))
         self.enterContext(
@@ -37,7 +38,8 @@ class TestEffectiveSearch(TestCase):
             document="DOC-1",
             title=title,
             document_number="DNX-001",
-            docstatus=1, workflow_state=c.APPROVED,
+            docstatus=1,
+            workflow_state=c.APPROVED,
             sealed_at="2026-11-18",
             source_version_id=source,
             original_file=source,
@@ -63,14 +65,23 @@ class TestEffectiveSearch(TestCase):
         record.document_number = record.document
         for query in ("c-2026-0451", "026-0451", "0451"):
             with self.subTest(query=query):
-                self.assertEqual(self.search.revision_search_excerpt(
-                    self.search.TextQuery(query), record, include_content=False,
-                ), record.document)
+                self.assertEqual(
+                    self.search.revision_search_excerpt(
+                        self.search.TextQuery(query),
+                        record,
+                        include_content=False,
+                    ),
+                    record.document,
+                )
         for query in ("doc-2026-0452", "026-0452", "0452", "-2026"):
             with self.subTest(query=query):
-                self.assertIsNone(self.search.revision_search_excerpt(
-                    self.search.TextQuery(query), record, include_content=False,
-                ))
+                self.assertIsNone(
+                    self.search.revision_search_excerpt(
+                        self.search.TextQuery(query),
+                        record,
+                        include_content=False,
+                    )
+                )
 
     def test_candidates_expose_only_live_verification_fields(self):
         self.assertTrue(self.search.index_revision("REV-1"))
@@ -112,32 +123,42 @@ class TestEffectiveSearch(TestCase):
         record.update(name="REV-1", original_file="original-one")
         candidate = self.search.candidate_revisions("inspection", with_snapshot=True)[0]
         matcher = self.search.TextQuery("inspection")
-        self.assertIn("port inspection", self.search.revision_search_excerpt(
-            matcher, record, include_content=True, candidate=candidate
-        ))
+        self.assertIn(
+            "port inspection",
+            self.search.revision_search_excerpt(matcher, record, include_content=True, candidate=candidate),
+        )
         self.originals["original-one"].ocr_content = "Regenerated page"
-        self.assertIsNone(self.search.revision_search_excerpt(matcher, record, include_content=True, candidate=candidate))
-        self.assertIsNone(self.search.revision_search_excerpt(
-            self.search.TextQuery("approved -regenerated"), record, include_content=True
-        ))
-        self.assertIsNone(self.search.revision_search_excerpt(
-            self.search.TextQuery("page"), record, include_content=False
-        ))
+        self.assertIsNone(
+            self.search.revision_search_excerpt(matcher, record, include_content=True, candidate=candidate)
+        )
+        self.assertIsNone(
+            self.search.revision_search_excerpt(
+                self.search.TextQuery("approved -regenerated"), record, include_content=True
+            )
+        )
+        self.assertIsNone(
+            self.search.revision_search_excerpt(self.search.TextQuery("page"), record, include_content=False)
+        )
 
     def test_ocr_correction_invalidates_old_index_entry_before_reindex(self):
         record = self.revisions["REV-1"]
         record.update(name="REV-1", original_file="original-one")
         self.originals["original-one"].ocr_content = "obsolete sea freighter"
         self.assertTrue(self.search.index_revision(record.name))
-        obsolete, = self.search.candidate_revisions("freighter", with_snapshot=True)
+        (obsolete,) = self.search.candidate_revisions("freighter", with_snapshot=True)
 
         record.current_field_values = '{"ocr_content":"corrected railroad switch"}'
-        self.assertIsNone(self.search.revision_search_excerpt(
-            self.search.TextQuery("freighter"), record, include_content=True, candidate=obsolete
-        ))
-        self.assertIn("railroad switch", self.search.revision_search_excerpt(
-            self.search.TextQuery("railroad"), record, include_content=True
-        ))
+        self.assertIsNone(
+            self.search.revision_search_excerpt(
+                self.search.TextQuery("freighter"), record, include_content=True, candidate=obsolete
+            )
+        )
+        self.assertIn(
+            "railroad switch",
+            self.search.revision_search_excerpt(
+                self.search.TextQuery("railroad"), record, include_content=True
+            ),
+        )
         self.assertTrue(self.search.index_revision(record.name))
         self.assertEqual(self.search.candidate_revisions("freighter"), [])
         self.assertEqual(len(self.search.candidate_revisions("railroad")), 1)
@@ -146,24 +167,92 @@ class TestEffectiveSearch(TestCase):
         record = self.revisions["REV-1"]
         record.update(name="REV-1", original_file="original-one")
         self.originals["original-one"].ocr_content = "Утверждён порядок продления договоров."
-        with patch("dinext_dms.portal_search.morphology_enabled", return_value=True), patch.object(
-            frappe, "get_all",
-            side_effect=[
-                [frappe._dict({"name": "DOC-1", c.EFFECTIVE: "REV-1"})],
-                [],
-            ],
+        with (
+            patch("dinext_dms.portal_search.active_languages", return_value=("ru",)),
+            patch.object(
+                frappe,
+                "get_all",
+                side_effect=[
+                    [frappe._dict({"name": "DOC-1", c.EFFECTIVE: "REV-1"})],
+                    [],
+                ],
+            ),
         ):
             self.assertEqual(self.search.rebuild_morphology(), 1)
             candidates = self.search.candidate_revisions("продлением договора", with_snapshot=True)
             self.assertEqual([row["revision"] for row in candidates], ["REV-1"])
             matcher = self.search.TextQuery("продлением договора")
-            self.assertIn("продления договоров", self.search.revision_search_excerpt(
-                matcher, record, include_content=True, candidate=candidates[0],
-            ))
-            self.assertIsNone(self.search.revision_search_excerpt(
-                matcher, record, include_content=False, candidate=candidates[0],
-            ))
+            self.assertIn(
+                "продления договоров",
+                self.search.revision_search_excerpt(
+                    matcher,
+                    record,
+                    include_content=True,
+                    candidate=candidates[0],
+                ),
+            )
+            self.assertIsNone(
+                self.search.revision_search_excerpt(
+                    matcher,
+                    record,
+                    include_content=False,
+                    candidate=candidates[0],
+                )
+            )
             self.originals["original-one"].ocr_content = "Новый порядок обслуживания."
-            self.assertIsNone(self.search.revision_search_excerpt(
-                matcher, record, include_content=True, candidate=candidates[0],
-            ))
+            self.assertIsNone(
+                self.search.revision_search_excerpt(
+                    matcher,
+                    record,
+                    include_content=True,
+                    candidate=candidates[0],
+                )
+            )
+
+    def test_failed_rebuild_preserves_previous_index_and_respects_removed_profiles(self):
+        with (
+            patch("dinext_dms.portal_search.active_languages", return_value=("ru",)) as languages,
+            patch.object(frappe, "get_all", return_value=[]) as documents,
+        ):
+            self.search.rebuild_morphology()
+            active = self.search.index_state()["active"]
+            documents.side_effect = RuntimeError("indexing unavailable")
+            with self.assertRaises(RuntimeError):
+                self.search.rebuild_morphology(force=True)
+            self.assertTrue(self.search.index_state()["failed"])
+            self.assertEqual(self.search._active_generation(), active)
+            self.assertNotIn("building", self.search.index_state())
+            languages.return_value = ("en",)
+            self.assertEqual(self.search._active_generation(), self.search.INDEX_GENERATION)
+
+    def test_profile_changed_during_rebuild_does_not_publish_an_obsolete_index(self):
+        with (
+            patch("dinext_dms.portal_search.active_languages", side_effect=[("ru",), ("en",)]),
+            patch.object(frappe, "get_all", return_value=[]),
+        ):
+            self.search.rebuild_morphology(force=True)
+            self.assertNotIn("active", self.search.index_state())
+            self.assertNotIn("building", self.search.index_state())
+
+    def test_semantic_provider_checks_ocr_and_revalidates_each_binding(self):
+        from dinext_dms import portal_search, semantic
+
+        query = SimpleNamespace(text="contract renewal", literal=False)
+        hit = dict(document="DOC-1", revision="REV-1", title="Policy", snippet="Renewal", score=0.85)
+        with (
+            patch.object(frappe, "session", SimpleNamespace(user="reader")),
+            patch("dinext_dms.access.can_use_documents", return_value=True),
+            patch("dinext_dms.document_fields.can_read_ocr", return_value=False) as ocr,
+            patch.object(semantic, "search", return_value={"results": [hit]}) as model,
+            patch.object(semantic, "binding", return_value=None) as binding,
+        ):
+            self.assertEqual(portal_search.semantic_search(query), [])
+            ocr.return_value = True
+            self.assertEqual(portal_search.semantic_search(query, source="Task"), [])
+            model.assert_not_called()
+            self.assertEqual(portal_search.semantic_search(query), [])
+            model.assert_called_once_with(query.text, filters={"scope": "effective"}, limit=20)
+            binding.assert_called_once_with("DOC-1", "REV-1", effective=True)
+            binding.return_value = {"effective": True}
+            (row,) = portal_search.semantic_search(query)
+            self.assertIn("document=DOC-1&revision=REV-1", row["route"])
