@@ -1,0 +1,104 @@
+name: Prepare DMS CI image
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - apps.lock
+      - pyproject.toml
+      - scripts/install.sh
+      - setup.py
+      - setup.cfg
+      - requirements.txt
+      - package.json
+      - yarn.lock
+      - .github/ci/dms_bench.py
+      - .github/ci/dms-bench.Dockerfile
+      - .github/workflows/dms-ci-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dms-ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    name: Build and restore the DMS dependency Bench
+    if: github.repository == 'Dinext-pro/dinext-dms' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_ROOT_PASSWORD: ci
+          MARIADB_ROOT_HOST: '%'
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd="redis-cli ping" --health-interval=5s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read the pinned Common Bench revision
+        id: pins
+        run: python3 .github/ci/dms_bench.py pins . >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Dinext-pro/dinext-common
+          ref: ${{ steps.pins.outputs.shared }}
+          path: shared-ci
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - name: Prepare, build, and restore the pinned DMS dependencies
+        run: |
+          set -euo pipefail
+          image="ghcr.io/dinext-pro/dinext-dms-ci-bench:dependencies-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          key=$(python3 .github/ci/dms_bench.py key .)
+          docker build --file .github/ci/dms-bench.Dockerfile --tag dms-ci-system .github/ci
+          container=$(docker create --network host -e GITHUB_SHA --volume "$GITHUB_WORKSPACE:/source:ro" \
+            --volume "$GITHUB_WORKSPACE/shared-ci/.github/ci:/inputs/shared:ro" \
+            dms-ci-system python /source/.github/ci/dms_bench.py prepare /source)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker start --attach "$container"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
+          docker commit --change 'LABEL org.opencontainers.image.source=https://github.com/Dinext-pro/dinext-dms' \
+            --change "LABEL org.dinext.ci.key=$key" "$container" "$image"
+          docker run --rm --network host -e GITHUB_SHA --volume "$GITHUB_WORKSPACE:/source:ro" \
+            "$image" python /source/.github/ci/dms_bench.py restore /source
+          {
+            echo "DMS_IMAGE=$image"
+            echo "DMS_KEY=$key"
+          } >> "$GITHUB_ENV"
+      - name: Publish the verified DMS image by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$DMS_IMAGE"
+          reference=$(docker image inspect "$DMS_IMAGE" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            | grep -E '^ghcr\.io/dinext-pro/dinext-dms-ci-bench@sha256:[a-f0-9]{64}$')
+          python3 - "$DMS_KEY" "$reference" > "$RUNNER_TEMP/dms-image.json" <<'PYTHON'
+          import json
+          import sys
+
+          print(json.dumps({"key": sys.argv[1], "image": sys.argv[2]}))
+          PYTHON
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dms-ci-image
+          path: ${{ runner.temp }}/dms-image.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

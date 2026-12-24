@@ -11,11 +11,12 @@ from frappe.model import get_permitted_fields
 from frappe.permissions import rights
 from frappe.utils import cint, evaluate_filters, get_filter
 
-from dinext_dms import console, constants as c, desk_attachments
+from dinext_dms import authors, console, constants as c, desk_attachments
 from dinext_dms.access import (
     REVISION_PRIMARY_FIELDS, catalog_target_reads, document_allowed, is_managed_name, revision_allowed,
     revision_primary_is_visible, roles, visible_primary_context,
 )
+from dinext_dms.document_fields import can_read_author
 from dinext_dms.link_permissions import _fallback
 from dinext_dms.revisions import display_state
 from dinext_dms.versions import deny_native_version, is_managed_version
@@ -57,6 +58,8 @@ def form_document(name):
     parent = frappe.get_doc(c.DOCUMENT, name)
     revision = frappe.get_doc(c.REVISION, selected["name"])
     record = _project(parent, revision)
+    if can_read_author():
+        record[c.REVISION_AUTHOR] = authors.label(authors.profile(revision.owner))
     record["__onload"] = {"dinext_document": detail}
     return record, _docinfo(name)
 

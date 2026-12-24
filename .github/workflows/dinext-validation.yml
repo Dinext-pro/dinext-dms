@@ -19,6 +19,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-context:
+    name: Tag source context
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Verify native tag context
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF" = "refs/tags/$GITHUB_REF_NAME"
   validation:
     name: Validation
     uses: Dinext-pro/dinext-common/.github/workflows/dinext-reusable.yml@ebf810420404d802ecd1d11bf5f331dd70ebe492
@@ -29,4 +39,7 @@ jobs:
   acceptance:
     name: Acceptance
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/dinext-acceptance.yml

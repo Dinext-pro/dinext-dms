@@ -12,13 +12,13 @@ from dinext_dms import constants as c
 from dinext_dms.access import document_allowed, require_document
 from dinext_dms.catalog import matches_tags, related_constraints, revision_view
 from dinext_dms.console_models import TrashCatalogFormInput, TrashCatalogResponse, TrashedDocument, TrashedRevision
+from dinext_dms.console_settings import page_size
 from dinext_dms.file_markers import refresh_registered_sources
 from dinext_dms.revisions import _enqueue_index_update
 from dinext_dms.storage import remove_blob
 from dinext_dms.versions import version_fields, version_filters
 
 _ACTIVE_ROUNDS = ("Open", "Stalled", "Finalizing", "Conflicted")
-_PAGE_LENGTH = 25
 
 
 def _locked(document, *, deleted):
@@ -72,16 +72,17 @@ def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
     """List deleted documents that the current user can manage."""
     from dinext_dms.console import _available, _can_use_console, _filters, _tag_options
 
+    size = page_size()
     form_input: TrashCatalogFormInput = {"start": start, "query": query, "filters": filters}
     selected = _filters(form_input.get("filters"))
     can_use = _can_use_console()
     if not _available(selected, _tag_options() if can_use else [], can_use=can_use):
-        return {"items": [], "next": None, "unavailable": True}
+        return {"items": [], "next": None, "page_size": size, "unavailable": True}
     requested = {c.OWNER_FIELD: c.PROVIDER, "is_deleted": 1}
     companies, references = related_constraints(selected["related_records"])
     if references is not None:
         if not references:
-            return {"items": [], "next": None}
+            return {"items": [], "next": None, "page_size": size}
         requested["name"] = ("in", list(references))
     if companies:
         requested[c.COMPANY] = ("in", companies)
@@ -109,8 +110,8 @@ def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
             visible += 1
             if visible <= start:
                 continue
-            if len(items) == _PAGE_LENGTH:
-                return {"items": items, "next": start + len(items)}
+            if len(items) == size:
+                return {"items": items, "next": start + len(items), "page_size": size}
             revision = parent.get(c.EFFECTIVE) or parent.get(c.WORKING)
             item = revision_view(frappe.get_doc(c.REVISION, revision)) if revision else {
                 "name": name, "title": parent.title, "document": name,
@@ -121,7 +122,7 @@ def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
                 and not parent.get(c.TARGET_DOCTYPE),
             })
         cursor += len(names)
-    return {"items": items, "next": None}
+    return {"items": items, "next": None, "page_size": size}
 
 
 @frappe.whitelist(methods=["POST"])

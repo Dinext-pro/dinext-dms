@@ -260,6 +260,9 @@ Document version is unavailable.,Версия документа недосту�
 Copy Link,Копировать ссылку
 Could not copy link.,Не удалось скопировать ссылку.
 Failed to load documents. Please try again.,Не удалось загрузить документы. Повторите попытку.
+DMS Results Page Size,Размер порции результатов DMS
+Number of cards loaded at a time in Document Management Console.,Количество карточек за одну загрузку в консоли управления документами.
+DMS results page size must be between {0} and {1}.,Размер порции результатов DMS должен быть от {0} до {1}.
 Link copied to clipboard!,Ссылка скопирована.
 Revision,Редакция
 Collapse search,Свернуть поиск
@@ -1053,3 +1056,13 @@ Loading preview...,Загружается предпросмотр…
 Expand preview,Развернуть предпросмотр
 The PDF preview could not be prepared.,Подготовить PDF для предпросмотра не удалось.
 Preparing PDF preview...,Готовится PDF для предпросмотра…
+Checklists,Чек-листы
+Document Checklists,Чек-листы документа
+Checklist Status,Статус чек-листов
+Checklist Count,Количество чек-листов
+Checklist Items,Пункты чек-листа
+Checklist Snapshot,Снимок чек-листов
+Completed Checklist Items,Выполненные пункты чек-листов
+Total Checklist Items,Всего пунктов чек-листов
+Add Checklist,Добавить чек-лист
+Checklist History,История чек-листов

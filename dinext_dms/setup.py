@@ -1,9 +1,12 @@
 """Install app-owned roles and fields on the upstream document types."""
 
+import json
+
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 
+from dinext_dms import console_settings
 from dinext_dms import constants as c
 from dinext_dms.document_fields import (
     DEFAULT_FIELD_VERSION_RULE,
@@ -68,6 +71,12 @@ def configure():
         ],
         c.SETTINGS: [
             _field(
+                console_settings.PAGE_SIZE_FIELD, "DMS Results Page Size", "Int",
+                default=str(console_settings.DEFAULT_PAGE_SIZE),
+                insert_after="enable_full_text_search", hidden=0, read_only=0,
+                description="Number of cards loaded at a time in Document Management Console.",
+            ),
+            _field(
                 "custom_dinext_ai_options", "Dinext AI Connection Options", "Code", options="JSON",
                 insert_after="openai_compatible_api_key", hidden=0, read_only=0,
             ),
@@ -113,10 +122,13 @@ def configure():
             ),
         ],
     }
+    configure_document_folder_index()
     create_custom_fields(fields, update=True)
+    configure_document_details()
+    console_settings.configure_default()
     configure_version_fields()
     configure_file_marker()
-    configure_folder_indexes()
+    configure_file_folder_index()
     configure_link_doctypes()
     configure_field_versioning()
     _set_document_field_defaults()
@@ -126,6 +138,39 @@ def configure():
     configure_sharing()
     configure_approval_route()
     configure_acknowledgment_route()
+
+
+def configure_document_details():
+    create_custom_fields({c.DOCUMENT: [
+        _field(c.DOCUMENT_DATA_TAB, "Data", "Tab Break"),
+        _field(c.REVISION_AUTHOR, "Author", "Data", insert_after="title", hidden=0, is_virtual=1),
+    ]}, update=True)
+
+    meta = frappe.get_meta(c.DOCUMENT, cached=False)
+    current = [field.fieldname for field in meta.fields]
+    order = [c.DOCUMENT_DATA_TAB]
+    for fieldname in current:
+        if fieldname in (c.DOCUMENT_DATA_TAB, c.REVISION_AUTHOR):
+            continue
+        order.append(fieldname)
+        if fieldname == "title":
+            order.append(c.REVISION_AUTHOR)
+
+    saved_order = json.loads(meta.get("field_order") or "[]")
+    if current == order and saved_order[:1] == [c.DOCUMENT_DATA_TAB]:
+        return
+
+    value = json.dumps(order)
+    existing = frappe.db.get_value("Property Setter", {
+        "doc_type": c.DOCUMENT, "doctype_or_field": "DocType", "property": "field_order",
+    })
+    if existing:
+        setter = frappe.get_doc("Property Setter", existing, for_update=True)
+        setter.value = value
+        setter.save(ignore_permissions=True)
+    else:
+        make_property_setter(c.DOCUMENT, None, "field_order", value, "Data", for_doctype=True,
+                             is_system_generated=False)
 
 
 def configure_file_marker():
@@ -138,10 +183,25 @@ def configure_file_marker():
     ]}, update=True)
 
 
-def configure_folder_indexes():
-    for doctype in ("File", c.DOCUMENT):
-        if frappe.db.table_exists(doctype) and frappe.db.has_column(doctype, "folder"):
-            frappe.db.add_index(doctype, ["folder"])
+def configure_document_folder_index():
+    if not frappe.db.table_exists(c.DOCUMENT):
+        return
+    folder = frappe.get_meta(c.DOCUMENT, cached=False).get_field("folder")
+    if not folder:
+        return
+
+    if not folder.search_index:
+        make_property_setter(c.DOCUMENT, "folder", "search_index", 1, "Check")
+
+    if frappe.db.has_column(c.DOCUMENT, "folder") and not frappe.db.get_column_index(
+        f"tab{c.DOCUMENT}", "folder"
+    ):
+        frappe.db.add_index(c.DOCUMENT, ["folder"])
+
+
+def configure_file_folder_index():
+    if frappe.db.table_exists("File") and frappe.db.has_column("File", "folder"):
+        frappe.db.add_index("File", ["folder"])
 
 
 def install_default_categories():

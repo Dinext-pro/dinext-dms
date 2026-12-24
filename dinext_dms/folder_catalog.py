@@ -86,7 +86,7 @@ class FolderBrowser:
             doctype, key, order = c.DOCUMENT, "document", f"{field} {direction}, name {direction}"
         else:
             field, direction = catalog.REVISION_ORDERS[option]
-            doctype, key, order = c.REVISION, "name", f"{field} {direction}, document asc, name asc"
+            doctype, key, order = c.REVISION, "revision", f"{field} {direction}, document asc, name asc"
         names = frappe.get_all(doctype, {"name": ("in", [row[key] for row in items])}, pluck="name", order_by=order)
         ranks = {name: index for index, name in enumerate(names)}
         items.sort(key=lambda row: ranks.get(row[key], len(ranks)))

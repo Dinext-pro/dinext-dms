@@ -7,7 +7,7 @@ import frappe
 from document_management.search.query import TextQuery, build_natural_query, fold_text, make_excerpt
 from filelock import FileLock
 
-from dinext_dms import constants as c
+from dinext_dms import authors, constants as c
 from dinext_dms.revisions import is_published_revision, revision_text
 from dinext_dms.versions import version_fields, version_filters
 
@@ -286,12 +286,15 @@ def matches_revision_text(query, title, document_number, text=""):
     return bool(morph and morph.inflected_in(" ".join(filter(None, (document_number, title, text)))))
 
 
-def match_revision_batch(revision_names, matcher, *, include_content, candidates, content_revisions=None):
+def match_revision_batch(
+    revision_names, matcher, *, include_content, candidates, content_revisions=None, include_author=False,
+):
     revisions = frappe.get_all(
         c.REVISION, filters={"name": ("in", revision_names)},
-        fields=["name", "document", "title", "document_number", "source_version_id", "original_file",
+        fields=["name", "owner", "document", "title", "document_number", "source_version_id", "original_file",
                 "original_sha256", "metadata_snapshot", "current_field_values"],
     )
+    profiles = authors.profiles(row.owner for row in revisions) if include_author else {}
     content_names = {
         row.name for row in revisions
         if include_content and (content_revisions is None or row.name in content_revisions)
@@ -308,15 +311,24 @@ def match_revision_batch(revision_names, matcher, *, include_content, candidates
     return {
         row.name for row in revisions
         if revision_search_excerpt(
-            matcher, row, include_content=row.name in content_names, candidate=candidates.get(row.document), sources=sources,
+            matcher,
+            row,
+            include_content=row.name in content_names,
+            candidate=candidates.get(row.document),
+            sources=sources,
+            author=profiles.get(row.owner),
         ) is not None
     }
 
 
-def revision_search_excerpt(matcher, record, *, include_content, candidate=None, sources=None):
+def revision_search_excerpt(matcher, record, *, include_content, candidate=None, sources=None, author=None):
     """Match live revision text. Callers must authorize the revision before returning the excerpt."""
     if matcher.terms and not matcher.excluded and matcher.query.casefold() in record.document.casefold():
         return record.document
+    if author and not matcher.excluded:
+        email = (author.email or "").strip()
+        if (email and matcher.query.casefold() == email.casefold()) or matcher.matches("", author.full_name or ""):
+            return authors.label(author)
     title = " ".join(filter(None, (record.title, record.document_number)))
     title_matches = matches_revision_text(matcher, record.title, record.document_number)
     if not include_content or (title_matches and not matcher.excluded):

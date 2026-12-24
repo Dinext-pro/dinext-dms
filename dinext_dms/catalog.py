@@ -6,7 +6,7 @@ from frappe import _
 from frappe.query_builder.functions import Coalesce, Lower
 from frappe.utils import cint
 
-from dinext_dms import constants as c
+from dinext_dms import authors, constants as c
 from dinext_dms.access import (
     category_allowed,
     can_create_document,
@@ -405,7 +405,7 @@ def _personal_approval_revisions(reference_names=None):
 
 
 def _matching_approval_revisions(query):
-    from dinext_dms.document_fields import can_read_ocr
+    from dinext_dms.document_fields import can_read_author, can_read_ocr
     from dinext_dms.search import TextQuery, match_revision_batch
 
     # These names are candidates only. Workflow still checks the assignment,
@@ -424,11 +424,12 @@ def _matching_approval_revisions(query):
     if revisions:
         matcher = TextQuery(query)
         include_content = can_read_ocr(user)
+        include_author = can_read_author(user)
         matches = set()
         for start in range(0, len(revisions), 100):
             matches.update(match_revision_batch(
                 [row.name for row in revisions[start:start + 100]], matcher,
-                include_content=include_content, candidates={},
+                include_content=include_content, candidates={}, include_author=include_author,
             ))
         # Keep all assigned revisions of matching documents for the usual
         # latest-assignment selection and final live text validation.
@@ -681,11 +682,12 @@ def list_documents(
     selected_tags = set(tags)
     hits = {}
     if needle:
-        from dinext_dms.document_fields import can_read_ocr
+        from dinext_dms.document_fields import can_read_author, can_read_ocr
         from dinext_dms.search import TextQuery, candidate_revisions, match_revision_batch, revision_search_excerpt
 
         matcher = TextQuery(needle)
         ocr_allowed = can_read_ocr(user)
+        author_allowed = can_read_author(user)
         if scope != "working" and not my_approvals:
             hits = {row["document"]: row for row in candidate_revisions(needle, with_snapshot=True)}
     while rows := _ordered_candidates(
@@ -701,6 +703,7 @@ def list_documents(
                 [revision for _, revision, _ in rows], matcher,
                 include_content=ocr_allowed and scope != "working", candidates=hits,
                 content_revisions={revision for _, revision, effective in rows if revision == effective},
+                include_author=author_allowed,
             )
         for index, (name, ordered_revision, _) in enumerate(rows):
             if matching_revisions is not None and ordered_revision not in matching_revisions:
@@ -747,6 +750,7 @@ def list_documents(
                             my_approvals or (scope != "working" and revision_id == parent.get(c.EFFECTIVE))
                         ),
                         candidate=hits.get(name),
+                        author=authors.profile(record.owner) if author_allowed else None,
                     )
                     if snippet is None:
                         continue

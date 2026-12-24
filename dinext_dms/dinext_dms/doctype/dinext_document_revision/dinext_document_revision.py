@@ -71,6 +71,9 @@ class DinextDocumentRevision(Document):
     def before_update_after_submit(self):
         guard_current_fields(self)
         previous = self.get_doc_before_save()
+        from dinext_dms.checklists import preserve_snapshot
+
+        preserve_snapshot(self, previous)
         revisions.guard_assigned_approvers(self, previous)
         release.guard_release_fields(self, previous, False, None)
         if self.has_value_changed(c.ACK_STATE):

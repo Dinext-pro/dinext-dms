@@ -23,7 +23,7 @@ from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
     acceptance_site, acceptance_url, seed, seed_attachment_project, seed_configured_acknowledgment, seed_custom_form_target,
-    seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_exit_scenarios,
+    seed_document_metadata_scenarios, seed_primary_context_access, seed_revision_author_scenario, seed_revision_exit_scenarios,
     seed_workflow_diagram_scenario, seed_workflow_request_cards,
 )
 from dinext_dms.tests.release_browser import close_tracked_sessions, create_sessions, persist_manifest
@@ -186,6 +186,43 @@ def close_custom_form_target(fixture):
     frappe.db.commit()
 
 
+def seed_checklist_revision(project):
+    from dinext_common.checklists import api, schema
+    from dinext_dms.access import permission_user
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+    create_custom_fields({schema.ITEM_TYPE: [
+        {"fieldname": "custom_dms_qa_checklist_project", "label": "QA Project",
+         "fieldtype": "Link", "options": "Project", "insert_after": "completed", "allow_on_submit": 1},
+        {"fieldname": "custom_dms_qa_checklist_count", "label": "QA Item Count", "fieldtype": "Int",
+         "default": "7", "insert_after": "custom_dms_qa_checklist_project", "allow_on_submit": 1},
+        {"fieldname": "custom_dms_qa_checklist_policy", "label": "QA Policy", "fieldtype": "Data",
+         "default": "Revision approval", "insert_after": "custom_dms_qa_checklist_count", "read_only": 1,
+         "read_only_depends_on": "eval:0"},
+    ]})
+    settings = frappe.get_single(schema.SETTINGS)
+    if c.REVISION not in schema.enabled_types():
+        settings.append("enabled_doctypes", {"reference_doctype": c.REVISION})
+        settings.save()
+    token = frappe.generate_hash(length=12)
+    with permission_user(AUTHOR):
+        revision = ingest(
+            filename="checklist-browser.txt", content=b"Synthetic checklist acceptance", title=f"Checklist QA {token}",
+            operation_id=token, company=COMPANY, category=ARCHIVE_CATEGORY, primary_doctype="Project", primary_name=project,
+        )
+        checklist = api.prepare_list(c.REVISION, revision.name, "Revision QA")["list"]
+        key = checklist["checklist_key"]
+        api.save(c.REVISION, revision.name, str(revision.modified), {
+            "lists": [checklist],
+            "items": [
+                {"checklist_key": key, "subject": "Collect files", "completed": 1},
+                {"checklist_key": key, "subject": "Sign acceptance", "completed": 0},
+            ],
+        })
+    return {"document": revision.document, "revision": revision.name, "project": project, "doctype": c.REVISION,
+            "actor": AUTHOR}
+
+
 def main():
     import pikepdf
 
@@ -214,7 +251,7 @@ def main():
                 close_tracked_sessions(data.get("dmsSessions", {}))
             path.unlink(missing_ok=True)
             return
-        assert action in {"seed", "primary", "required-tasks", "original-preview", "preview-viewers"} and not (
+        assert action in {"seed", "seed-checklists", "primary", "required-tasks", "original-preview", "preview-viewers"} and not (
             path.exists() or custom_form_path.exists()
         )
         frappe.flags.mute_emails = True
@@ -273,6 +310,7 @@ def main():
         start_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
         layout = seed_layout_fixtures(project)
         frappe.set_user("Administrator")
+        checklist_revision = seed_checklist_revision(project) if action == "seed-checklists" else None
         frappe.db.commit()
         acknowledgment = seed_configured_acknowledgment(publish_successor=True)
         doctype = "DMS Acceptance Link " + frappe.generate_hash(length=8).upper()
@@ -289,9 +327,26 @@ def main():
         viewers = seed_preview_viewer_fixtures()
         primary = seed_primary_context_access()
         frappe.set_user("Administrator")
+        revision_author = seed_revision_author_scenario()
+        if frappe.local.site == "ci.test":
+            from dinext_common.portal import search_settings
+            from dinext_dms.portal_search import PROVIDER
+
+            settings = frappe.get_single(search_settings.SETTINGS)
+            settings.enabled = 1
+            provider = next((row for row in settings.providers if row.provider_id == PROVIDER), None)
+            if provider is None:
+                provider = settings.append("providers", {"provider_id": PROVIDER})
+            provider.enabled = 1
+            language = next((row for row in settings.language_profiles if row.language == "ru"), None)
+            if language is None:
+                language = settings.append("language_profiles", {"language": "ru"})
+            language.enabled = 1
+            settings.save()
         frappe.share.add("Project", metadata["show"]["project"], localization_user, read=1, notify=0)
         frappe.db.commit()
-        create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user])
+        create_sessions({}, path, users=["Administrator", AUTHOR, READER, REVIEWER_1, localization_user,
+                                         revision_author["author"]])
         data = json.loads(path.read_text())
         data.pop("dmsScheduledRelease")
         data["dmsCustomTarget"] = custom_form
@@ -302,6 +357,9 @@ def main():
         data["dmsOriginalPreviews"] = originals
         data["dmsPilotViewers"] = viewers
         data["dmsPrimaryContextAccess"] = primary
+        data["dmsRevisionAuthor"] = revision_author
+        if checklist_revision:
+            data["dmsChecklists"] = checklist_revision
         data.update(layout)
         data.update(dmsMetadataLayout=metadata, dmsConfiguredAcknowledgment=acknowledgment, dmsSidebarWorkflowHelp={**rows[CONTROLLED_CATEGORY], "user": REVIEWER_1, "state": c.PENDING},
                     dmsSidebarLifecycle={"direct": rows[ARCHIVE_CATEGORY]},

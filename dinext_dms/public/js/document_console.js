@@ -515,6 +515,7 @@
 		const preferredSidebarWidth = ref(null);
 		const listFooter = ref(null);
 		const nextOffset = ref(null);
+		const nextCursor = ref("");
 		const loadingMore = ref(false);
 		const moreError = ref("");
 		const blocked = ref(false);
@@ -547,7 +548,7 @@
 		let showRequest = 0;
 		let listRequest = 0;
 		let requestedFilters;
-		let nextCursor = "";
+		let pageSize;
 		let detailRequest;
 		Vue.onUnmounted(() => detailRequest?.abort());
 		let blockedFilterState;
@@ -599,7 +600,8 @@
 			loadingMore.value = false;
 			moreError.value = "";
 			requestedFilters = undefined;
-			nextCursor = "";
+			nextCursor.value = "";
+			pageSize = undefined;
 		}
 
 		function blockFilters(folderUnavailable = false) {
@@ -640,7 +642,7 @@
 			try {
 				const useSemantic = semanticMode.value && semanticAvailable.value && query;
 				const args = { filters: criteria, start: offset };
-				if (!trashMode.value && !useSemantic) args.cursor = nextCursor;
+				if (!trashMode.value) args.cursor = nextCursor.value;
 				const result = trashMode.value
 					? await request("trash", "list_trashed", args)
 					: await consoleRequest(useSemantic ? "semantic_documents" : "list_documents", args);
@@ -650,6 +652,13 @@
 					return;
 				}
 
+				if (append && !result.reset_paging && pageSize != null && result.page_size !== pageSize) {
+					return fetchDocuments();
+				}
+				const replace = !append || result.reset_paging;
+				if (result.reset_paging && listFooter.value?.parentElement) listFooter.value.parentElement.scrollTop = 0;
+				pageSize = result.page_size;
+
 				listError.value = result.notice || "";
 				if (filters.folder_mode && !trashMode.value) folders.apply(result);
 				const items = result.items.map((row) => {
@@ -657,7 +666,7 @@
 					const view = { ...present(row), folder_path: row.folder_path };
 					return trashMode.value ? { ...view, original_download: null, can_purge: row.can_purge } : view;
 				});
-				if (append) {
+				if (!replace) {
 					const seen = new Set(documents.value.map(({ name }) => name));
 					for (const item of items) {
 						if (seen.has(item.name)) continue;
@@ -667,11 +676,11 @@
 				} else {
 					documents.value = items;
 				}
-				nextOffset.value = result.next > offset ? result.next : null;
-				nextCursor = result.next_cursor || "";
+				nextOffset.value = result.next > (replace ? 0 : offset) ? result.next : null;
+				nextCursor.value = result.next_cursor || "";
 				total_documents.value = filters.folder_mode && !trashMode.value
 					? documents.value.filter(row => !row.is_folder).length : documents.value.length;
-				if (!append && !trashMode.value && window.location.pathname === documentUrl()) {
+				if (replace && !trashMode.value && window.location.pathname === documentUrl()) {
 					updateSearchSelection(query, selectionAtStart, result.exact_match);
 				}
 			} catch {
@@ -919,14 +928,14 @@
 			? standalone.value.versions.map(item => ({ name: item.name, label: __("Version {0}", [item.version_number]) }))
 			: (detail.value?.history || []).map(item => ({ name: item.name, label: revisionLabel(item) })));
 
-		function showEdit() {
+		function showEdit({ addChecklist = false } = {}) {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
-				workingRevision: detail.value?.working?.name,
+				workingRevision: detail.value?.working?.name, addChecklist,
 			};
 		}
 
@@ -1001,17 +1010,21 @@
 
 		async function saveEdits() {
 			const session = editSession.value;
-			if (!session || savingEdit.value || editBlocked.value) return;
+			const layout = cardLayout.value;
+			if (!session || !layout || savingEdit.value || editBlocked.value) return;
 			editFeedback.value = null;
-			const changes = cardLayout.value?.changes();
+			const changes = layout.changes();
 			if (!changes) return;
-			if (!Object.keys(changes).length) return endEdit();
-			const payload = JSON.stringify(changes);
-			if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 
 			savingEdit.value = true;
 			let result;
 			try {
+				const checklist = await layout.prepareChecklistChanges();
+				if (!checklist || layout !== cardLayout.value || session !== editSession.value) return;
+				Object.assign(changes, checklist);
+				if (!Object.keys(changes).length) return endEdit();
+				const payload = JSON.stringify(changes);
+				if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 				result = await cardRequest("dinext_dms.console.edit_document", {
 					document: session.document, revision: session.revision, changes: payload,
 					expected: session.payload.stamp, operation_id: editAttempt.id,
@@ -1195,6 +1208,13 @@
 				? card.standaloneActions(settings.value, standalone.value.standalone, cardFields.value, sidebarDetails.value, afterSave)
 				: card.documentActions(settings.value, detail.value,
 					currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
+			if (cardFields.value?.checklists?.summary.can_add) {
+				const tagsIndex = actions.findIndex(action => action.key === "edit-tags");
+				actions.splice(tagsIndex + 1, 0, {
+					key: "add-checklist", label: __("Add Checklist"), icon: "fa-plus-square-o",
+					run: () => showEdit({ addChecklist: true }),
+				});
+			}
 			if (layoutAPI.canInlineEdit(cardFields.value)) {
 				actions.unshift({ key: "edit", label: __("Edit"), icon: "fa-pencil", run: showEdit });
 			}
@@ -1842,10 +1862,11 @@
 					`,
 					setup() {
 						setupGridSizing(Vue, listFooter, view_mode, selected_doc);
-						Vue.watch([listFooter, nextOffset], ([footer, offset], previous, onCleanup) => {
+						Vue.watch([listFooter, nextOffset, nextCursor], ([footer, offset, cursor], previous, onCleanup) => {
 							if (!footer || offset == null || !window.IntersectionObserver) return;
-							const observer = new IntersectionObserver(([entry]) => {
-								if (entry?.isIntersecting && offset === nextOffset.value && !moreError.value) {
+							const observer = new IntersectionObserver((entries) => {
+								if (entries.at(-1)?.isIntersecting && offset === nextOffset.value
+									&& cursor === nextCursor.value && !moreError.value) {
 									void loadMore();
 								}
 							}, { root: footer.parentElement, rootMargin: "0px 0px 600px" });
@@ -1861,6 +1882,8 @@
 					...component(`
 						<FolderItem v-if="document.is_folder" :row="document" />
 						<small v-else-if="document.folder_path" class="dms-folder-path">{{ document.folder_path }}</small>
+						<small v-if="view_mode === 'grid' && filters.search.trim() && document.category"
+							class="text-muted" data-dms-result-category>{{ document.category }}</small>
 						<img v-if="view_mode === 'grid' && document.thumbnail_url && document.thumbnail_url !== failedThumbnail"
 							:key="document.thumbnail_url" :src="document.thumbnail_url" class="dms-grid-thumbnail"
 							alt="" loading="lazy" decoding="async" @error="failedThumbnail = $event.target.getAttribute('src')" />
@@ -1868,7 +1891,7 @@
 							@click.stop="selectAssignedRevision(document)">
 							<i class="fa fa-check-square-o" aria-hidden="true"></i> {{ text.yourActionRequired }}
 						</button>
-					`, { selectAssignedRevision, view_mode }, ["document"]),
+					`, { filters, selectAssignedRevision, view_mode }, ["document"]),
 					data: () => ({ failedThumbnail: null }),
 				},
 				sidebar_top: {
@@ -1956,7 +1979,7 @@
 							destroyLayout();
 							if (!host || !payload) return;
 							try {
-								const meta = await layoutAPI.metadata();
+								const meta = await layoutAPI.metadata(payload);
 								if (current !== building) return;
 								const revisionFields = session?.payload.new_revision_fields;
 								const onChanges = revisionFields?.length ? changes => {
@@ -1976,6 +1999,10 @@
 								});
 								cardLayout.value = mounted;
 								detailsHost.value = mounted.detailsHost;
+								if (session?.addChecklist) {
+									session.addChecklist = false;
+									mounted.addChecklist();
+								}
 							} catch {
 								if (current === building) detailError.value = __("Document fields could not be loaded.");
 							}
@@ -2034,6 +2061,12 @@
 								{{ __("Check document status") }}
 							</button>
 						</div>
+						<button v-if="editSession.payload.checklists?.summary.can_add" type="button"
+							class="btn btn-default dms-icon-btn" data-action="add-checklist"
+							:title="__('Add Checklist')" :aria-label="__('Add Checklist')"
+							:disabled="savingEdit || editBlocked || !cardLayout" @click="cardLayout.addChecklist()">
+							<i class="fa fa-plus-square-o" aria-hidden="true"></i>
+						</button>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
 							:disabled="savingEdit" @click="cancelEdit">{{ __("Cancel") }}</button>
 						<button type="button" class="btn btn-primary" data-action="save-edit"

@@ -1,11 +1,9 @@
 """Register the DMS entries in the Dinext Desk navigation."""
 
 import frappe
-from dinext_common import workspace_hub
-from dinext_dms import is_enabled
-from dinext_common.setup.hub_catalog import DINEXT_HUB_SETTINGS, SETTINGS_HUB_SETTINGS, register_hub_items
 from frappe.desk import desktop
 
+from dinext_dms import is_enabled
 from dinext_dms.access import can_import_attachments
 
 DOCUMENTS_WORKSPACE = "Documents"
@@ -37,28 +35,30 @@ def configure_navigation():
         frappe.db.set_value("Workspace", SETTINGS_WORKSPACE, "parent_page", "Settings", update_modified=False)
         frappe.clear_document_cache("Workspace", SETTINGS_WORKSPACE)
     _configure_attachment_shortcut()
-    _register_card(
-        DINEXT_HUB_SETTINGS,
-        {
-            "section": "My Work",
-            "element_type": "URL",
-            "target": CONSOLE_ROUTE,
-            "label": "My Documents",
-            "description": "Find documents and view their revisions.",
-            "icon": "folder-normal",
+
+
+def dashboard_sources():
+    return {
+        "priority": 90,
+        "sources": {
+            "Dinext": {"items": [{
+                "section": "My Work",
+                "element_type": "URL",
+                "target": CONSOLE_ROUTE,
+                "label": "My Documents",
+                "description": "Find documents and view their revisions.",
+                "icon": "folder-normal",
+            }]},
+            "Settings": {"items": [{
+                "section": "Workspaces",
+                "element_type": "Workspace",
+                "target": SETTINGS_WORKSPACE,
+                "label": SETTINGS_WORKSPACE,
+                "description": "Manage document categories and tags.",
+                "icon": "folder-normal",
+            }]},
         },
-    )
-    _register_card(
-        SETTINGS_HUB_SETTINGS,
-        {
-            "section": "Workspaces",
-            "element_type": "Workspace",
-            "target": SETTINGS_WORKSPACE,
-            "label": SETTINGS_WORKSPACE,
-            "description": "Manage document categories and tags.",
-            "icon": "folder-normal",
-        },
-    )
+    }
 
 
 def _configure_attachment_shortcut():
@@ -101,58 +101,13 @@ def get_desktop_page(page):
     return result
 
 
-def _register_card(hub_name, card):
-    register_hub_items([card], source_app="dinext_dms", settings_name=hub_name)
-    item = frappe.db.get_value(
-        "Dinext Workspace Settings Item",
-        {
-            "parent": hub_name,
-            "parenttype": "Dinext Workspace Settings",
-            "parentfield": "items",
-            "element_type": card["element_type"],
-            "target": card["target"],
-            "source_app": "dinext_dms",
-        },
-        ["name", "description"],
-        as_dict=True,
-    )
-    # Registration preserves administrator edits. Fill in cards installed before descriptions were added.
-    if item and not item.description:
-        frappe.db.set_value("Dinext Workspace Settings Item", item.name, "description", card["description"])
-        frappe.clear_document_cache("Dinext Workspace Settings", hub_name)
-
-
 def _can_open_documents_console():
     # The Console is part of the Documents catalog even if its Page accepts direct links.
     pages = desktop.get_workspace_sidebar_items()["pages"]
     return any(page.get("name") == DOCUMENTS_WORKSPACE and not page.get("is_hidden") for page in pages)
 
 
-def hub_target_access(target, check):
+def target_access(target, check):
     if check == "open" and target.kind == "Page" and target.name == CONSOLE_ROUTE.rsplit("/", 1)[-1]:
         return _can_open_documents_console()
     return None
-
-
-@frappe.whitelist()
-def get_workspace_hub(settings_name=None, recent_routes=None):
-    if hasattr(workspace_hub, "HubAccess"):
-        return workspace_hub.get_workspace_hub(settings_name, recent_routes)
-
-    payload = workspace_hub.get_workspace_hub(settings_name)
-    if not any(card["route"] == CONSOLE_ROUTE for section in payload["sections"] for card in section["items"]):
-        return payload
-    if _can_open_documents_console():
-        return payload
-
-    for section in payload["sections"]:
-        section["items"] = [card for card in section["items"] if card["route"] != CONSOLE_ROUTE]
-    payload["sections"] = [
-        section for section in payload["sections"] if section["items"] or section["lists"]
-    ]
-    return payload
-
-
-@frappe.whitelist()
-def get_dinext_hub():
-    return get_workspace_hub("Dinext")
