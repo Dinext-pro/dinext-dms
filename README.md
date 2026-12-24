@@ -74,7 +74,7 @@ The Document Management fork keeps the selected upstream commit on `dinext/vendo
 ## 🛠️ Usage
 
 1. In Desk, open **My Documents** at `/app/document-management-console`. The standard **Document** list at `/app/document` also opens managed documents in the console. Both open the effective revision by default.
-2. Filter the catalog or enter an ID. For an explicit exact lookup, prefix a document or revision ID with `id:`. The sidebar opens the matching revision if your permissions and active filters allow it.
+2. Filter the catalog or enter an ID. For an explicit exact lookup, prefix a document or revision ID with `id:`. The sidebar opens the matching revision if your permissions and active filters allow it. To switch between text and meaning, use **Semantic Search** between the query field and **Chat with Documents**. The query stays in place when you switch modes. On a narrow screen, the control stays in the query row when the filters are collapsed.
 3. Use **Edit** for metadata and **New Revision** to upload a replacement file. Select another accessible revision from the sidebar header. A direct revision link uses `/app/document/<document-id>?revision=<revision-id>`.
 4. Send the draft for approval when its Workflow applies. If no route applies, a user with **Submit** permission can submit the revision directly. A positive decision releases the revision immediately or at its scheduled effective date. The supplied rework transition requires a comment and keeps the returned revision in history. Create a new draft to submit the corrections.
 5. Use **Request Document Acknowledgment** on an eligible effective revision. With the supplied route, all assigned users with the **Dinext DMS Acknowledger** role and revision access acknowledge it. The default digest is scheduled for 09:00 in each recipient's time zone.
@@ -135,7 +135,7 @@ From the acceptance bench, run `bench --site localhost execute dinext_dms.tests.
 Open **Global Search Settings → Fuzzy Search Settings** in Dinext Common.
 Enable either provider or both. The switches only affect Desk.
 
-- **Text search** covers the effective revision's title, number, extracted
+- **DMS Full-Text Search** covers the effective revision's title, number, extracted
   file text and OCR subject to access. DMS uses the active language profiles
   from Common. Without them, standard full-text search remains available.
   Changing profiles queues a new Tantivy index on the long worker. DMS keeps
@@ -143,7 +143,7 @@ Enable either provider or both. The switches only affect Desk.
   removed profiles immediately. Check the provider status and last build time.
   Retry a failed build with **Rebuild Index**. OCR languages are configured
   separately. Rebuilding text does not run OCR or regenerate embeddings.
-- **Semantic search** requires the embedding connection and vector index
+- **DMS Semantic Search** requires the embedding connection and vector index
   configured in Document Management Settings. After Enter or Search the model
   receives the original query once. Suggestions, edits, paging, quoted phrases
   and identifiers do not trigger embedding requests. Desk displays text matches
