@@ -1755,12 +1755,6 @@
 							:aria-label="text.processingErrors" :title="text.processingErrors" @click="toggleProcessingErrors">
 							<i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
 						</button>
-						<button v-if="!trashMode" type="button" class="btn-refresh dms-toolbar-icon"
-							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
-							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
-							:disabled="!semanticAvailable" @click="toggleSemantic">
-							<i class="fa fa-search-plus" aria-hidden="true"></i>
-						</button>
 						<div class="filter-box saved-view-box">
 							<select :value="viewName" @change="applyView" :aria-label="text.savedViews">
 								<option value="">{{ text.savedViews }}</option>
@@ -1775,12 +1769,7 @@
 						</div>
 					</template>
 				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals,
-					toggleWorkingRevisions, toggleProcessingErrors, trashMode, semanticMode, semanticAvailable,
-					toggleSemantic() {
-						if (!canLeaveEditor()) return;
-						semanticMode.value = !semanticMode.value;
-						return changeFilters();
-					},
+					toggleWorkingRevisions, toggleProcessingErrors,
 				}),
 				toolbar_actions: {
 					template: `
@@ -1791,6 +1780,12 @@
 						</button>
 						<span ref="anchor" hidden></span>
 						<Teleport v-if="target" :to="target">
+							<button v-if="settings.can_save_view && !trashMode" type="button" class="btn-refresh"
+								data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
+								:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
+								:disabled="!semanticAvailable" @click="toggleSemantic">
+								<i class="fa fa-search-plus" aria-hidden="true"></i>
+							</button>
 							<button v-if="settings.chat_available && !trashMode" type="button"
 								class="btn-refresh dms-chat-launch" data-dms-tool="chat"
 								:aria-label="text.chat" :title="text.chat" :disabled="busy" @click="openChat">
@@ -1825,11 +1820,16 @@
 					setup() {
 						return {
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
-							__, text, settings, tools, trashMode, busy, filters, toggleFolders,
+							__, text, settings, tools, trashMode, busy, filters, toggleFolders, semanticMode, semanticAvailable,
 							canCreateFolder: folders.canCreate, createFolder: folders.create, folderUnavailable: folders.unavailable,
 							toggleTrash() {
 								if (!canLeaveEditor()) return;
 								trashMode.value = !trashMode.value;
+								return changeFilters();
+							},
+							toggleSemantic() {
+								if (!canLeaveEditor()) return;
+								semanticMode.value = !semanticMode.value;
 								return changeFilters();
 							},
 							openChat: () => canLeaveEditor() && runAction(() => tools.openChat(null, null, activeFilters())),
