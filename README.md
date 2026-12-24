@@ -256,6 +256,8 @@ Dinext DMS is licensed under the [GNU General Public License, version 3](LICENSE
 
 ## Checklists in document revisions
 
-Enable **Dinext Document Revision** in **Checklist Settings** in Dinext Common. Open a revision in Documents, choose **Edit**, then add a checklist in **Details** or edit the existing lists in **Checklists**. Save the form to apply the checklist and document field changes together.
+Enable **Dinext Document Revision** in **Checklist Settings** in [Dinext Common](https://github.com/Dinext-pro/dinext-common). Open a revision in Documents and choose **Edit**. Use the **Add Checklist** icon in the lower toolbar after **Edit Tags** when both actions are available.
+
+The **Checklists** tab shows the overall status and progress and a section per list. Edit items directly in the table. The pencil opens additional fields within the row. Save the revision to apply changes to the checklists and document fields together. Completed items are struck through. In view mode the checkboxes are disabled and edit actions are hidden. Open **Checklist History** in **Details** to see saved changes to completion.
 
 A new revision copies the list structure and resets completion. Its history starts with its own saved actions. Checklists in review, superseded or withdrawn revisions are available for viewing. Editing the effective revision requires its normal permissions and preserves the checklist snapshot recorded when the revision was sealed.
