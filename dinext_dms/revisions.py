@@ -1,6 +1,6 @@
 """Revision changes and publication share a Document-first lock order."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import partial
 
@@ -84,7 +84,7 @@ def can_edit_current_fields(parent, revision):
     )
 
 
-def save_current_fields(parent, revision, fields, *, requests=None):
+def save_current_fields(parent, revision, fields, *, requests=None, checklists_changed=False):
     """Update permitted mutable metadata after the caller locks and checks both records."""
     if not can_edit_current_fields(parent, revision):
         frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
@@ -95,8 +95,9 @@ def save_current_fields(parent, revision, fields, *, requests=None):
         revision.current_field_values = canonical_json({**_current_field_values(revision), **fields})
     if requests:
         revision.update(requests)
-    with allow_revision_write(mode="current_fields"):
-        revision.save(ignore_permissions=True)
+    scope = dms_submit_permissions(revision) if checklists_changed else nullcontext()
+    with allow_revision_write(mode="current_fields"), scope:
+        revision.save(ignore_permissions=not checklists_changed)
     if "folder" in fields:
         parent.folder = revision.folder
         frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
@@ -225,6 +226,9 @@ def validate_revision(revision):
     from dinext_dms.approvals import prepared_acknowledgment
 
     outcome_process = release.guard_release_fields(revision, old, finalizing, _WRITE.get())
+    from dinext_dms.checklists import preserve_snapshot
+
+    preserve_snapshot(revision, old)
     if not old:
         revision.folder = snapshot_fields(revision).get("folder") or None
         if revision.workflow_state != c.DRAFT or revision.sealed_at or revision.docstatus:
