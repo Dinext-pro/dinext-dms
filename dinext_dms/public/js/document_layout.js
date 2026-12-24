@@ -270,6 +270,9 @@
 		let selected;
 		form.get_active_tab = () => selected;
 		form.set_active_tab = tab => {
+			if (selected?.df.fieldname === checklistTab && tab.df.fieldname !== checklistTab) {
+				void checklistEditor?.closeRowForm?.();
+			}
 			selected = tab;
 			onTab?.(tab.df.fieldname);
 		};
@@ -355,7 +358,7 @@
 					}
 					notifyChanges();
 				},
-				{ showAdd: !withPreview },
+				{ showAdd: !withPreview, inlineRowForm: editing && withPreview },
 			);
 			const commands = layout.fields_dict.dms_checklist_commands?.$wrapper.addClass("dms-checklist-commands");
 			if (commands) {
@@ -418,11 +421,19 @@
 		return {
 			detailsHost: layout.fields_dict.dms_details_slot?.$wrapper.get(0),
 			addChecklist: () => checklistEditor?.canAdd && checklistEditor.add(),
+			async prepareSave() {
+				if (await checklistEditor?.prepareSave?.() === false) {
+					layout.activate(layout.tabs.find(tab => tab.df.fieldname === checklistTab));
+					return false;
+				}
+				return true;
+			},
 			changes,
-			hasChanges: () => Object.keys(changes(false)).length > 0,
+			hasChanges: () => checklistEditor?.hasPendingChanges?.() || Object.keys(changes(false)).length > 0,
 			destroy() {
 				onChanges = null;
 				if (changesFrame !== null) cancelAnimationFrame(changesFrame);
+				checklistEditor?.destroy?.();
 				for (const control of layout.fields_list) control.datepicker?.destroy?.();
 				for (const field of fields) {
 					if (!frappe.model.table_fields.includes(field.fieldtype)) continue;

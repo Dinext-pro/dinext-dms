@@ -1010,17 +1010,19 @@
 
 		async function saveEdits() {
 			const session = editSession.value;
-			if (!session || savingEdit.value || editBlocked.value) return;
+			const layout = cardLayout.value;
+			if (!session || !layout || savingEdit.value || editBlocked.value) return;
 			editFeedback.value = null;
-			const changes = cardLayout.value?.changes();
-			if (!changes) return;
-			if (!Object.keys(changes).length) return endEdit();
-			const payload = JSON.stringify(changes);
-			if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 
 			savingEdit.value = true;
 			let result;
 			try {
+				if (!await layout.prepareSave() || layout !== cardLayout.value || session !== editSession.value) return;
+				const changes = layout.changes();
+				if (!changes) return;
+				if (!Object.keys(changes).length) return endEdit();
+				const payload = JSON.stringify(changes);
+				if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 				result = await cardRequest("dinext_dms.console.edit_document", {
 					document: session.document, revision: session.revision, changes: payload,
 					expected: session.payload.stamp, operation_id: editAttempt.id,

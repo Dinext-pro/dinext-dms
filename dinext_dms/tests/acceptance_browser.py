@@ -189,7 +189,17 @@ def close_custom_form_target(fixture):
 def seed_checklist_revision(project):
     from dinext_common.checklists import api, schema
     from dinext_dms.access import permission_user
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
+    create_custom_fields({schema.ITEM_TYPE: [
+        {"fieldname": "custom_dms_qa_checklist_project", "label": "QA Project",
+         "fieldtype": "Link", "options": "Project", "insert_after": "completed", "allow_on_submit": 1},
+        {"fieldname": "custom_dms_qa_checklist_count", "label": "QA Item Count", "fieldtype": "Int",
+         "default": "7", "insert_after": "custom_dms_qa_checklist_project", "allow_on_submit": 1},
+        {"fieldname": "custom_dms_qa_checklist_policy", "label": "QA Policy", "fieldtype": "Data",
+         "default": "Revision approval", "insert_after": "custom_dms_qa_checklist_count", "read_only": 1,
+         "read_only_depends_on": "eval:0"},
+    ]})
     settings = frappe.get_single(schema.SETTINGS)
     if c.REVISION not in schema.enabled_types():
         settings.append("enabled_doctypes", {"reference_doctype": c.REVISION})
@@ -209,7 +219,8 @@ def seed_checklist_revision(project):
                 {"checklist_key": key, "subject": "Sign acceptance", "completed": 0},
             ],
         })
-    return {"document": revision.document, "revision": revision.name}
+    return {"document": revision.document, "revision": revision.name, "project": project, "doctype": c.REVISION,
+            "actor": AUTHOR}
 
 
 def main():
