@@ -1064,3 +1064,13 @@ DMS Semantic Search,Семантический поиск DMS
 Enter or Search sends the submitted query to the embedding service configured in DMS.,"При нажатии Enter или «Искать» текст запроса передаётся сервису эмбеддингов, настроенному в DMS."
 Text indexing failed. Check the background job log.,Ошибка индексации текста. Проверьте журнал фоновых заданий.
 Indexed fragments: {0},Проиндексировано фрагментов: {0}
+Checklists,Чек-листы
+Document Checklists,Чек-листы документа
+Checklist Status,Статус чек-листов
+Checklist Count,Количество чек-листов
+Checklist Items,Пункты чек-листа
+Checklist Snapshot,Снимок чек-листов
+Completed Checklist Items,Выполненные пункты чек-листов
+Total Checklist Items,Всего пунктов чек-листов
+Add Checklist,Добавить чек-лист
+Checklist History,История чек-листов

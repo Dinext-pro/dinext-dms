@@ -990,3 +990,9 @@
         min-width: 44px;
     }
 }
+
+.dms-checklist-commands {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs);
+}

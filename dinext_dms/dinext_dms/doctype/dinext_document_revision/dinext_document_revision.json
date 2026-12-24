@@ -40,7 +40,16 @@
   "original_file",
   "original_sha256",
   "metadata_snapshot",
-  "content_fingerprint"
+  "content_fingerprint",
+  "dinext_checklist_tab",
+  "dinext_checklist_status",
+  "dinext_checklist_editor",
+  "dinext_checklists",
+  "dinext_checklist_items",
+  "dinext_checklist_count",
+  "dinext_checklist_done",
+  "dinext_checklist_total",
+  "dinext_checklist_snapshot"
  ],
  "fields": [
   {
@@ -330,6 +339,80 @@
    "permlevel": 1,
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "dinext_checklist_tab",
+   "fieldtype": "Tab Break",
+   "label": "Checklists",
+   "hidden": 1
+  },
+  {
+   "fieldname": "dinext_checklist_status",
+   "fieldtype": "Data",
+   "label": "Checklist Status",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "dinext_checklist_editor",
+   "fieldtype": "HTML",
+   "label": "Checklists"
+  },
+  {
+   "fieldname": "dinext_checklists",
+   "fieldtype": "Table",
+   "label": "Document Checklists",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "options": "Document Checklist",
+   "hidden": 1
+  },
+  {
+   "fieldname": "dinext_checklist_items",
+   "fieldtype": "Table",
+   "label": "Checklist Items",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "options": "Document Checklist Item",
+   "hidden": 1
+  },
+  {
+   "fieldname": "dinext_checklist_count",
+   "fieldtype": "Int",
+   "label": "Checklist Count",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "dinext_checklist_done",
+   "fieldtype": "Int",
+   "label": "Completed Checklist Items",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "dinext_checklist_total",
+   "fieldtype": "Int",
+   "label": "Total Checklist Items",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "dinext_checklist_snapshot",
+   "fieldtype": "Long Text",
+   "label": "Checklist Snapshot",
+   "no_copy": 1,
+   "allow_on_submit": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "permlevel": 1
   }
  ],
  "permissions": [

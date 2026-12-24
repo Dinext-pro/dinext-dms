@@ -632,6 +632,10 @@ def get_revision_fields(document: str, revision: str | None = None) -> RevisionF
             frappe.throw(_("Select a revision."))
         source = read_catalog_record(c.REVISION, revision)
         fields = managed_payload(read_catalog_record(c.DOCUMENT, form_input["document"]), source)
+        from dinext_dms.checklists import projection
+
+        if checklists := projection(source):
+            fields["checklists"] = checklists
     else:
         source = get_standalone_document(form_input["document"])
         fields = standalone_payload(source, revision)

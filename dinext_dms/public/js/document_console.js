@@ -928,14 +928,14 @@
 			? standalone.value.versions.map(item => ({ name: item.name, label: __("Version {0}", [item.version_number]) }))
 			: (detail.value?.history || []).map(item => ({ name: item.name, label: revisionLabel(item) })));
 
-		function showEdit() {
+		function showEdit({ addChecklist = false } = {}) {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
-				workingRevision: detail.value?.working?.name,
+				workingRevision: detail.value?.working?.name, addChecklist,
 			};
 		}
 
@@ -1010,17 +1010,21 @@
 
 		async function saveEdits() {
 			const session = editSession.value;
-			if (!session || savingEdit.value || editBlocked.value) return;
+			const layout = cardLayout.value;
+			if (!session || !layout || savingEdit.value || editBlocked.value) return;
 			editFeedback.value = null;
-			const changes = cardLayout.value?.changes();
+			const changes = layout.changes();
 			if (!changes) return;
-			if (!Object.keys(changes).length) return endEdit();
-			const payload = JSON.stringify(changes);
-			if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 
 			savingEdit.value = true;
 			let result;
 			try {
+				const checklist = await layout.prepareChecklistChanges();
+				if (!checklist || layout !== cardLayout.value || session !== editSession.value) return;
+				Object.assign(changes, checklist);
+				if (!Object.keys(changes).length) return endEdit();
+				const payload = JSON.stringify(changes);
+				if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 				result = await cardRequest("dinext_dms.console.edit_document", {
 					document: session.document, revision: session.revision, changes: payload,
 					expected: session.payload.stamp, operation_id: editAttempt.id,
@@ -1204,6 +1208,13 @@
 				? card.standaloneActions(settings.value, standalone.value.standalone, cardFields.value, sidebarDetails.value, afterSave)
 				: card.documentActions(settings.value, detail.value,
 					currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
+			if (cardFields.value?.checklists?.summary.can_add) {
+				const tagsIndex = actions.findIndex(action => action.key === "edit-tags");
+				actions.splice(tagsIndex + 1, 0, {
+					key: "add-checklist", label: __("Add Checklist"), icon: "fa-plus-square-o",
+					run: () => showEdit({ addChecklist: true }),
+				});
+			}
 			if (layoutAPI.canInlineEdit(cardFields.value)) {
 				actions.unshift({ key: "edit", label: __("Edit"), icon: "fa-pencil", run: showEdit });
 			}
@@ -1968,7 +1979,7 @@
 							destroyLayout();
 							if (!host || !payload) return;
 							try {
-								const meta = await layoutAPI.metadata();
+								const meta = await layoutAPI.metadata(payload);
 								if (current !== building) return;
 								const revisionFields = session?.payload.new_revision_fields;
 								const onChanges = revisionFields?.length ? changes => {
@@ -1988,6 +1999,10 @@
 								});
 								cardLayout.value = mounted;
 								detailsHost.value = mounted.detailsHost;
+								if (session?.addChecklist) {
+									session.addChecklist = false;
+									mounted.addChecklist();
+								}
 							} catch {
 								if (current === building) detailError.value = __("Document fields could not be loaded.");
 							}
@@ -2046,6 +2061,12 @@
 								{{ __("Check document status") }}
 							</button>
 						</div>
+						<button v-if="editSession.payload.checklists?.summary.can_add" type="button"
+							class="btn btn-default dms-icon-btn" data-action="add-checklist"
+							:title="__('Add Checklist')" :aria-label="__('Add Checklist')"
+							:disabled="savingEdit || editBlocked || !cardLayout" @click="cardLayout.addChecklist()">
+							<i class="fa fa-plus-square-o" aria-hidden="true"></i>
+						</button>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
 							:disabled="savingEdit" @click="cancelEdit">{{ __("Cancel") }}</button>
 						<button type="button" class="btn btn-primary" data-action="save-edit"

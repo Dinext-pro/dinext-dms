@@ -4,11 +4,18 @@
 	const structures = new Set(["Tab Break", "Section Break", "Column Break"]);
 	const dedicatedDetails = new Set(["party_type", "party_name", "tags"]);
 	const approverFields = ["custom_dinext_approval_users", "custom_dinext_approval_groups", "custom_dinext_approval_departments"];
-	const canInlineEdit = (payload) => payload?.editable.some(key => !dedicatedDetails.has(key));
+	const checklistTab = "dms_checklists";
+	const canInlineEdit = payload => Boolean(
+		payload?.checklists?.summary.can_edit || payload?.editable.some(key => !dedicatedDetails.has(key))
+	);
 	const preparedScripts = new WeakSet();
 
-	async function metadata() {
+	async function metadata(payload) {
 		await frappe.model.with_doctype(doctype);
+		if (payload.checklists) {
+			await frappe.require(["/assets/dinext_common/js/checklists.js", "/assets/dinext_common/css/checklists.css"]);
+			await window.dinext.checklists.loadItemMeta();
+		}
 		return frappe.get_meta(doctype);
 	}
 
@@ -66,6 +73,20 @@
 			{ fieldtype: "Section Break", fieldname: "dms_details_section", parent: doctype },
 			{ fieldtype: "HTML", fieldname: "dms_details_slot", parent: doctype, options: "<div></div>" },
 		);
+		if (payload.checklists) {
+			if (payload.checklists.has_history || payload.checklists.lists.length ||
+				(editing && !withPreview && payload.checklists.summary.can_add)) {
+				const detailsEnd = consoleFields.findIndex(field => field.fieldname === "dms_details_slot") + 1;
+				consoleFields.splice(detailsEnd, 0, {
+					fieldtype: "HTML", fieldname: "dms_checklist_commands", parent: doctype,
+				});
+			}
+			consoleFields.push(
+				{ fieldtype: "Tab Break", fieldname: checklistTab, label: __("Checklists"), parent: doctype,
+					hidden: Number(!payload.checklists.lists.length) },
+				{ fieldtype: "HTML", fieldname: "dms_checklist_editor", parent: doctype },
+			);
+		}
 		return consoleFields;
 	}
 
@@ -201,6 +222,8 @@
 	function mount(parent, meta, payload, options = {}) {
 		const { editing = false, withPreview = false, active, onTab, versions = [], openVersion } = options;
 		let onChanges = options.onChanges;
+		let checklistChanges = null;
+		let checklistEditor;
 		let changesFrame = null;
 
 		function notifyChanges() {
@@ -247,6 +270,9 @@
 		let selected;
 		form.get_active_tab = () => selected;
 		form.set_active_tab = tab => {
+			if (selected?.df.fieldname === checklistTab && tab.df.fieldname !== checklistTab) {
+				void checklistEditor?.closeRowForm?.();
+			}
 			selected = tab;
 			onTab?.(tab.df.fieldname);
 		};
@@ -311,6 +337,40 @@
 		}
 
 		layout.refresh();
+		if (layout.fields_dict.dms_checklist_editor && payload.checklists) {
+			const detail = payload.checklists;
+			const checklistAPI = window.dinext.checklists;
+			const section = layout.tabs.find(tab => tab.df.fieldname === checklistTab);
+			checklistEditor = new checklistAPI.Editor(
+				layout.fields_dict.dms_checklist_editor.$wrapper, detail.target,
+				{ ...detail, summary: {
+					...detail.summary,
+					can_add: editing && detail.summary.can_add,
+					can_edit: editing && detail.summary.can_edit,
+				}},
+				data => {
+					checklistChanges = data;
+					const hidden = Number(!data.lists.length);
+					if (section.df.hidden !== hidden) {
+						section.df.hidden = hidden;
+						layout.refresh_tabs();
+						layout.activate(hidden ? layout.tabs.find(tab => !tab.hidden) : section);
+					}
+					notifyChanges();
+				},
+				{ showAdd: !withPreview, inlineRowForm: editing && withPreview },
+			);
+			const commands = layout.fields_dict.dms_checklist_commands?.$wrapper.addClass("dms-checklist-commands");
+			if (commands) {
+				if (!withPreview && checklistEditor.canAdd) {
+					checklistAPI.iconAction(commands, __("Add Checklist"), "add", () => checklistEditor.add());
+				}
+				if (detail.has_history || detail.lists.length) {
+					checklistAPI.iconAction(commands, __("Checklist History"), "calendar",
+						() => checklistAPI.showHistory(detail.target));
+				}
+			}
+		}
 		const initialValues = { ...payload.values };
 		if (editing) {
 			// Frappe formats values such as rich text when rendering an input.
@@ -320,6 +380,7 @@
 		let initialTab = visibleTabs.find(tab => tab.df.fieldname === active);
 		if (editing && withPreview) {
 			const editableTabs = new Set(editableFields().map(field => field.tab));
+			if (payload.checklists?.summary.can_edit) editableTabs.add(layout.tabs.find(tab => tab.df.fieldname === checklistTab));
 			if (!editableTabs.has(initialTab)) initialTab = visibleTabs.find(tab => editableTabs.has(tab));
 		}
 		layout.activate(initialTab || visibleTabs[0]);
@@ -353,16 +414,26 @@
 				}
 				return null;
 			}
+			if (checklistChanges) changed.dinext_checklist_changes = checklistChanges;
 			return changed;
 		}
 
 		return {
 			detailsHost: layout.fields_dict.dms_details_slot?.$wrapper.get(0),
+			addChecklist: () => checklistEditor?.canAdd && checklistEditor.add(),
+			async prepareChecklistChanges() {
+				if (await checklistEditor?.prepareSave?.() === false) {
+					layout.activate(layout.tabs.find(tab => tab.df.fieldname === checklistTab));
+					return null;
+				}
+				return checklistChanges ? { dinext_checklist_changes: checklistChanges } : {};
+			},
 			changes,
-			hasChanges: () => Object.keys(changes(false)).length > 0,
+			hasChanges: () => checklistEditor?.hasPendingChanges?.() || Object.keys(changes(false)).length > 0,
 			destroy() {
 				onChanges = null;
 				if (changesFrame !== null) cancelAnimationFrame(changesFrame);
+				checklistEditor?.destroy?.();
 				for (const control of layout.fields_list) control.datepicker?.destroy?.();
 				for (const field of fields) {
 					if (!frappe.model.table_fields.includes(field.fieldtype)) continue;
@@ -380,7 +451,7 @@
 	}
 
 	async function edit(payload, active, submit, creating = false) {
-		const meta = await metadata();
+		const meta = await metadata(payload);
 		let layout;
 		const dialog = new frappe.ui.Dialog({
 			title: creating ? __("Document Details") : __("Edit"),

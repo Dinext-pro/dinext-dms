@@ -70,6 +70,7 @@ catalog_specs=(
     cypress/e2e/semantic_rebuild.cy.js
     cypress/e2e/document_metadata_layout.cy.js
     cypress/e2e/revision_author.cy.js
+    cypress/e2e/revision_checklists.cy.js
     cypress/e2e/localization.cy.js
     cypress/e2e/grid_thumbnails.cy.js
     cypress/e2e/document_infinite_scroll.cy.js
@@ -103,7 +104,12 @@ verify_profile() {
 profiles=("$profile")
 [[ "$profile" != all ]] || profiles=(catalog folders assigned-approvers release)
 status=0
-stage fixtures run_fixture seed || status=1
+fixture_action=seed
+if [[ "$profile" = all || "$profile" = catalog-* ]] &&
+   [[ ",$catalog_spec_list," = *,cypress/e2e/revision_checklists.cy.js,* ]]; then
+    fixture_action=seed-checklists
+fi
+stage fixtures run_fixture "$fixture_action" || status=1
 for browser_profile in "${profiles[@]}"; do
     if [[ "$browser_profile" != catalog* || "$status" = 0 ]]; then
         verify_profile "$browser_profile" || status=1
