@@ -43,7 +43,10 @@ describe("Desk revision links in the DMS console", () => {
 		loginDeskSession(author);
 		visitDesk(form(effective));
 		checkRevision(document, effective);
-		cy.window().then(win => win.frappe.set_route("Form", "Dinext Document Revision", working));
+		cy.window().then(win => {
+			// The redirect unloads Desk before set_route's deferred completion callback can run.
+			win.frappe.set_route("Form", "Dinext Document Revision", working);
+		});
 		checkRevision(document, working);
 	});
 
