@@ -210,7 +210,10 @@ describe("Dinext document actions in the native console", () => {
 		cy.get("#dms-console-revision").invoke("val").then((revisionId) => {
 			login(fixture.reviewer || "dms-reviewer-1@example.test");
 			visitDesk("/app/dinext-document-revision/" + revisionId);
-			cy.contains("Download Original").should("be.visible");
+			cy.location("pathname").should("eq", consolePath);
+			cy.get("#dms-console-revision").should("have.value", revisionId);
+			cy.get(sidebar + ' a[data-action="download"]').should("be.visible").and("have.attr", "href")
+				.and("include", "revision=" + encodeURIComponent(revisionId));
 			cy.request(api + "read_revision?revision=" + encodeURIComponent(revisionId)).its("status").should("eq", 200);
 		});
 	});

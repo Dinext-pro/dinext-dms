@@ -22,6 +22,7 @@ REQUIRED_CASE_SUITES = {
     "DMS saved view preferences": "saved_view_preferences",
     "DMS revision workflow diagram": "workflow_diagram",
     "Document revision author": "revision_author",
+    "Desk revision links in the DMS console": "revision_navigation",
     "DMS revision checklists": "revision_checklists",
 }
 BROWSER = {
