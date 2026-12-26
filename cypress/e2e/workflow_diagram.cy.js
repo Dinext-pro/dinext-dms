@@ -10,8 +10,8 @@ function state(name) {
 
 function openDiagram(revision, current) {
 	visitDesk(`/app/dinext-document-revision/${encodeURIComponent(revision)}`);
-	cy.window().its("cur_frm.doc.name").should("eq", revision);
-	cy.get(".dinext-pending-approvers .dinext-workflow-help:visible").first().click();
+	cy.get("#dms-console-revision").should("have.value", revision);
+	cy.get('.dms-sidebar-workflow [data-action="workflow-help"]').click();
 	state(current).should("be.visible").and("have.attr", "data-current", "true");
 	state("Draft").should("be.visible").and("have.attr", "data-visited", "true");
 	state("Rejected").should("not.exist");

@@ -33,15 +33,19 @@
 	function redirectLegacyRoute() {
 		const path = window.location.pathname.replace(/\/$/, "");
 		if (aliases.has(path)) return window.location.replace(consoleRoute + window.location.search);
-		const match = /^\/app\/document\/([^/]+)$/.exec(path);
+		const match = /^\/app\/(document|dinext-document-revision)\/([^/]+)$/.exec(path);
 		if (!match) return;
-		const params = new URLSearchParams(window.location.search);
 		let name;
 		try {
-			name = decodeURIComponent(match[1]);
+			name = decodeURIComponent(match[2]);
 		} catch {
 			return;
 		}
+		if (match[1] === "dinext-document-revision") {
+			if (/^new-dinext-document-revision(?:-|$)/i.test(name)) return window.location.replace(consoleRoute);
+			return window.location.replace(consoleRoute + "?" + new URLSearchParams({ revision: name }));
+		}
+		const params = new URLSearchParams(window.location.search);
 		if (/^new-document(?:-|$)/i.test(name)) params.set("create", "native");
 		else params.set("document", name);
 		window.location.replace(consoleRoute + "?" + params);

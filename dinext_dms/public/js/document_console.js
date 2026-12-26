@@ -1067,13 +1067,23 @@
 			revision.value = "";
 			cardFields.value = null;
 			detailError.value = "";
-			openingDocument.value = Boolean(name);
+			openingDocument.value = Boolean(name || revisionName);
 			selected_doc.value = name ? {
 				name, document_name: title || (previous?.name === name && previous.document_name) || __("Document"),
 			} : null;
 			is_fullscreen.value = false;
-			if (!name) return;
+			if (!name && !revisionName) return;
 			try {
+				// Desk form links identify only the revision. Resolve its parent with the user's read permissions.
+				if (!name) {
+					const source = await cardRequest("frappe.client.get", {
+						doctype: "Dinext Document Revision", name: revisionName,
+					}, { signal: selection.signal });
+					if (selection !== detailRequest) return;
+					if (!source?.document) throw new Error("Revision unavailable");
+					name = source.document;
+					displayedDocument = name;
+				}
 				const result = await readCard("open_document", {
 					document: name, sidebar: 1, ...(revisionName ? { [preferRevision ? "preferred_revision" : "revision"]: revisionName } : {}),
 				}, selection);
