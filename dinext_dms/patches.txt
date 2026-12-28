@@ -2,3 +2,4 @@
 dinext_dms.patches.enable_document_folder_index
 
 [post_model_sync]
+dinext_dms.patches.migrate_revision_tags

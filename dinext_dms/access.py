@@ -26,7 +26,7 @@ REVISION_PRIMARY_FIELDS = (
     "primary_doctype", "primary_name", "primary_creation",
     "metadata_snapshot", "source_evidence", "source_attachment_key",
 )
-PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE)
+PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE, c.REVISION_TAG)
 
 
 def require_no_protected_shares(doctypes):

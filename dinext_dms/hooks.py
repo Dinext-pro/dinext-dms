@@ -14,12 +14,14 @@ after_migrate = "dinext_dms.setup.configure"
 
 has_permission = {
     "Dinext Document Reference": "dinext_dms.access.deny_internal",
+    "Dinext Document Revision Tag": "dinext_dms.access.deny_internal",
     "Dinext Document Revision": "dinext_dms.access.revision_permission",
     "Document Share Link": "dinext_dms.sharing.share_link_permission",
     "Document Version": "dinext_dms.versions.version_permission",
 }
 permission_query_conditions = {
     "Dinext Document Reference": "dinext_dms.access.hide_internal",
+    "Dinext Document Revision Tag": "dinext_dms.access.hide_internal",
     "Document Tag Link": "dinext_dms.tag_links.tag_link_query",
     "Dinext Document Revision": "dinext_dms.access.revision_query",
     "Document Share Link": "dinext_dms.sharing.share_link_query",
@@ -32,6 +34,7 @@ for _chat_type in ("Document Chat Session", "Document Chat Message"):
 
 document_management_excluded_index_doctypes = [
     "Dinext Document Revision",
+    "Dinext Document Revision Tag",
     "Dinext Document Reference", "Document Chat Session", "Document Chat Message", "Dinext DMS Link Rule",
 ]
 document_management_archive_checks = ["dinext_dms.integrity.check_managed_archive"]
@@ -51,6 +54,7 @@ workflow_approval_fingerprint_excluded_fields = [
             "review_requested", "ack_requested", "sealed_at", "review_key", "register_key", "acknowledgment_state",
             "current_field_values", "approval_outcome", "publication_status", "superseded_by", "effective_date",
             "dinext_checklist_snapshot",
+            "tagging_checkpoint", "tagging_state",
             # The roster is set before review and protected by the revision controller.
             "assigned_approvers",
             # Native folder renames update the live Link while the sealed snapshot retains the original path.
@@ -124,6 +128,9 @@ doc_events["Document Version"] = {
 
 doc_events["Document Tag Link"] = dict.fromkeys(
     ("validate", "before_change", "on_trash", "before_rename"), "dinext_dms.tag_links.guard_tag_link_write",
+)
+doc_events["Document Tag"] = dict.fromkeys(
+    ("on_update", "on_trash", "after_rename"), "dinext_dms.tagging.on_tag_change",
 )
 
 
@@ -205,6 +212,7 @@ after_request = [
 ]
 after_job = ["dinext_dms.tagging.after_ocr_job"]
 scheduler_events = {
+    "all": ["dinext_dms.tagging.scan_pending"],
     "cron": {"*/5 * * * *": ["dinext_dms.release.activate_due_revisions"]},
     "hourly": ["dinext_dms.portability.cleanup_expired_packages", "dinext_dms.processing.recover_stale_versions"],
 }

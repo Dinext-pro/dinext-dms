@@ -25,6 +25,13 @@ describe("DMS Russian localization", () => {
 		cy.contains(".form-layout", "Активные провайдеры ИИ").should("exist");
 	});
 
+	it("shows the configured automatic tag rule on the translated native form", () => {
+		const { tag } = Cypress.env("dmsDraftTagging");
+		visitRussianDesk("/app/document-tag/" + encodeURIComponent(tag));
+		cy.contains(".form-layout .control-label", "Алгоритм сопоставления").should("be.visible");
+		cy.window().its("cur_frm.doc.matching_algorithm").should("eq", "Exact match");
+	});
+
 	it("uses translated field choices without changing the stored fieldname", () => {
 		const { category } = Cypress.env("dmsMetadataLayout").show;
 		const rules = "custom_dinext_field_rules";

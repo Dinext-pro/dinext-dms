@@ -265,6 +265,14 @@ Number of cards loaded at a time in Document Management Console.,Количес�
 DMS results page size must be between {0} and {1}.,Размер порции результатов DMS должен быть от {0} до {1}.
 Link copied to clipboard!,Ссылка скопирована.
 Revision,Редакция
+Dinext Document Revision Tag,Тег редакции документа Dinext
+Tag,Тег
+Manual Tag,Ручной тег
+Automatic Tag,Автоматический тег
+Tag Match Signature,Сигнатура совпадения тега
+Tag Suppression Signature,Сигнатура снятия тега
+Tagging Checkpoint,Отметка обработки тегов
+Automatic Tagging State,Состояние автоматического назначения тегов
 Collapse search,Свернуть поиск
 Keep search open,Оставить поиск раскрытым
 Expand search,Развернуть поиск

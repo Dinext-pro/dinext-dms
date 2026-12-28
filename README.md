@@ -118,7 +118,9 @@ The worker creates a draft under that user and moves the file to the done folder
 
 Managed OCR uses the mode, language, text threshold and archived PDF options from **Document Management Settings**. Set **Matching Algorithm** on an active **Document Tag**. **None** is manual. **Any word** and **All words** look for one or all of the space-separated substrings in the pattern. **Exact match** finds the phrase within the text. **Regular expression** applies the stored pattern. These matches ignore case. For **Auto (Machine Learning)**, use meaningful tag names such as *Payment invoice*. The chat model classifies an OCR excerpt using those names.
 
-Standalone Documents receive automatic tags after OCR. Dinext revisions receive them after OCR and publication. Existing tags are kept. Use **Reprocess OCR** on a published revision to apply new rules to it.
+Standalone Documents receive automatic tags after OCR. In Dinext, each revision has its own tags, including drafts and historical revisions. The card and catalog filters use the tags of the revision shown. **Edit Tags** changes the selected revision. A new revision starts with a copy of the source revision's manual tags. Upgrading copies existing shared tags into each existing revision as manual tags.
+
+Automatic tagging runs in the background after OCR or a correction to the extracted text. Creating or changing a tag rule also rechecks saved revisions using their available text. A failed model request preserves the last confirmed automatic match and lets text rules run. Manual tags survive a recalculation. The configured chat API receives a bounded excerpt for AI tagging of drafts, effective revisions and historical revisions.
 
 ### Semantic search and document chat
 

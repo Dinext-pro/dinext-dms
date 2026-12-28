@@ -913,12 +913,15 @@
 			cardFields.value = null;
 			detailError.value = "";
 			revision.value = name;
-			showCard(present(item, detail.value));
+			showCard(present(item, { ...detail.value, tags: [] }));
 			void loadRevisionActions(item, selection);
 			void loadRevisionComments(item, selection);
 			try {
 				const fields = await readCard("get_revision_fields", { document: item.document, revision: name }, selection);
-				if (selection === detailRequest) cardFields.value = fields;
+				if (selection === detailRequest) {
+					cardFields.value = fields;
+					selected_doc.value.tags = fields.tags || [];
+				}
 			} catch {
 				if (selection === detailRequest) detailError.value = __("Document fields could not be loaded.");
 			}
@@ -1207,7 +1210,11 @@
 		}
 
 		const sidebarDetails = computed(() => {
-			if (detail.value) return detail.value;
+			if (detail.value) return {
+				...detail.value,
+				tags: cardFields.value?.tags || [],
+				can_edit_tags: Boolean(cardFields.value && detail.value.can_edit_tags),
+			};
 			if (standalone.value && cardFields.value) return card.standaloneDetails(settings.value, cardFields.value);
 			return null;
 		});
@@ -1216,7 +1223,7 @@
 		const availableActions = computed(() => {
 			const actions = standalone.value && sidebarDetails.value
 				? card.standaloneActions(settings.value, standalone.value.standalone, cardFields.value, sidebarDetails.value, afterSave)
-				: card.documentActions(settings.value, detail.value,
+				: card.documentActions(settings.value, sidebarDetails.value,
 					currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
 			if (cardFields.value?.checklists?.summary.can_add) {
 				const tagsIndex = actions.findIndex(action => action.key === "edit-tags");

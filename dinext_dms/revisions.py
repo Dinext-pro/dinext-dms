@@ -104,9 +104,9 @@ def save_current_fields(parent, revision, fields, *, requests=None, checklists_c
     revision.add_comment("Info", _("Updated fields in the current revision."))
 
     if "ocr_content" in fields:
-        from dinext_dms.tagging import enqueue_effective_tags
+        from dinext_dms.tagging import enqueue_revision_tags
 
-        enqueue_effective_tags(parent.name, revision=revision.name)
+        enqueue_revision_tags(parent.name, revision=revision.name)
         frappe.db.after_commit.add(partial(_enqueue_index_update, revision.name))
 
 

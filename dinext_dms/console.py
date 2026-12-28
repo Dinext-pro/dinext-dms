@@ -8,7 +8,6 @@ import frappe
 from document_management.frappe_document_management.page.document_management_console.document_management_console import (
     SUPPORTED_EXTENSIONS as NATIVE_FILE_EXTENSIONS,
 )
-from document_management.frappe_document_management.utils.document_provider import provider_write
 from frappe import _
 from frappe.core.api.file import get_max_file_size
 from frappe.utils import cint
@@ -16,7 +15,7 @@ from frappe.utils.password import decrypt, encrypt
 
 from dinext_dms import catalog
 from dinext_dms import constants as c
-from dinext_dms import rag_config
+from dinext_dms import rag_config, revision_tags
 from dinext_dms.access import (
     can_use_documents,
     catalog_target_reads,
@@ -34,13 +33,13 @@ from dinext_dms.console_models import (
     ConsoleFilters,
     ConsoleOptionsResponse,
     ConsolePageResponse,
-    DocumentTagResponse,
     OpenDocumentFormInput,
     SavedViewResponse,
     SaveViewFormInput,
     StandaloneDocumentResponse,
 )
 from dinext_dms.console_settings import page_size as console_page_size
+from dinext_dms.revision_tags import tag_options as _tag_options
 from dinext_dms.identity import fingerprint
 from dinext_dms.models import (
     CreationFieldsFormInput,
@@ -67,12 +66,6 @@ VIEW_MODES = {"grid", "large", "list"}
 
 def _can_use_console():
     return can_use_documents(frappe.session.user)
-
-
-def _tag_options() -> list[DocumentTagResponse]:
-    if not frappe.has_permission(TAG, "read"):
-        return []
-    return frappe.get_list(TAG, fields=["name", "color", "is_active"], order_by="name", limit_page_length=0)
 
 
 def _json(value, default, expected_type):
@@ -161,24 +154,10 @@ def _available(filters, tag_options, *, can_use=True, tree=None):
     )
 
 
-def _with_tags(names, options):
-    tags_by_document = {name: [] for name in names}
+def _with_tags(revisions, options):
     visible_tags = {tag.name: tag for tag in options}
-    if tags_by_document and visible_tags:
-        for row in frappe.get_all(
-            c.TAG_LINK,
-            filters={
-                "parent": ("in", list(tags_by_document)),
-                "parenttype": c.DOCUMENT,
-                "parentfield": c.TAGS_FIELD,
-                "tag": ("in", list(visible_tags)),
-            },
-            fields=["parent", "tag"],
-            order_by="idx",
-        ):
-            if visible := visible_tags.get(row.tag):
-                tags_by_document[row.parent].append(visible)
-    return tags_by_document
+    return {revision: [visible_tags[tag] for tag in tags if tag in visible_tags]
+            for revision, tags in revision_tags.assignments(revisions).items()}
 
 
 def _add_file_metadata(rows):
@@ -415,9 +394,9 @@ def _catalog_page(selected, tag_options, start, revision, size, *, cursor=None, 
         return {"items": [], "next": None, "page_size": size, "exact_match": True}
     if browser:
         browser.decorate_documents(rows)
-    tags = _with_tags((item["document"] for item in rows), tag_options)
+    tags = _with_tags((item["name"] for item in rows), tag_options)
     for item in rows:
-        item["tags"] = tags[item["document"]]
+        item["tags"] = tags[item["name"]]
     _add_file_metadata(rows)
     items = prefix + rows
     next_start = start + len(items) if more else None
@@ -502,14 +481,14 @@ def _semantic_page(selected, tag_options, size, *, start, cursor, browser) -> Co
         position=position, skip=skip, size=size,
     )
     parents = {parent.name: parent for parent, _ in records}
-    tags = _with_tags(parents, tag_options)
+    tags = _with_tags((record.name for _, record in records), tag_options)
     documents = [
         {
             **catalog.revision_view(record),
             **({"physical_folder": record.folder} if browser else {}),
             "company": parent.get(c.COMPANY),
             "category": parent.category,
-            "tags": tags[parent.name],
+            "tags": tags[record.name],
         }
         for parent, record in records
     ]
@@ -540,7 +519,17 @@ def get_document(document: str) -> ConsoleDocumentResponse:
     return _document_details(**form_input)
 
 
-def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResponse:
+def _selected_revision(card, revision=None, preferred_revision=None):
+    requested = revision or preferred_revision
+    selected = next((item for item in card["history"] if item["name"] == requested), None)
+    if not selected and not revision:
+        selected = card["effective"] or card["working"] or next(iter(card["history"]), None)
+    if not selected:
+        frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
+    return selected["name"]
+
+
+def _document_details(document, *, include_workflow=True, revision=None, preferred_revision=None) -> ConsoleDocumentResponse:
     try:
         result = catalog.detail(document)
     except (frappe.DoesNotExistError, frappe.PermissionError):
@@ -550,19 +539,20 @@ def _document_details(document, *, include_workflow=True) -> ConsoleDocumentResp
     if include_workflow:
         transitions = catalog.personal_revision_transitions(row["name"] for row in result["history"])
         user_roles = roles(frappe.session.user)
-        for revision in result["history"]:
-            actions = _workflow_actions(transitions.get(revision["name"], []), user_roles)
-            if actions or revision is result["working"]:
-                revision["approval_actions"] = actions
+        for item in result["history"]:
+            actions = _workflow_actions(transitions.get(item["name"], []), user_roles)
+            if actions or item is result["working"]:
+                item["approval_actions"] = actions
     from dinext_dms.sharing import can_share
 
+    selected = _selected_revision(result, revision, preferred_revision)
     card: ConsoleDocumentResponse = {
         **result,
         "can_share": bool(result["effective"] and can_share(parent, result["effective"]["name"])),
         "expiry_date": parent.get("expiry_date"),
         "review_date": parent.get("review_date"),
         "can_edit_tags": document_allowed(parent, frappe.session.user, "edit"),
-        "tags": _with_tags((parent.name,), _tag_options())[parent.name],
+        "tags": _with_tags((selected,), _tag_options())[selected],
     }
     _add_file_metadata(card["history"])
     for item in card["history"]:
@@ -586,16 +576,12 @@ def open_document(
     sidebar = bool(cint(form_input.get("sidebar")))
     try:
         if is_managed_name(document):
-            result = _document_details(document, include_workflow=not sidebar)
-            requested = revision or form_input.get("preferred_revision")
-            selected = next((item for item in result["history"] if item["name"] == requested), None)
-            if not selected and not revision:
-                selected = result["effective"] or result["working"] or next(iter(result["history"]), None)
-            if not selected:
-                frappe.throw(_("Document is unavailable."), frappe.DoesNotExistError)
+            preferred = form_input.get("preferred_revision")
+            result = _document_details(document, include_workflow=not sidebar, revision=revision, preferred_revision=preferred)
             if sidebar:
-                result["selected_revision"] = selected["name"]
-                result["card_fields"] = get_revision_fields(document, selected["name"])
+                selected = _selected_revision(result, revision, preferred)
+                result["selected_revision"] = selected
+                result["card_fields"] = get_revision_fields(document, selected)
             return result
 
         standalone = detail(document, revision)
@@ -703,9 +689,12 @@ def quick_edit(document: str, revision: str, title=None, document_number=None,
 
 
 @frappe.whitelist(methods=["POST"])
-def update_tags(document: str, add=None, remove=None):
+def update_tags(document: str, add=None, remove=None, revision: str | None = None):
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
     require_document(parent, "edit")
+    selected = revision or _selected_revision(catalog.detail(document))
+    record = frappe.get_doc(c.REVISION, selected, for_update=True)
+    require_revision(record, parent=parent)
     allowed = {tag.name: tag for tag in _tag_options()}
     additions, removals = set(_names(add)), set(_names(remove))
     if (
@@ -714,16 +703,8 @@ def update_tags(document: str, add=None, remove=None):
         or any(not allowed.get(name) or not allowed[name].is_active for name in additions)
     ):
         frappe.throw(_("One or more tags are unavailable."))
-    assigned = {row.tag for row in parent.get(c.TAGS_FIELD)}
-    if assigned.intersection(removals) or additions - assigned:
-        for row in list(parent.get(c.TAGS_FIELD)):
-            if row.tag in removals:
-                parent.remove(row)
-        for tag in sorted(additions - assigned):
-            parent.append(c.TAGS_FIELD, {"tag": tag})
-        with provider_write(c.PROVIDER):
-            parent.save(ignore_permissions=True)
-    return _with_tags((parent.name,), list(allowed.values()))[parent.name]
+    revision_tags.edit(selected, additions, removals)
+    return _with_tags((selected,), list(allowed.values()))[selected]
 
 
 def _require_view_access():

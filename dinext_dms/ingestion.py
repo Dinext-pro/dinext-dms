@@ -12,7 +12,7 @@ from frappe.utils import cint
 from frappe.core.api.file import get_max_file_size
 
 from dinext_dms import constants as c
-from dinext_dms.access import require_document, require_revision, target_company, visible_primary_context
+from dinext_dms.access import require_document, require_revision, revision_allowed, target_company, visible_primary_context
 from dinext_dms.identity import canonical_json, fingerprint, operation_key
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.preview_handlers import BUILTIN_EXTENSIONS, handler_for
@@ -274,14 +274,21 @@ def ingest(
         }
     )
     from dinext_dms.checklists import carry_forward
+    from dinext_dms.revision_tags import carry_manual, migrate_document_tags
+    from dinext_dms.tagging import enqueue_revision_tags
 
     source = existing_original or (predecessor.name if predecessor else None)
+    source_record = None
     if source:
         source_record = frappe.get_doc(c.REVISION, source) if isinstance(source, str) else source
         if source_record.document == parent.name:
             carry_forward(revision, source_record)
     with allow_revision_write():
         revision.insert(ignore_permissions=True)
+    if source_record and source_record.document == parent.name and revision_allowed(source_record, actor, parent=parent):
+        carry_manual(revision.name, source_record.name)
+    elif not predecessor:
+        migrate_document_tags(parent.name)
     frappe.db.set_value(c.DOCUMENT, parent.name, c.WORKING, revision.name)
     if requests[c.REVIEW_REQUESTED]:
         # The engine prepares the first round once the revision is the working edition.
@@ -289,4 +296,5 @@ def ingest(
         with allow_revision_write(mode="draft"):
             revision.save(ignore_permissions=True)
     enqueue_processing(parent.name, version.name)
+    enqueue_revision_tags(parent.name, revision=revision.name)
     return revision
