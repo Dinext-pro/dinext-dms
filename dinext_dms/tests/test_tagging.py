@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, getdate
+from frappe.utils import CallbackManager, add_days, getdate
 
 from dinext_dms import constants as c, rag_config, revision_tags, tagging
 from dinext_dms.console import edit_document, get_revision_fields, update_tags
@@ -167,21 +167,25 @@ class TestAutomaticTags(FrappeTestCase):
         self.assertEqual(row, (1, 0))
 
     def test_rule_changes_schedule_the_scan_after_commit(self):
-        with patch.object(frappe.db.after_commit, "add") as deferred, patch.object(tagging, "_queue_scan") as scan:
+        deferred = CallbackManager()
+        with patch.object(frappe.db, "after_commit", deferred), patch.object(tagging, "_queue_scan") as scan:
             tag = self.tag("New rule", "Exact match", self.run_id)
-            self.assertIn(scan, [call.args[0] for call in deferred.call_args_list])
             scan.assert_not_called()
+            deferred.run()
+            scan.assert_called_once_with()
 
-            deferred.reset_mock()
+            scan.reset_mock()
             rule = frappe.get_doc("Document Tag", tag)
             rule.color = "#3856a0"
             rule.save()
-            self.assertNotIn(scan, [call.args[0] for call in deferred.call_args_list])
+            deferred.run()
+            scan.assert_not_called()
 
             rule.match_pattern = "New pattern " + self.run_id
             rule.save()
-            self.assertIn(scan, [call.args[0] for call in deferred.call_args_list])
             scan.assert_not_called()
+            deferred.run()
+            scan.assert_called_once_with()
 
     def test_manual_tags_migrate_to_all_revisions_and_are_inherited_once(self):
         from document_management.frappe_document_management.utils.document_provider import provider_write
