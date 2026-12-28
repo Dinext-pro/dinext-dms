@@ -16,7 +16,7 @@ function editTag(tag) {
 }
 
 describe("Tags on managed Documents", () => {
-	it("adds and removes a shared tag while filtering and opening another revision", () => {
+	it("edits and filters the selected revision independently", () => {
 		const { document } = Cypress.env("dmsSearchToolbar");
 		const { pdf, text, effective, tags: [tag] } = Cypress.env("dmsGridThumbnails");
 		const { working } = Cypress.env("dmsSidebarHeader");
@@ -43,9 +43,41 @@ describe("Tags on managed Documents", () => {
 		cy.contains(".paperless-card", pdf).click();
 		cy.get(picker).should("have.value", effective).select(working).should("have.value", working);
 		cy.get(details).click();
+		cy.get(tagPanel).should("not.contain.text", tag);
+		editTag(tag);
 		cy.get(tagPanel).should("contain.text", tag);
 		editTag(tag);
 		cy.get(picker).should("have.value", working);
+		cy.get(tagPanel).should("not.contain.text", tag);
+		cy.get(picker).select(effective).should("have.value", effective);
+		cy.get(tagPanel).should("contain.text", tag);
+		editTag(tag);
+		cy.get(picker).should("have.value", effective);
 		cy.get(".paperless-grid").should("contain.text", text).and("not.contain.text", pdf);
 	});
+
+	it("shows a tag produced from the configured text rule before publication", () => {
+		const { document, revision, tag } = Cypress.env("dmsDraftTagging");
+		loginDeskSession("Administrator");
+		visitDesk(docLink(document, revision));
+		cy.get(picker).should("have.value", revision).find("option:selected").should("contain.text", "Draft");
+		cy.get(details).click();
+		cy.get(tagPanel).should("contain.text", tag);
+	});
+
+	it("keeps a draft tag out of the reader's filtered catalog", () => {
+		const { document, revision, effective, tag } = Cypress.env("dmsDraftTagging");
+		loginDeskSession("dms-reader@example.test");
+		cy.request({ url: "/api/method/dinext_dms.console.open_document", qs: { document, revision, sidebar: 1 },
+			failOnStatusCode: false }).its("status").should("be.within", 400, 499);
+		cy.request({ url: "/api/method/dinext_dms.console.list_documents",
+			qs: { filters: JSON.stringify({ tags: [tag], scope: "catalog" }) } })
+			.its("body.message.items").should("be.empty");
+		visitDesk(docLink(document, effective));
+		cy.get(picker).should("have.value", effective);
+	});
 });
+
+function docLink(document, revision) {
+	return consolePath + "?" + new URLSearchParams({ document, revision });
+}

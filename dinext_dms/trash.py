@@ -8,9 +8,9 @@ from frappe.model.delete_doc import get_dynamic_linked_docs, get_linked_docs
 from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, now_datetime
 
-from dinext_dms import constants as c
+from dinext_dms import constants as c, revision_tags
 from dinext_dms.access import document_allowed, require_document
-from dinext_dms.catalog import matches_tags, related_constraints, revision_view
+from dinext_dms.catalog import related_constraints, revision_view
 from dinext_dms.console_models import TrashCatalogFormInput, TrashCatalogResponse, TrashedDocument, TrashedRevision
 from dinext_dms.console_settings import page_size
 from dinext_dms.file_markers import refresh_registered_sources
@@ -103,7 +103,8 @@ def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
             parent = frappe.get_doc(c.DOCUMENT, name)
             if not document_allowed(parent, user, "edit", allow_deleted=True):
                 continue
-            if not matches_tags(parent, tags):
+            revision = parent.get(c.EFFECTIVE) or parent.get(c.WORKING)
+            if not revision_tags.matches(revision, tags):
                 continue
             if needle and needle not in f"{parent.title} {parent.name}".casefold():
                 continue
@@ -112,7 +113,6 @@ def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
                 continue
             if len(items) == size:
                 return {"items": items, "next": start + len(items), "page_size": size}
-            revision = parent.get(c.EFFECTIVE) or parent.get(c.WORKING)
             item = revision_view(frappe.get_doc(c.REVISION, revision)) if revision else {
                 "name": name, "title": parent.title, "document": name,
             }
@@ -142,8 +142,11 @@ def move_to_trash(document: str):
 
 @frappe.whitelist(methods=["POST"])
 def restore(document: str):
+    from dinext_dms.tagging import enqueue_revision_tags
+
     parent = _locked(document, deleted=True)
     frappe.db.set_value(c.DOCUMENT, document, {"is_deleted": 0, "deleted_at": None, "deleted_by": None})
+    enqueue_revision_tags(document)
     if revision := parent.get(c.EFFECTIVE):
         _enqueue_index_update(revision)
 
@@ -181,6 +184,9 @@ def _referenced(parent, revisions, versions, contexts):
     targets.update((c.REVISION, row.name) for row in revisions)
     targets.update((c.VERSION, row.name) for row in versions)
     removed = targets | {("Workflow Document Context", name) for name in contexts}
+    removed.update((c.REVISION_TAG, name) for name in frappe.get_all(
+        c.REVISION_TAG, filters={"revision": ("in", [row.name for row in revisions])}, pluck="name",
+    ))
     for doctype, name in targets:
         if any(frappe.db.exists(reference, filters) for reference, filters in (
             ("File", {"attached_to_doctype": doctype, "attached_to_name": name}),
@@ -216,6 +222,7 @@ def purge(document: str):
     if contexts:
         frappe.db.delete("Workflow Document Context", {"name": ("in", contexts)})
     frappe.db.delete(c.TAG_LINK, {"parent": document, "parenttype": c.DOCUMENT, "parentfield": c.TAGS_FIELD})
+    frappe.db.delete(c.REVISION_TAG, {"revision": ("in", [row.name for row in revisions])})
     frappe.db.delete(c.VERSION, version_filters(document))
     frappe.db.delete(c.REVISION, {"document": document})
     frappe.db.delete(c.DOCUMENT, {"name": document, c.OWNER_FIELD: c.PROVIDER})

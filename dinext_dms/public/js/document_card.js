@@ -592,6 +592,7 @@
 			add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail.tags, async (selected, assigned) => {
 				await consoleRequest("update_tags", {
 					document: detail.name,
+					revision: revision.name,
 					add: JSON.stringify([...selected].filter(tag => !assigned.has(tag))),
 					remove: JSON.stringify([...assigned].filter(tag => !selected.has(tag))),
 				}, "POST");

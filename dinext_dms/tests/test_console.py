@@ -559,7 +559,7 @@ class TestConsole(FrappeTestCase):
             [second.document],
         )
 
-    def test_managed_and_autonomous_tags_use_the_native_table(self):
+    def test_managed_and_standalone_cards_use_the_same_tag_dictionary(self):
         from document_management.frappe_document_management.page.document_management_console import (
             document_management_console as native,
         )
@@ -576,8 +576,8 @@ class TestConsole(FrappeTestCase):
         self.assertCountEqual(frappe.get_all(
             "Document Tag Link", filters={"tag": tag, "parenttype": "Document", "parentfield": "tags"},
             pluck="parent",
-        ), [revision.document, standalone.name])
-        self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, revision.document).tags], [tag])
+        ), [standalone.name])
+        self.assertTrue(frappe.db.exists(c.REVISION_TAG, {"revision": revision.name, "tag": tag, "manual_tag": 1}))
 
         frappe.set_user(READER)
         self.assertEqual(
@@ -588,9 +588,28 @@ class TestConsole(FrappeTestCase):
 
         frappe.set_user(AUTHOR)
         console.update_tags(revision.document, remove=[tag])
-        self.assertFalse(frappe.get_doc(c.DOCUMENT, revision.document).tags)
+        self.assertFalse(frappe.db.exists(c.REVISION_TAG, {"revision": revision.name, "tag": tag}))
         self.assertEqual(console.get_document(revision.document)["effective"]["name"], revision.name)
         self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, standalone.name).tags], [tag])
+
+    def test_draft_tags_only_match_the_readable_draft(self):
+        effective = self.make_document()
+        tag = self.make_tag()
+        working = ingest(title="Draft with its own tags", filename="draft.txt", content=b"Revised content",
+                         document=effective.document, operation_id=frappe.generate_hash(length=20))
+        console.update_tags(effective.document, revision=working.name, add=[tag])
+        self.assertEqual(console.open_document(effective.document, revision=effective.name)["tags"], [])
+        self.assertEqual([row.name for row in console.open_document(effective.document, revision=working.name)["tags"]], [tag])
+        self.assertEqual([row["name"] for row in console.list_documents({"tags": [tag], "scope": "working"})["items"]],
+                         [working.name])
+        other = self.make_document()
+        with self.assertRaises(frappe.PermissionError):
+            console.update_tags(other.document, revision=working.name, remove=[tag])
+        frappe.set_user(READER)
+        self.assertEqual(console.list_documents({"tags": [tag]})["items"], [])
+        self.assertEqual(console.list_documents({"tags": [tag], "scope": "working"})["items"], [])
+        with self.assertRaises(frappe.DoesNotExistError):
+            console.open_document(effective.document, revision=working.name)
 
     def test_managed_tag_links_are_protected_from_direct_api_access(self):
         from document_management.frappe_document_management.utils.document_provider import provider_write

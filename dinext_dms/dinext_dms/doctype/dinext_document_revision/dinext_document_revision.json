@@ -37,6 +37,8 @@
   "revision_storage_section",
   "document",
   "source_version_id",
+  "tagging_checkpoint",
+  "tagging_state",
   "original_file",
   "original_sha256",
   "metadata_snapshot",
@@ -52,6 +54,22 @@
   "dinext_checklist_snapshot"
  ],
  "fields": [
+  {
+   "fieldname": "tagging_checkpoint",
+   "label": "Tagging Checkpoint",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "tagging_state",
+   "label": "Automatic Tagging State",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
   {
    "fieldname": "title",
    "label": "Title",

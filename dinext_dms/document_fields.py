@@ -11,7 +11,7 @@ from frappe.model.base_document import BaseDocument
 from frappe.model.naming import set_new_name
 from frappe.utils import cint, strip_html
 
-from dinext_dms import authors, constants as c
+from dinext_dms import authors, constants as c, revision_tags
 from dinext_dms.access import (
     document_allowed, document_role_permission, require_document, require_revision, visible_primary_context,
 )
@@ -376,6 +376,7 @@ def _revision_values(parent, revision, base):
     from dinext_dms.storage import version_content
 
     version = version_content(parent.name, revision.source_version_id)
+    tags = revision_tags.tag_options(revision_tags.assignments((revision.name,))[revision.name])
     return {
         **base, **revision_fields(revision),
         "title": revision.title,
@@ -386,7 +387,7 @@ def _revision_values(parent, revision, base):
         "party_name": parent.get(c.TARGET_NAME),
         "ocr_status": version["ocr_status"],
         "ocr_content": revision_text(revision, version["text"]),
-        "tags": [{"tag": row.tag} for row in parent.get(c.TAGS_FIELD) or ()],
+        "tags": [{"tag": row.name} for row in tags],
     }
 
 
@@ -872,6 +873,10 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
             else:
                 with allow_revision_write(mode="draft"):
                     revision.save(ignore_permissions=True)
+            if "ocr_content" in revised:
+                from dinext_dms.tagging import enqueue_revision_tags
+
+                enqueue_revision_tags(parent.name, revision=revision.name)
             if "folder" in revised and not parent.get(c.EFFECTIVE):
                 parent.folder = revision.folder
                 frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
