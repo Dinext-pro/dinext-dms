@@ -11,7 +11,7 @@ from frappe.model.base_document import BaseDocument
 from frappe.model.naming import set_new_name
 from frappe.utils import cint, strip_html
 
-from dinext_dms import authors, constants as c
+from dinext_dms import authors, constants as c, revision_tags
 from dinext_dms.access import (
     document_allowed, document_role_permission, require_document, require_revision, visible_primary_context,
 )
@@ -386,7 +386,6 @@ def _revision_values(parent, revision, base):
         "party_name": parent.get(c.TARGET_NAME),
         "ocr_status": version["ocr_status"],
         "ocr_content": revision_text(revision, version["text"]),
-        "tags": [{"tag": row.tag} for row in parent.get(c.TAGS_FIELD) or ()],
     }
 
 
@@ -475,6 +474,8 @@ def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldPr
     values = _revision_values(parent, revision, {
         key: parent.get(key) for key in SHARED_FIELDS | READ_ONLY if key in fields
     })
+    tags = revision_tags.tag_options(revision_tags.assignments((revision.name,))[revision.name])
+    values["tags"] = [{"tag": row.name} for row in tags]
     if c.REVISION_AUTHOR in fields:
         values[c.REVISION_AUTHOR] = authors.label(authors.profile(revision.owner))
     context = visible_primary_context(parent, user) or {}
@@ -486,6 +487,7 @@ def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldPr
     return {
         **result,
         "provider": c.PROVIDER,
+        "tags": tags,
         "new_revision_fields": (
             [key for key in editable if key not in SHARED_FIELDS | current_fields]
             if _can_start_working_revision(parent, revision) else []
@@ -872,6 +874,10 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
             else:
                 with allow_revision_write(mode="draft"):
                     revision.save(ignore_permissions=True)
+            if "ocr_content" in revised:
+                from dinext_dms.tagging import enqueue_revision_tags
+
+                enqueue_revision_tags(parent.name, revision=revision.name)
             if "folder" in revised and not parent.get(c.EFFECTIVE):
                 parent.folder = revision.folder
                 frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)

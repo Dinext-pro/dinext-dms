@@ -6,7 +6,7 @@ from typing import Literal
 from typing_extensions import NotRequired, TypedDict
 
 from dinext_dms.models import (
-    DeskAttachmentPreview, DocumentRevisionFormInput, RevisionActionResponse, RevisionFieldsResponse,
+    DeskAttachmentPreview, DocumentRevisionFormInput, DocumentTagResponse, RevisionActionResponse, RevisionFieldsResponse,
     RevisionSummary, TargetRecord,
 )
 
@@ -59,13 +59,6 @@ class ConsoleCatalogFormInput(ConsolePageFormInput, total=False):
 
 class CategoryOption(TypedDict):
     name: str
-    can_edit: NotRequired[bool]
-
-
-class DocumentTagResponse(TypedDict):
-    name: str
-    color: str | None
-    is_active: int
     can_edit: NotRequired[bool]
 
 

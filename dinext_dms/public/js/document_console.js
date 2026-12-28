@@ -481,6 +481,26 @@
 		dialog.$wrapper.one("hide.bs.modal", () => observer.disconnect());
 	}
 
+	async function openChecklistDialog(open) {
+		const style = document.body.style;
+		const previous = ["overflow-x", "overflow-y"].map(property => ({
+			property,
+			value: style.getPropertyValue(property),
+			priority: style.getPropertyPriority(property),
+		}));
+		const dialog = await open();
+		if (!dialog) return;
+
+		dialog.$wrapper.one("hidden.bs.modal", () => {
+			// Frappe writes overflow:auto on close, which can make the Desk body scroll.
+			if (style.overflow !== "auto" || document.querySelector(".modal.show")) return;
+			for (const { property, value, priority } of previous) {
+				style.setProperty(property, value, priority);
+			}
+		});
+		return dialog;
+	}
+
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
 		sort_by, total_documents, manage_share_links,
 		open_native_upload, load_text_preview }) {
@@ -913,12 +933,15 @@
 			cardFields.value = null;
 			detailError.value = "";
 			revision.value = name;
-			showCard(present(item, detail.value));
+			showCard(present(item, { ...detail.value, tags: [] }));
 			void loadRevisionActions(item, selection);
 			void loadRevisionComments(item, selection);
 			try {
 				const fields = await readCard("get_revision_fields", { document: item.document, revision: name }, selection);
-				if (selection === detailRequest) cardFields.value = fields;
+				if (selection === detailRequest) {
+					cardFields.value = fields;
+					selected_doc.value.tags = fields.tags || [];
+				}
 			} catch {
 				if (selection === detailRequest) detailError.value = __("Document fields could not be loaded.");
 			}
@@ -928,15 +951,65 @@
 			? standalone.value.versions.map(item => ({ name: item.name, label: __("Version {0}", [item.version_number]) }))
 			: (detail.value?.history || []).map(item => ({ name: item.name, label: revisionLabel(item) })));
 
-		function showEdit({ addChecklist = false } = {}) {
+		function showEdit({ preparedChecklist } = {}) {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
-				workingRevision: detail.value?.working?.name, addChecklist,
+				workingRevision: detail.value?.working?.name, preparedChecklist,
 			};
+		}
+
+		async function openChecklistNameDialog() {
+			const payload = cardFields.value;
+			const checklists = payload?.checklists;
+			if (!checklists?.summary.can_add || editSession.value) return;
+
+			const signal = detailRequest.signal;
+			const page = $("#page-document-management-console");
+			let dialog, preparedChecklist;
+			let cancelled = false;
+			const isCurrent = () => !cancelled && payload === cardFields.value && !editSession.value;
+
+			function cancel() {
+				cancelled = true;
+				dialog?.hide();
+			}
+			function onPageHide(event) {
+				if (event.target === event.currentTarget) cancel();
+			}
+
+			page.on("hide", onPageHide);
+			signal.addEventListener("abort", cancel, { once: true });
+			try {
+				await layoutAPI.metadata(payload);
+				if (!isCurrent()) return;
+
+				const { target, lists } = checklists;
+				dialog = await openChecklistDialog(() => window.dinext.checklists.addDialog(
+					target, lists.map(list => list.title), result => { preparedChecklist = result; },
+				));
+				if (!isCurrent()) {
+					dialog.hide();
+					return;
+				}
+				if (!dialog.display) return;
+
+				const confirmedChecklist = await new Promise(resolve => {
+					dialog.$wrapper.one("hidden.bs.modal", () => resolve(preparedChecklist));
+				});
+				if (confirmedChecklist && isCurrent()) showEdit({ preparedChecklist: confirmedChecklist });
+			} finally {
+				dialog?.$wrapper.remove();
+				page.off("hide", onPageHide);
+				signal.removeEventListener("abort", cancel);
+			}
+		}
+
+		function addChecklistToEdit() {
+			return openChecklistDialog(() => cardLayout.value?.addChecklist());
 		}
 
 		function endEdit() {
@@ -1207,7 +1280,11 @@
 		}
 
 		const sidebarDetails = computed(() => {
-			if (detail.value) return detail.value;
+			if (detail.value) return {
+				...detail.value,
+				tags: cardFields.value?.tags || [],
+				can_edit_tags: Boolean(cardFields.value && detail.value.can_edit_tags),
+			};
 			if (standalone.value && cardFields.value) return card.standaloneDetails(settings.value, cardFields.value);
 			return null;
 		});
@@ -1216,13 +1293,13 @@
 		const availableActions = computed(() => {
 			const actions = standalone.value && sidebarDetails.value
 				? card.standaloneActions(settings.value, standalone.value.standalone, cardFields.value, sidebarDetails.value, afterSave)
-				: card.documentActions(settings.value, detail.value,
+				: card.documentActions(settings.value, sidebarDetails.value,
 					currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
 			if (cardFields.value?.checklists?.summary.can_add) {
 				const tagsIndex = actions.findIndex(action => action.key === "edit-tags");
 				actions.splice(tagsIndex + 1, 0, {
 					key: "add-checklist", label: __("Add Checklist"), icon: "fa-plus-square-o",
-					run: () => showEdit({ addChecklist: true }),
+					run: openChecklistNameDialog,
 				});
 			}
 			if (layoutAPI.canInlineEdit(cardFields.value)) {
@@ -2005,14 +2082,11 @@
 								} : undefined;
 								mounted = layoutAPI.mount(host, meta, payload, {
 									editing: Boolean(session), withPreview: true, active: activeTab.value, onTab: setActiveTab,
+									preparedChecklist: session?.preparedChecklist,
 									versions: versionItems.value, openVersion: selectRevision, onChanges,
 								});
 								cardLayout.value = mounted;
 								detailsHost.value = mounted.detailsHost;
-								if (session?.addChecklist) {
-									session.addChecklist = false;
-									mounted.addChecklist();
-								}
 							} catch {
 								if (current === building) detailError.value = __("Document fields could not be loaded.");
 							}
@@ -2074,7 +2148,7 @@
 						<button v-if="editSession.payload.checklists?.summary.can_add" type="button"
 							class="btn btn-default dms-icon-btn" data-action="add-checklist"
 							:title="__('Add Checklist')" :aria-label="__('Add Checklist')"
-							:disabled="savingEdit || editBlocked || !cardLayout" @click="cardLayout.addChecklist()">
+							:disabled="savingEdit || editBlocked || !cardLayout" @click="addChecklistToEdit()">
 							<i class="fa fa-plus-square-o" aria-hidden="true"></i>
 						</button>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
@@ -2083,7 +2157,7 @@
 							:disabled="savingEdit || editBlocked || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
 					</div>
 					<template v-else>${card.actionTemplate}</template>
-				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, cancelEdit,
+				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, addChecklistToEdit, saveEdits, cancelEdit,
 					currentRevision, discardActions, workflowActions, utilityActions, edgeActions, busy, runAction,
 					editFeedback, editBlocked, reloadEditedCard, checkEdit, workflowError, workflowActionsError,
 					retryWorkflowActions, workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),

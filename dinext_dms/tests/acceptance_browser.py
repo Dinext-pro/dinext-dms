@@ -13,12 +13,13 @@ from document_management.frappe_document_management.page.document_management_con
     create_document_from_bytes,
 )
 
-from dinext_dms import approvals, constants as c
+from dinext_dms import constants as c
 from dinext_dms.catalog import unlink
 from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.processing import process_version
 from dinext_dms.revisions import submit_revision
+from dinext_dms.versions import version_filters
 from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
@@ -30,7 +31,7 @@ from dinext_dms.tests.release_browser import close_tracked_sessions, create_sess
 from dinext_dms.tests.test_thumbnails import sample_pdf
 
 
-def seed_layout_fixtures(project):
+def seed_layout_fixtures(project, tag_project):
     token = frappe.generate_hash(length=10)
     # The console also searches the open PDF, so use plain words for the layout fixtures.
     pdf_title = f"DMS Grid PDF {token}"
@@ -62,10 +63,31 @@ def seed_layout_fixtures(project):
         }).insert(ignore_permissions=True)
         tags.append(tag.name)
     update_tags(text.document, add=tags)
+    from dinext_dms import rag_config, tagging
+
+    marker = f"Revision tag sample {token}"
+    auto_tag = frappe.get_doc({
+        "doctype": "Document Tag", "tag_name": f"Draft match {token}",
+        "matching_algorithm": "Exact match", "match_pattern": marker,
+    }).insert(ignore_permissions=True).name
+    with patch("dinext_dms.ingestion.enqueue_processing"):
+        tag_base = ingest(filename="tagging-original.txt", content=f"Initial content {token}".encode(), title=marker,
+                          operation_id=frappe.generate_hash(), **{**source, "primary_name": tag_project})
+        submit_revision(tag_base.name, frappe.generate_hash())
+        tagged = ingest(filename="tagging-draft.txt", content=marker.encode(), title=marker,
+                        operation_id=frappe.generate_hash(), document=tag_base.document)
+    # Keep the fixture transaction intact while supplying OCR for the classification rule.
+    frappe.db.set_value(
+        c.VERSION, version_filters(tagged.document, name=tagged.source_version_id),
+        {"ocr_status": "Completed", "ocr_content": marker},
+    )
+    with patch.object(rag_config, "chat_configured", return_value=False):
+        tagging.tag_revision(tagged.name)
     return {
         "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name, "tags": tags},
         "dmsSearchToolbar": {"document": effective.document, "title": pdf_title},
         "dmsSidebarHeader": {"effective": effective.name, "working": working.name},
+        "dmsDraftTagging": {"document": tagged.document, "revision": tagged.name, "effective": tag_base.name, "tag": auto_tag},
     }
 
 
@@ -283,7 +305,9 @@ def main():
                 raise RuntimeError("Desk setup did not complete on the CI site.")
         run = frappe.generate_hash(length=10)
         project = seed_attachment_project(f"DMS-LOCAL-DEMO Install {run}")
+        tag_project = seed_attachment_project(f"DMS-LOCAL-DEMO Revision Tags {run}")
         frappe.share.add("Project", project, REVIEWER_1, read=1, notify=0)
+        frappe.share.add("Project", tag_project, READER, read=1, notify=0)
         localization_user = frappe.get_doc({
             "doctype": "User",
             "email": f"dms-localization-{run}@example.test",
@@ -308,7 +332,7 @@ def main():
                               primary_doctype="Project", primary_name=project)
             rows[category] = {"document": revision.document, "revision": revision.name, "title": revision.title}
         start_review(rows[CONTROLLED_CATEGORY]["revision"], frappe.generate_hash())
-        layout = seed_layout_fixtures(project)
+        layout = seed_layout_fixtures(project, tag_project)
         frappe.set_user("Administrator")
         checklist_revision = seed_checklist_revision(project) if action == "seed-checklists" else None
         frappe.db.commit()

@@ -1,0 +1,64 @@
+{
+ "doctype": "DocType",
+ "module": "Dinext DMS",
+ "name": "Dinext Document Revision Tag",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "revision",
+  "tag",
+  "manual_tag",
+  "automatic_tag",
+  "matched_signature",
+  "suppressed_signature"
+ ],
+ "fields": [
+  {
+   "fieldname": "revision",
+   "label": "Revision",
+   "fieldtype": "Link",
+   "options": "Dinext Document Revision",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "tag",
+   "label": "Tag",
+   "fieldtype": "Link",
+   "options": "Document Tag",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "manual_tag",
+   "label": "Manual Tag",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "automatic_tag",
+   "label": "Automatic Tag",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "matched_signature",
+   "label": "Tag Match Signature",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "suppressed_signature",
+   "label": "Tag Suppression Signature",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": []
+}

@@ -220,9 +220,20 @@
 	}
 
 	function mount(parent, meta, payload, options = {}) {
-		const { editing = false, withPreview = false, active, onTab, versions = [], openVersion } = options;
+		const {
+			editing = false, withPreview = false, active, onTab, versions = [], openVersion, preparedChecklist,
+		} = options;
 		let onChanges = options.onChanges;
 		let checklistChanges = null;
+		if (preparedChecklist) {
+			const { list, items } = preparedChecklist;
+			const { checklists } = payload;
+			checklistChanges = {
+				lists: [...checklists.lists, list],
+				items: [...checklists.items, ...items],
+			};
+			payload = { ...payload, checklists: { ...checklists, ...checklistChanges } };
+		}
 		let checklistEditor;
 		let changesFrame = null;
 
@@ -377,7 +388,8 @@
 			for (const field of editableFields()) initialValues[field.df.fieldname] = fieldValue(field);
 		}
 		const visibleTabs = layout.tabs.filter(tab => !tab.hidden);
-		let initialTab = visibleTabs.find(tab => tab.df.fieldname === active);
+		const requestedTab = preparedChecklist ? checklistTab : active;
+		let initialTab = visibleTabs.find(tab => tab.df.fieldname === requestedTab);
 		if (editing && withPreview) {
 			const editableTabs = new Set(editableFields().map(field => field.tab));
 			if (payload.checklists?.summary.can_edit) editableTabs.add(layout.tabs.find(tab => tab.df.fieldname === checklistTab));

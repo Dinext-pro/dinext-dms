@@ -15,6 +15,7 @@ REQUIRED_CASE_SUITES = {
     "Folder browsing in the native DMS console": "folder_catalog",
     "Folder and document actions in the native DMS console": "folder_actions",
     "Folder views and delegated access in the native DMS console": "folder_views",
+    "Tags on managed Documents": "native_tags",
     "Document thumbnails in Grid View": "grid_thumbnails",
     "Adaptive Grid View layout": "grid_thumbnails",
     "DMS sidebar width": "sidebar_resize",
