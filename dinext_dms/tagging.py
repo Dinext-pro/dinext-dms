@@ -10,7 +10,7 @@ from document_management.frappe_document_management.utils.document_provider impo
 from dinext_dms import constants as c
 from dinext_dms import rag_config, revision_tags
 from dinext_dms.semantic import _refresh_reads
-from dinext_dms.access import revision_allowed
+from dinext_dms.access import permission_user, revision_allowed
 from dinext_dms.document_fields import can_read_ocr
 from dinext_dms.identity import canonical_json, fingerprint
 from dinext_dms.revisions import revision_fields, revision_text
@@ -21,6 +21,7 @@ _AUTO = "Auto (Machine Learning)"
 _STANDALONE_OCR = "document_management.frappe_document_management.utils.ocr_worker.process_ocr"
 _TAG_BATCH_SIZE = 32
 _SCAN_SIZE = 100
+_SCAN_CURSOR = "dinext-dms:revision-tag-scan"
 _PROMPT = (
     "Classify the document using the provided tags. Use each tag key once and return a boolean. "
     "Set a key to true only when the document clearly belongs to the topic expressed by that tag label. "
@@ -35,9 +36,9 @@ def _enqueue(task, **kwargs):
         frappe.logger("dinext_dms").exception("Could not enqueue document tagging")
 
 
-def _queue_revision(revision, *, retry_model=False):
+def _queue_revision(revision, *, retry_model=False, actor=None):
     suffix = "-model" if retry_model else ""
-    _enqueue(tag_revision, revision=revision, retry_model=retry_model,
+    _enqueue(tag_revision, revision=revision, retry_model=retry_model, actor=actor or frappe.session.user,
              job_id=f"dms-revision-tags-{revision}{suffix}", deduplicate=True)
 
 
@@ -98,14 +99,22 @@ def scan_pending():
     revision = frappe.qb.DocType(c.REVISION)
     document = frappe.qb.DocType(c.DOCUMENT)
     size = min(_SCAN_SIZE, chat.rate_limit) if chat else _SCAN_SIZE
-    pending = (
+    candidates = (
         frappe.qb.from_(revision).join(document).on(revision.document == document.name).select(revision.name)
         .where((document[c.OWNER_FIELD] == c.PROVIDER) & ((document.is_deleted == 0) | document.is_deleted.isnull()))
         .where(revision.tagging_checkpoint.isnull() | (revision.tagging_checkpoint != checkpoint))
-        .orderby(revision.name).limit(size).run(pluck=True)
+        .orderby(revision.name).limit(size)
     )
+    saved = frappe.cache.get_value(_SCAN_CURSOR)
+    pending = candidates.where(revision.name > saved[1]).run(pluck=True) if saved and saved[0] == checkpoint else []
+    if not pending:
+        pending = candidates.run(pluck=True)
     for name in pending:
         _queue_revision(name)
+    if pending:
+        frappe.cache.set_value(_SCAN_CURSOR, (checkpoint, pending[-1]))
+    else:
+        frappe.cache.delete_value(_SCAN_CURSOR)
 
 
 def after_ocr_job(method, kwargs, result=None):
@@ -221,7 +230,13 @@ def _rule_signatures(rules, chat):
     return {tag: fingerprint([rule, connection if rule[0] == _AUTO else None]) for tag, rule in rules.items()}
 
 
-def tag_revision(revision, *, retry_model=False):
+def tag_revision(revision, *, retry_model=False, actor=None):
+    # Frappe can reinitialize the user while retrying a background job.
+    with permission_user(actor or frappe.session.user):
+        return _tag_revision(revision, retry_model=retry_model)
+
+
+def _tag_revision(revision, *, retry_model):
     try:
         record = frappe.get_doc(c.REVISION, revision)
         document = record.document
@@ -268,7 +283,7 @@ def tag_revision(revision, *, retry_model=False):
             if retry_model and isinstance(model_error, RuntimeError):
                 raise frappe.RetryBackgroundJobError from None
             if isinstance(model_error, RuntimeError):
-                frappe.db.after_commit.add(partial(_queue_revision, revision, retry_model=True))
+                frappe.db.after_commit.add(partial(_queue_revision, revision, retry_model=True, actor=frappe.session.user))
         evaluations = {tag: (fingerprint([basis, signatures[tag]]), matched) for tag, matched in confirmed.items()}
         revision_tags.apply_automatic(revision, evaluations, rules.keys())
         completed.update({tag: signatures[tag] for tag in confirmed})

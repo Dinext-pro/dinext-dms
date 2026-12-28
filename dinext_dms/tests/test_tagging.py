@@ -129,7 +129,7 @@ class TestAutomaticTags(FrappeTestCase):
 
     def test_scheduled_revision_and_manual_ocr_correction(self):
         scheduled = self.submit(self.draft(
-            "Scheduled " + self.run_id, field_values={c.EFFECTIVE_DATE: add_days(getdate(), 2)},
+            "Scheduled " + self.run_id, field_values={c.EFFECTIVE_DATE: str(add_days(getdate(), 2))},
         ))
         tag = self.tag("Correction", "Exact match", self.run_id)
         self.assertEqual(scheduled.reload().publication_status, c.AWAITING_EFFECTIVE_DATE)
@@ -165,6 +165,23 @@ class TestAutomaticTags(FrappeTestCase):
         self.assertIn(tag, self.assigned(record))
         row = frappe.db.get_value(c.REVISION_TAG, {"revision": record.name, "tag": tag}, ["manual_tag", "automatic_tag"])
         self.assertEqual(row, (1, 0))
+
+    def test_rule_changes_schedule_the_scan_after_commit(self):
+        with patch.object(frappe.db.after_commit, "add") as deferred, patch.object(tagging, "_queue_scan") as scan:
+            tag = self.tag("New rule", "Exact match", self.run_id)
+            self.assertIn(scan, [call.args[0] for call in deferred.call_args_list])
+            scan.assert_not_called()
+
+            deferred.reset_mock()
+            rule = frappe.get_doc("Document Tag", tag)
+            rule.color = "#3856a0"
+            rule.save()
+            self.assertNotIn(scan, [call.args[0] for call in deferred.call_args_list])
+
+            rule.match_pattern = "New pattern " + self.run_id
+            rule.save()
+            self.assertIn(scan, [call.args[0] for call in deferred.call_args_list])
+            scan.assert_not_called()
 
     def test_manual_tags_migrate_to_all_revisions_and_are_inherited_once(self):
         from document_management.frappe_document_management.utils.document_provider import provider_write
@@ -260,6 +277,7 @@ class TestAutomaticTags(FrappeTestCase):
         self.invoices = self.tag("Invoice", "Auto (Machine Learning)")
         record = self.submit(self.draft("Synthetic payment " + self.run_id))
         frappe.get_doc(c.DOCUMENT, record.document).db_set("only_me", 1)
+        self.assertFalse(tagging.tag_revision(record.name, actor=RESTRICTED))
         frappe.set_user(RESTRICTED)
         self.assertFalse(tagging.tag_revision(record.name))
         self.complete.assert_not_called()
