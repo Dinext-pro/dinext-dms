@@ -588,7 +588,7 @@
 		const result = [];
 		const add = (key, label, icon, run) => result.push({ key, label, icon, run });
 		if (detail.can_revise) add("new-revision", __("New Revision"), "fa-upload", () => uploadRevision(settings, detail, afterSave));
-		if (detail.can_edit_tags) {
+		if (detail.can_edit_tags && settings.tags) {
 			add("edit-tags", __("Edit Tags"), "fa-tags", () => editTags(settings, detail.tags, async (selected, assigned) => {
 				await consoleRequest("update_tags", {
 					document: detail.name,
