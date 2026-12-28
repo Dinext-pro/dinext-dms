@@ -928,15 +928,60 @@
 			? standalone.value.versions.map(item => ({ name: item.name, label: __("Version {0}", [item.version_number]) }))
 			: (detail.value?.history || []).map(item => ({ name: item.name, label: revisionLabel(item) })));
 
-		function showEdit({ addChecklist = false } = {}) {
+		function showEdit({ preparedChecklist } = {}) {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
-				workingRevision: detail.value?.working?.name, addChecklist,
+				workingRevision: detail.value?.working?.name, preparedChecklist,
 			};
+		}
+
+		async function openChecklistNameDialog() {
+			const payload = cardFields.value;
+			const checklists = payload?.checklists;
+			if (!checklists?.summary.can_add || editSession.value) return;
+
+			const signal = detailRequest.signal;
+			const page = $("#page-document-management-console");
+			let dialog, preparedChecklist;
+			let cancelled = false;
+			const isCurrent = () => !cancelled && payload === cardFields.value && !editSession.value;
+
+			function cancel() {
+				cancelled = true;
+				dialog?.hide();
+			}
+			function onPageHide(event) {
+				if (event.target === event.currentTarget) cancel();
+			}
+
+			page.on("hide", onPageHide);
+			signal.addEventListener("abort", cancel, { once: true });
+			try {
+				await layoutAPI.metadata(payload);
+				if (!isCurrent()) return;
+
+				const { target, lists } = checklists;
+				dialog = await window.dinext.checklists.addDialog(target, lists.map(list => list.title),
+					result => { preparedChecklist = result; });
+				if (!isCurrent()) {
+					dialog.hide();
+					return;
+				}
+				if (!dialog.display) return;
+
+				const confirmedChecklist = await new Promise(resolve => {
+					dialog.$wrapper.one("hidden.bs.modal", () => resolve(preparedChecklist));
+				});
+				if (confirmedChecklist && isCurrent()) showEdit({ preparedChecklist: confirmedChecklist });
+			} finally {
+				dialog?.$wrapper.remove();
+				page.off("hide", onPageHide);
+				signal.removeEventListener("abort", cancel);
+			}
 		}
 
 		function endEdit() {
@@ -1222,7 +1267,7 @@
 				const tagsIndex = actions.findIndex(action => action.key === "edit-tags");
 				actions.splice(tagsIndex + 1, 0, {
 					key: "add-checklist", label: __("Add Checklist"), icon: "fa-plus-square-o",
-					run: () => showEdit({ addChecklist: true }),
+					run: openChecklistNameDialog,
 				});
 			}
 			if (layoutAPI.canInlineEdit(cardFields.value)) {
@@ -2005,14 +2050,11 @@
 								} : undefined;
 								mounted = layoutAPI.mount(host, meta, payload, {
 									editing: Boolean(session), withPreview: true, active: activeTab.value, onTab: setActiveTab,
+									preparedChecklist: session?.preparedChecklist,
 									versions: versionItems.value, openVersion: selectRevision, onChanges,
 								});
 								cardLayout.value = mounted;
 								detailsHost.value = mounted.detailsHost;
-								if (session?.addChecklist) {
-									session.addChecklist = false;
-									mounted.addChecklist();
-								}
 							} catch {
 								if (current === building) detailError.value = __("Document fields could not be loaded.");
 							}

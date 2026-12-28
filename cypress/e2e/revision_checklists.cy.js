@@ -1,6 +1,9 @@
 import { login, readyDeskDialog, visitDesk } from '../support/desk'
 
 const sidebar = '.managed-sidebar:visible'
+const sidebarBody = `${sidebar} > .sidebar-body`
+const previewTab = `${sidebar} [data-fieldname="dms_preview"][role="tab"]`
+const nameDialog = '.modal.show:visible:has(input[data-fieldname="title"])'
 const edit = `${sidebar} button[data-action="edit"]`
 const save = `${sidebar} button[data-action="save-edit"]`
 const cancel = `${sidebar} button[data-action="cancel-edit"]`
@@ -23,11 +26,11 @@ describe("DMS revision checklists", () => {
     expect(fixture, 'isolated revision checklist fixture').to.have.keys('document', 'revision', 'project', 'doctype', 'actor')
   })
 
-  const open = ({ width = 1440 } = {}) => {
+  const open = ({ width = 1440, height = 1000 } = {}) => {
     login(fixture.actor)
     // The Desk calendar notification is independent of the revision and may be disabled for the fixture user.
     cy.intercept('GET', '**/api/method/frappe.desk.doctype.event.event.get_events*', { message: [] })
-    cy.viewport(width, 1000)
+    cy.viewport(width, height)
     const query = new URLSearchParams({ document: fixture.document, revision: fixture.revision, _lang: 'en' })
     visitDesk('/app/document-management-console?' + query)
     cy.get(sidebar).should('be.visible')
@@ -57,6 +60,46 @@ describe("DMS revision checklists", () => {
     cy.get(editor).find('input[type="checkbox"]').each(input => expect(input).to.be.disabled)
   })
 
+  it("keeps the card scroll position while naming and dismissing a checklist", () => {
+    open({ height: 900 })
+    cy.contains(sidebarBody + ' .text-preview-pre', 'Synthetic checklist acceptance').should('be.visible')
+
+    const measure = ({ scrollHeight, clientHeight, scrollTop }) => ({
+      overflow: scrollHeight - clientHeight,
+      scrollTop,
+    })
+    let beforeCard, beforePage
+    cy.get(sidebarBody).then(([element]) => { beforeCard = measure(element) })
+    cy.document().then(document => { beforePage = measure(document.scrollingElement) })
+
+    function checkView() {
+      cy.get(sidebarBody).should(([element]) => {
+        const actual = measure(element)
+        expect(actual.overflow, 'card vertical overflow').to.be.closeTo(beforeCard.overflow, 1)
+        expect(actual.scrollTop, 'card scroll position').to.eq(beforeCard.scrollTop)
+      })
+      cy.document().should(document => {
+        const actual = measure(document.scrollingElement)
+        expect(actual.overflow, 'page vertical overflow').to.be.closeTo(beforePage.overflow, 1)
+        expect(actual.scrollTop, 'page scroll position').to.eq(beforePage.scrollTop)
+      })
+      cy.get(previewTab).should('have.attr', 'aria-selected', 'true')
+      cy.get(save).should('not.exist')
+    }
+
+    cy.get(add).click()
+    readyDeskDialog(nameDialog).find('input[data-fieldname="title"]').should('be.focused')
+    checkView()
+    cy.get(nameDialog).find('.btn-modal-close').click()
+    cy.get(nameDialog).should('not.exist')
+    checkView()
+
+    cy.get(add).click()
+    readyDeskDialog(nameDialog).find('input[data-fieldname="title"]').type('{esc}')
+    cy.get(nameDialog).should('not.exist')
+    checkView()
+  })
+
   it("adds a list from the lower toolbar immediately after Edit Tags", () => {
     open()
     cy.get(add).should('have.attr', 'aria-label', 'Add Checklist').prev().should('have.attr', 'data-action', 'edit-tags')
@@ -64,12 +107,14 @@ describe("DMS revision checklists", () => {
     cy.get('.modal:visible input[data-fieldname="title"]').type('Another revision checklist')
     cy.get('.modal:visible .modal-footer .btn-primary').click()
     cy.get('.modal:visible').should('not.exist')
-    cy.get(tab).click()
+    cy.get(tab).should('have.attr', 'aria-selected', 'true')
     cy.contains(editor + ' summary', 'Another revision checklist').should('be.visible')
+    checklist().its('summary.count').should('eq', 1)
     cy.intercept('POST', saveRevision).as('saveRevision')
     cy.get(save).click()
     cy.wait('@saveRevision').its('response.statusCode').should('eq', 200)
     checklist().its('summary.count').should('eq', 2)
+    cy.get('@saveRevision.all').should('have.length', 1)
   })
 
   it("edits checklist cells inline and shows the progress and icons in both themes", () => {
