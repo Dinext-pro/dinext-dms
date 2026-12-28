@@ -19,6 +19,13 @@ const project = 'input[data-fieldname="custom_dms_qa_checklist_project"]'
 const count = 'input[data-fieldname="custom_dms_qa_checklist_count"]'
 const completed = 'input[data-fieldname="completed"]'
 
+function bodyScrollState({ body, defaultView }) {
+  return {
+    overflowY: defaultView.getComputedStyle(body).overflowY,
+    scrollbarWidth: body.offsetWidth - body.clientWidth,
+  }
+}
+
 describe("DMS revision checklists", () => {
   let fixture
   before(() => {
@@ -60,7 +67,7 @@ describe("DMS revision checklists", () => {
     cy.get(editor).find('input[type="checkbox"]').each(input => expect(input).to.be.disabled)
   })
 
-  it("keeps the card scroll position while naming and dismissing a checklist", () => {
+  it("preserves card and page scrolling when the checklist name dialog closes", () => {
     open({ height: 900 })
     cy.contains(sidebarBody + ' .text-preview-pre', 'Synthetic checklist acceptance').should('be.visible')
 
@@ -68,9 +75,16 @@ describe("DMS revision checklists", () => {
       overflow: scrollHeight - clientHeight,
       scrollTop,
     })
-    let beforeCard, beforePage
+    let beforeCard, beforePage, beforeBody
     cy.get(sidebarBody).then(([element]) => { beforeCard = measure(element) })
-    cy.document().then(document => { beforePage = measure(document.scrollingElement) })
+    cy.document().then(document => {
+      beforePage = measure(document.scrollingElement)
+      beforeBody = bodyScrollState(document)
+    })
+
+    const checkBodyScroll = () => cy.document().should(document => {
+      expect(bodyScrollState(document), 'outer page scrolling after the dialog closes').to.deep.eq(beforeBody)
+    })
 
     function checkView() {
       cy.get(sidebarBody).should(([element]) => {
@@ -92,21 +106,37 @@ describe("DMS revision checklists", () => {
     checkView()
     cy.get(nameDialog).find('.btn-modal-close').click()
     cy.get(nameDialog).should('not.exist')
+    checkBodyScroll()
     checkView()
 
     cy.get(add).click()
     readyDeskDialog(nameDialog).find('input[data-fieldname="title"]').type('{esc}')
     cy.get(nameDialog).should('not.exist')
+    checkBodyScroll()
     checkView()
+
+    editChecklist()
+    cy.get(add).click()
+    readyDeskDialog(nameDialog).find('.btn-modal-close').click()
+    cy.get(nameDialog).should('not.exist')
+    checkBodyScroll()
+    cy.get(tab).should('have.attr', 'aria-selected', 'true')
+    cy.get(save).should('be.visible')
+    cy.get(cancel).click()
   })
 
   it("adds a list from the lower toolbar immediately after Edit Tags", () => {
     open()
     cy.get(add).should('have.attr', 'aria-label', 'Add Checklist').prev().should('have.attr', 'data-action', 'edit-tags')
+    let beforeBody
+    cy.document().then(document => { beforeBody = bodyScrollState(document) })
     cy.get(add).click()
     cy.get('.modal:visible input[data-fieldname="title"]').type('Another revision checklist')
     cy.get('.modal:visible .modal-footer .btn-primary').click()
     cy.get('.modal:visible').should('not.exist')
+    cy.document().should(document => {
+      expect(bodyScrollState(document), 'outer page scrolling after adding a checklist').to.deep.eq(beforeBody)
+    })
     cy.get(tab).should('have.attr', 'aria-selected', 'true')
     cy.contains(editor + ' summary', 'Another revision checklist').should('be.visible')
     checklist().its('summary.count').should('eq', 1)

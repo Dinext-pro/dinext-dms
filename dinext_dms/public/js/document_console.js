@@ -481,6 +481,26 @@
 		dialog.$wrapper.one("hide.bs.modal", () => observer.disconnect());
 	}
 
+	async function openChecklistDialog(open) {
+		const style = document.body.style;
+		const previous = ["overflow-x", "overflow-y"].map(property => ({
+			property,
+			value: style.getPropertyValue(property),
+			priority: style.getPropertyPriority(property),
+		}));
+		const dialog = await open();
+		if (!dialog) return;
+
+		dialog.$wrapper.one("hidden.bs.modal", () => {
+			// Frappe writes overflow:auto on close, which can make the Desk body scroll.
+			if (style.overflow !== "auto" || document.querySelector(".modal.show")) return;
+			for (const { property, value, priority } of previous) {
+				style.setProperty(property, value, priority);
+			}
+		});
+		return dialog;
+	}
+
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
 		sort_by, total_documents, manage_share_links,
 		open_native_upload, load_text_preview }) {
@@ -965,8 +985,9 @@
 				if (!isCurrent()) return;
 
 				const { target, lists } = checklists;
-				dialog = await window.dinext.checklists.addDialog(target, lists.map(list => list.title),
-					result => { preparedChecklist = result; });
+				dialog = await openChecklistDialog(() => window.dinext.checklists.addDialog(
+					target, lists.map(list => list.title), result => { preparedChecklist = result; },
+				));
 				if (!isCurrent()) {
 					dialog.hide();
 					return;
@@ -982,6 +1003,10 @@
 				page.off("hide", onPageHide);
 				signal.removeEventListener("abort", cancel);
 			}
+		}
+
+		function addChecklistToEdit() {
+			return openChecklistDialog(() => cardLayout.value?.addChecklist());
 		}
 
 		function endEdit() {
@@ -2116,7 +2141,7 @@
 						<button v-if="editSession.payload.checklists?.summary.can_add" type="button"
 							class="btn btn-default dms-icon-btn" data-action="add-checklist"
 							:title="__('Add Checklist')" :aria-label="__('Add Checklist')"
-							:disabled="savingEdit || editBlocked || !cardLayout" @click="cardLayout.addChecklist()">
+							:disabled="savingEdit || editBlocked || !cardLayout" @click="addChecklistToEdit()">
 							<i class="fa fa-plus-square-o" aria-hidden="true"></i>
 						</button>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
@@ -2125,7 +2150,7 @@
 							:disabled="savingEdit || editBlocked || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
 					</div>
 					<template v-else>${card.actionTemplate}</template>
-				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, cancelEdit,
+				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, addChecklistToEdit, saveEdits, cancelEdit,
 					currentRevision, discardActions, workflowActions, utilityActions, edgeActions, busy, runAction,
 					editFeedback, editBlocked, reloadEditedCard, checkEdit, workflowError, workflowActionsError,
 					retryWorkflowActions, workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),
