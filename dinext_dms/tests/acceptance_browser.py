@@ -19,6 +19,7 @@ from dinext_dms.console import update_tags
 from dinext_dms.ingestion import ingest
 from dinext_dms.processing import process_version
 from dinext_dms.revisions import submit_revision
+from dinext_dms.versions import version_filters
 from dinext_dms.tests.fixtures import start_review
 from dinext_dms.tests.fixtures import (
     ARCHIVE_CATEGORY, AUTHOR, COMPANY, CONTROLLED_CATEGORY, READER, REVIEWER_1,
@@ -75,8 +76,12 @@ def seed_layout_fixtures(project, tag_project):
         submit_revision(tag_base.name, frappe.generate_hash())
         tagged = ingest(filename="tagging-draft.txt", content=marker.encode(), title=marker,
                         operation_id=frappe.generate_hash(), document=tag_base.document)
-    with patch.object(rag_config, "chat_configured", return_value=False), patch.object(tagging, "_enqueue"):
-        process_version(tagged.document, tagged.source_version_id)
+    # Keep the fixture transaction intact while supplying OCR for the classification rule.
+    frappe.db.set_value(
+        c.VERSION, version_filters(tagged.document, name=tagged.source_version_id),
+        {"ocr_status": "Completed", "ocr_content": marker},
+    )
+    with patch.object(rag_config, "chat_configured", return_value=False):
         tagging.tag_revision(tagged.name)
     return {
         "dmsGridThumbnails": {"pdf": pdf_title, "text": text_title, "effective": effective.name, "tags": tags},

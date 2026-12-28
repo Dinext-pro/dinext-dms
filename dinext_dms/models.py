@@ -222,9 +222,17 @@ class FieldProjection(TypedDict):
     stamp: str | None
 
 
+class DocumentTagResponse(TypedDict):
+    name: str
+    color: str | None
+    is_active: int
+    can_edit: NotRequired[bool]
+
+
 class RevisionFieldProjection(FieldProjection):
     provider: NotRequired[Literal["dinext_dms"]]
     new_revision_fields: NotRequired[list[str]]
+    tags: NotRequired[list[DocumentTagResponse]]
 
 
 class RevisionFieldsResponse(RevisionFieldProjection):

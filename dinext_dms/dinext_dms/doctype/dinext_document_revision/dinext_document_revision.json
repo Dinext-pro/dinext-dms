@@ -58,6 +58,7 @@
    "fieldname": "tagging_checkpoint",
    "label": "Tagging Checkpoint",
    "fieldtype": "Data",
+   "permlevel": 1,
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1
@@ -66,6 +67,7 @@
    "fieldname": "tagging_state",
    "label": "Automatic Tagging State",
    "fieldtype": "Long Text",
+   "permlevel": 1,
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1

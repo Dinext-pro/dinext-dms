@@ -593,6 +593,8 @@ class TestConsole(FrappeTestCase):
         self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, standalone.name).tags], [tag])
 
     def test_draft_tags_only_match_the_readable_draft(self):
+        from frappe import client
+
         tag = self.make_tag()
         effective = self.make_document()
         working = ingest(title="Draft with its own tags", filename="draft.txt", content=b"Revised content",
@@ -600,14 +602,22 @@ class TestConsole(FrappeTestCase):
         console.update_tags(effective.document, revision=working.name, add=[tag])
         self.assertEqual(console.open_document(effective.document, revision=effective.name)["tags"], [])
         self.assertEqual([row.name for row in console.open_document(effective.document, revision=working.name)["tags"]], [tag])
+        self.assertEqual([row.name for row in console.get_revision_fields(effective.document, working.name)["tags"]], [tag])
         self.assertEqual([row["name"] for row in console.list_documents({"tags": [tag], "scope": "working"})["items"]],
                          [working.name])
         other = self.make_document()
         with self.assertRaises(frappe.PermissionError):
             console.update_tags(other.document, revision=working.name, remove=[tag])
+        frappe.db.set_value(c.REVISION, effective.name, {
+            "tagging_checkpoint": "synthetic-checkpoint", "tagging_state": "{}",
+        }, update_modified=False)
         frappe.set_user(READER)
         self.assertEqual(console.list_documents({"tags": [tag]})["items"], [])
         self.assertEqual(console.list_documents({"tags": [tag], "scope": "working"})["items"], [])
+        raw_revision = client.get(c.REVISION, name=effective.name)
+        self.assertEqual(raw_revision["name"], effective.name)
+        self.assertIsNone(raw_revision.get("tagging_checkpoint"))
+        self.assertIsNone(raw_revision.get("tagging_state"))
         with self.assertRaises(frappe.DoesNotExistError):
             console.open_document(effective.document, revision=working.name)
 
