@@ -208,12 +208,12 @@ class TestConsole(FrappeTestCase):
             title="DMS unpublished example", filename="draft.txt", content=b"Synthetic draft",
             operation_id=frappe.generate_hash(length=20), company=COMPANY, category=ARCHIVE_CATEGORY,
         )
+        for revision in (effective, draft):
+            console.update_tags(revision.document, add=[tag])
         replacement = ingest(
             document=effective.document, title="DMS working replacement", filename="working.txt",
             content=b"Synthetic replacement", operation_id=frappe.generate_hash(length=20),
         )
-        for revision in (effective, draft):
-            console.update_tags(revision.document, add=[tag])
         frappe.db.set_value(
             c.VERSION, version_filters(draft.document, name=draft.source_version_id),
             "ocr_content", "unpublishedocr",
@@ -593,8 +593,8 @@ class TestConsole(FrappeTestCase):
         self.assertEqual([row.tag for row in frappe.get_doc(c.DOCUMENT, standalone.name).tags], [tag])
 
     def test_draft_tags_only_match_the_readable_draft(self):
-        effective = self.make_document()
         tag = self.make_tag()
+        effective = self.make_document()
         working = ingest(title="Draft with its own tags", filename="draft.txt", content=b"Revised content",
                          document=effective.document, operation_id=frappe.generate_hash(length=20))
         console.update_tags(effective.document, revision=working.name, add=[tag])

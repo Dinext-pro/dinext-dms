@@ -539,10 +539,10 @@ def _document_details(document, *, include_workflow=True, revision=None, preferr
     if include_workflow:
         transitions = catalog.personal_revision_transitions(row["name"] for row in result["history"])
         user_roles = roles(frappe.session.user)
-        for revision in result["history"]:
-            actions = _workflow_actions(transitions.get(revision["name"], []), user_roles)
-            if actions or revision is result["working"]:
-                revision["approval_actions"] = actions
+        for item in result["history"]:
+            actions = _workflow_actions(transitions.get(item["name"], []), user_roles)
+            if actions or item is result["working"]:
+                item["approval_actions"] = actions
     from dinext_dms.sharing import can_share
 
     selected = _selected_revision(result, revision, preferred_revision)
