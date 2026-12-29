@@ -127,7 +127,10 @@ describe("Scoped folder permissions and Desk files", () => {
 			})).its("status").should("eq", 200);
 		});
 		submit();
-		cy.wait("@saveStale").its("response.statusCode").should("be.within", 400, 499);
+		cy.wait("@saveStale").its("response").should(response => {
+			expect(response.statusCode).to.be.within(400, 499);
+			expect(response.body.exc_type).to.equal("TimestampMismatchError");
+		});
 		cy.get(folderDialog).find('[data-fieldname="feedback"][role="alert"]').should("contain.text", "Folder access changed");
 		getFolderAccess(f.second).its("assignments.read_roles").should("deep.equal", [f.view_role]);
 	});
@@ -198,7 +201,7 @@ describe("Scoped folder permissions and Desk files", () => {
 		const host = '[data-fieldname="custom_dinext_category_access"]:visible';
 		cy.get(host).should("contain.text", editorRole);
 		cy.get(host).find("input, button").should("not.exist");
-		cy.get(saveCategory).should("not.be.visible");
+		cy.get("body").find(saveCategory).should("not.exist");
 	});
 
 	it("rejects direct REST reads and writes for the administrator", () => {

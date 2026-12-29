@@ -163,8 +163,10 @@
 				try {
 					await card.cardRequest("dinext_dms.folders.manage_folder", args, { write: true });
 				} catch (error) {
-					feedback.attr("role", "alert").addClass("text-danger")
-						.text(card.failureMessage(error, __("Could not update the folder. Check your access and try again.")));
+					const message = error.responseJSON?.exc_type === "TimestampMismatchError"
+						? __("Folder access changed. Reopen the settings and try again.")
+						: card.failureMessage(error, __("Could not update the folder. Check your access and try again."));
+					feedback.attr("role", "alert").addClass("text-danger").text(message);
 					if ([403, 404].includes(error.status)) await refresh();
 					return false;
 				}
