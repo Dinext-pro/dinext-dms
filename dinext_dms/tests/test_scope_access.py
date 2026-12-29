@@ -113,6 +113,9 @@ class TestScopedAccess(FrappeTestCase):
         self.assertTrue(alias)
         self.assertNotIn(self.folder, alias)
         self.assertEqual(folders.folder_identity(alias), child)
+        settings = folders.get_folder_access(alias)
+        self.assertIsNone(settings["source_label"])
+        self.assertEqual(settings["inherited"], rules())
 
     def test_folder_inheritance_changes_on_next_read(self):
         child = folders.manage_folder("create", parent=self.folder, title="Child")["name"]
@@ -124,6 +127,10 @@ class TestScopedAccess(FrappeTestCase):
         frappe.set_user("Administrator")
         self.set_access(child, rules(full=(c.READER,)))
         self.assertEqual(scope.folder_level(child, AUTHOR), scope.Access.FULL)
+        preview = folders.get_folder_access(child)
+        self.assertFalse(preview["inherit"])
+        self.assertEqual(preview["inherited"], rules(view=(c.READER,)))
+        self.assertEqual(preview["source_label"], frappe.db.get_value("File", self.folder, "file_name"))
         self.set_access(child, rules(), inherit=True)
         self.assertEqual(scope.folder_level(child, AUTHOR), scope.Access.READ)
 

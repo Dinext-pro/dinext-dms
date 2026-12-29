@@ -1,3 +1,4 @@
+import { checkSubjectPickers } from "../support/access_settings";
 import { loginDeskSession, visitDesk } from "../support/desk";
 
 function visitRussianDesk(path) {
@@ -59,20 +60,13 @@ describe("DMS Russian localization", () => {
 		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
 		cy.window().then(win => win.frappe.set_route("Form", "Document Category", category));
 		cy.window().its("cur_frm.doc.name").should("eq", category);
-		cy.contains('[data-fieldname="custom_dinext_category_access"] button', "Настроить доступ к категории")
-			.should("be.visible").click();
-		const modal = ".modal.show:visible";
-		for (const label of [
-			"Роли с правом просмотра", "Подразделения с правом просмотра",
-			"Роли с полным доступом", "Подразделения с полным доступом",
-		]) {
-			cy.contains(modal + " .control-label", label).should("be.visible");
-		}
-		cy.get(modal + " .modal-dialog").should($dialog => {
-			const bounds = $dialog[0].getBoundingClientRect();
-			expect(bounds.left).to.be.at.least(0);
-			expect(bounds.right).to.be.at.most(390);
-		});
+		const section = ".dms-category-permissions:visible";
+		cy.contains(section + " .section-head", "Только просмотр").should("be.visible");
+		cy.contains(section + " .section-head", "Полный доступ").should("be.visible");
+		cy.get(section).find('input[placeholder="Найти роль"]').should("have.length", 2);
+		cy.get(section).find('input[placeholder="Найти подразделение"]').should("have.length", 2);
+		cy.get(".modal.show:visible").should("not.exist");
+		checkSubjectPickers(section);
 	});
 
 	it("uses the action translation and returns Russian validation errors", () => {

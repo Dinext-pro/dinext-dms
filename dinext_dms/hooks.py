@@ -184,7 +184,10 @@ app_include_js = [
     "/assets/dinext_dms/js/document_navigation.js",
     "/assets/dinext_dms/js/desk_attachments.js",
 ]
-app_include_css = ["/assets/dinext_dms/css/desk_attachments.css"]
+app_include_css = [
+    "/assets/dinext_dms/css/desk_attachments.css",
+    "/assets/dinext_dms/css/access_settings.css",
+]
 update_website_context = ["dinext_dms.navigation.update_apps_page_context"]
 dinext_dashboard_target_access = ["dinext_dms.navigation.target_access"]
 

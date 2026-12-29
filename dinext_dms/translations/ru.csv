@@ -1105,3 +1105,11 @@ Dinext DMS Folder Access,Разрешения папки DMS
 Category Permissions Initialized,Разрешения категории настроены
 Invalid files.,Недопустимый список файлов.
 Permissions,Разрешения
+View Only,Только просмотр
+Full Access,Полный доступ
+Roles,Роли
+Departments,Подразделения
+Search roles,Найти роль
+Search departments,Найти подразделение
+Remove {0},Убрать {0}
+No access assignments.,Полномочия не назначены.

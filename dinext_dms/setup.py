@@ -125,6 +125,7 @@ def configure():
     }
     configure_document_folder_index()
     create_custom_fields(fields, update=True)
+    configure_category_permission_editor()
     configure_document_details()
     console_settings.configure_default()
     configure_version_fields()
@@ -209,14 +210,20 @@ def _category_permission_fields():
     from dinext_dms import scope_access as access
 
     return [
-        _field("custom_dinext_category_access", "Configure Category Permissions", "Button",
-               insert_after=access.DEPARTMENT_ROWS, hidden=0, read_only=0),
         _field(access.FULL_ROLES, "Roles with Full Access", "Table MultiSelect",
                options="Document Role Access", insert_after=access.ROLE_ROWS),
         _field(access.FULL_DEPARTMENTS, "Departments with Full Access", "Table MultiSelect",
                options="Document Department Access", insert_after=access.DEPARTMENT_ROWS),
         _field("custom_dinext_access_initialized", "Category Permissions Initialized", "Check", default="0", no_copy=1),
     ]
+
+
+def configure_category_permission_editor():
+    # This field is a presentation-only Button on older sites and an HTML host on new ones.
+    create_custom_fields({c.CATEGORY: [
+        _field("custom_dinext_category_access", "Permissions", "HTML",
+               insert_after="only_me", hidden=0, read_only=0),
+    ]}, ignore_validate=True, update=True)
 
 
 def install_default_categories():

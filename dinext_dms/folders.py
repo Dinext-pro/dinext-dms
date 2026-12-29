@@ -500,7 +500,8 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
         if access is not None:
             if not isinstance(access, dict) or access.get("version") != "":
                 frappe.throw(_("Invalid folder access settings."))
-            access["version"] = scope_access.settings_payload(record.name, frappe.session.user)["version"]
+            settings = scope_access.settings_row(record.name, lock=True)
+            access["version"] = str(settings.modified) if settings else ""
             scope_access.save_settings(record.name, access)
         return {"name": FolderTree().safe_reference(record.name) or None, "parent": parent or ""}
 

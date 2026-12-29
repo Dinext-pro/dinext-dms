@@ -269,12 +269,12 @@ def settings_payload(folder, user):
     policies = folder_policies()
     record = policies.settings.get(folder)
     inherit = not record or bool(cint(record.inherit))
-    source = policies.source(folder)
+    source = policies.source(policies.folders[folder].folder)
     own = json.loads(record.assignments or "{}") if record else {}
     inherited = {}
     source_label = None
     from dinext_dms.folders import readable_folder
-    if inherit and source and policies.level(source, user) >= Access.READ and readable_folder(source):
+    if source and policies.level(source, user) >= Access.READ and readable_folder(source):
         inherited = json.loads(policies.settings[source].assignments or "{}")
         source_label = frappe.db.get_value("File", source, "file_name")
     return {
