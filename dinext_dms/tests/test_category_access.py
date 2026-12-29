@@ -51,6 +51,28 @@ class TestCategoryAccess(TestCase):
             with patch.object(frappe, "clear_last_message"):
                 self.assertFalse(category_allowed("Missing Category", "Administrator", set()))
 
+    def test_folder_cache_resolves_deep_paths_and_rejects_cycles(self):
+        folders = {"Home": frappe._dict(name="Home", folder=None)}
+        path = "Home"
+        for depth in range(20):
+            name = f"{path}/level{depth}"
+            folders[name] = frappe._dict(name=name, folder=path, is_folder=1, custom_dinext_is_dms=1)
+            path = name
+        for position in range(1000):
+            name = f"{path}/child{position}"
+            folders[name] = frappe._dict(name=name, folder=path, is_folder=1, custom_dinext_is_dms=1)
+        folders["Cycle A"] = frappe._dict(name="Cycle A", folder="Cycle B")
+        folders["Cycle B"] = frappe._dict(name="Cycle B", folder="Cycle A")
+        config = frappe._dict(name="access-id", folder="Home/level0", inherit=0, assignments='{}')
+        with patch.object(frappe, "get_all", return_value=[config]) as database:
+            rules = scope.FolderPolicies(folders)
+            for count in (10, 100, 1000):
+                for i in range(count):
+                    self.assertEqual(rules.source(f"{path}/child{i}"), "Home/level0")
+            self.assertIsNone(rules.source("Cycle A"))
+            self.assertIsNone(rules.source("Cycle B"))
+            database.assert_called_once()
+
     def test_all_category_and_folder_assignment_combinations(self):
         subject = scope.Subject(frozenset({"R"}), frozenset({"D"}))
         expected = ((Access.DENY, Access.READ, Access.FULL),

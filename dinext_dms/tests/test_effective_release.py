@@ -44,7 +44,7 @@ class TestEffectiveRelease(TestCase):
             revision = frappe._dict(name="v2", docstatus=0, workflow_state=label, approval_outcome=c.APPROVED,
                                     publication_status=c.AWAITING_EFFECTIVE_DATE, sealed_at="2028-02-28")
             parent = frappe._dict(name="document", **{c.EFFECTIVE: "v1", c.WORKING: "v2"})
-            def allowed(doc, user, purpose="read"):
+            def allowed(doc, user, purpose="read", **kwargs):
                 return purpose in {"read", "approve", "register"}
             with self.subTest(label=label), patch.object(access, "document_allowed", side_effect=allowed):
                 self.assertFalse(access._revision_policy(revision, "reviewer", parent=parent))

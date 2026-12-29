@@ -78,14 +78,16 @@ class TestFileMarkers(FrappeTestCase):
         ordinary.db_set(IS_DMS, 1)
         self.assertEqual(marker(ordinary), 0)
 
-    def test_direct_attachments_recalculate_after_reassignment(self):
+    def test_direct_attachments_cannot_be_reassigned_outside_dms(self):
         revision = self.draft()
         file = self.attachment(c.REVISION, revision.name)
         self.assertEqual(marker(file), 1)
         file.db_set(IS_DMS, 0)
         self.assertEqual(marker(file), 1)
-        file.db_set({"attached_to_doctype": None, "attached_to_name": None})
-        self.assertEqual(marker(file), 0)
+        with self.assertRaises(frappe.PermissionError):
+            file.db_set({"attached_to_doctype": None, "attached_to_name": None})
+        file.reload()
+        self.assertEqual(marker(file), 1)
 
     def test_protected_versions_reject_native_frappe_file_attachments(self):
         revision = self.draft()
@@ -105,9 +107,9 @@ class TestFileMarkers(FrappeTestCase):
         self.assertEqual(marker(self.source), 1)
         self.assertEqual(marker(other), 0)
         self.source.reload()
-        self.source.db_set({"attached_to_doctype": None, "attached_to_name": None})
-        self.assertEqual(marker(self.source), 0)
-        self.source.db_set({"attached_to_doctype": "Project", "attached_to_name": self.project})
+        with self.assertRaises(frappe.PermissionError):
+            self.source.db_set({"attached_to_doctype": None, "attached_to_name": None})
+        self.source.reload()
         self.assertEqual(marker(self.source), 1)
 
         # Older imports only retained immutable provenance. A reused name with a different

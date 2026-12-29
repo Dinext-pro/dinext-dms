@@ -15,6 +15,7 @@ from dinext_dms.tag_links import is_managed_tag_link
 _PICKER_TYPES = "dinext_dms.target_picker.search_types"
 _PICKER_RECORDS = "dinext_dms.target_picker.search_records"
 _PICKER_QUERIES = {_PICKER_TYPES, _PICKER_RECORDS}
+_FOLDER_PICKER = "dinext_dms.folders.get_folder_options"
 
 
 def _protected(doctype):
@@ -124,7 +125,8 @@ def search_widget(
     if protected or doctype in {c.DOCUMENT, "File"}:
         if not frappe.has_permission(doctype, "select") and not frappe.has_permission(doctype, "read"):
             return []
-        query = None
+        if not (doctype == "File" and query == _FOLDER_PICKER):
+            query = None
         ignore_user_permissions = False
     else:
         implementation = _fallback(search_widget, implementation)

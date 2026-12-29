@@ -132,7 +132,7 @@ doc_events["File"] = {
     "on_change": "dinext_dms.file_markers.file_db_change",
     "on_update": "dinext_dms.folders.ensure_folder_settings",
     "on_trash": ["dinext_dms.file_access.guard_delete", "dinext_dms.folders.guard_folder_delete"],
-    "before_rename": "dinext_dms.folders.guard_folder_rename",
+    "before_rename": ["dinext_dms.file_access.guard_rename", "dinext_dms.folders.guard_folder_rename"],
     "after_rename": "dinext_dms.folders.after_folder_rename",
 }
 

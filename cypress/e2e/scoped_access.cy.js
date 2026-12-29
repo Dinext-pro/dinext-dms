@@ -14,11 +14,11 @@ describe("Scoped folder permissions and Desk files", () => {
 		openMenu(f.label);
 		action("access").click();
 		cy.wait("@settings").its("response.body.message.inherit").should("eq", true);
-		cy.get(modal).find('[data-fieldname="inherit"] input').uncheck();
+		cy.get(modal).find('[data-fieldname="inherit"] .input-area input').should("be.visible").uncheck();
 		const roles = '[data-fieldname="full_roles"]';
 		cy.get(modal).find(roles + ' [data-toggle="dropdown"]').click();
 		cy.get(modal).find(roles + " .dropdown-input-wrapper input").type("Dinext DMS Editor");
-		cy.contains(modal + " " + roles + " .dropdown-menu", "Dinext DMS Editor").find('input[type="checkbox"]').last().check();
+		cy.contains(modal + " " + roles + " .selectable-item", "Dinext DMS Editor").should("be.visible").click();
 		cy.get(modal).find(".btn-primary").last().click();
 		cy.wait("@save").its("response.statusCode").should("eq", 200);
 		cy.request(endpoint + "get_folder_access?" + new URLSearchParams({ folder: f.folder }))
@@ -27,7 +27,9 @@ describe("Scoped folder permissions and Desk files", () => {
 
 	it("shows separate view and full assignments on the category form", () => {
 		loginDeskSession("Administrator");
-		visitDesk("/app/document-category/" + encodeURIComponent(fixture().category));
+		visitDesk("/app");
+		cy.window().its("frappe.set_route").should("be.a", "function");
+		cy.window().then(win => win.frappe.set_route("Form", "Document Category", fixture().category));
 		cy.get('[data-fieldname="custom_dinext_category_access"] button').should("be.visible").click();
 		for (const field of ["read_roles", "read_departments", "full_roles", "full_departments"]) {
 			cy.get(modal).find('[data-fieldname="' + field + '"]').should("be.visible");

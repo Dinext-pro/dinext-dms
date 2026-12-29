@@ -5,7 +5,7 @@ from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from dinext_dms import attachment_sources, constants as c, scope_access
-from dinext_dms.file_access import protect_original
+from dinext_dms.file_access import protect_original, public_original_conflict, scoped_attachment
 from dinext_dms.setup import _category_permission_fields, configure_file_marker
 
 
@@ -15,23 +15,41 @@ def _originals():
     }, pluck="name", limit_page_length=0))
     sources = frappe.get_all(c.REVISION, filters={"source_evidence": ("is", "set")},
                             fields=["source_evidence"], limit_page_length=0)
-    names.update(name for row in sources if (name := attachment_sources.source_file(row)))
-    if not names:
-        return []
-    return frappe.get_all("File", filters={"name": ("in", sorted(names)), "is_private": 0, "is_folder": 0},
-                          fields=["name", "file_url"], limit_page_length=0)
+    candidates = names | {name for row in sources if (name := attachment_sources.source_file(row))}
+    contexts = [["File", "attached_to_doctype", "in", (c.DOCUMENT, c.VERSION, c.REVISION)]]
+    if candidates:
+        contexts.append(["File", "name", "in", sorted(candidates)])
+    originals = frappe.get_all("File", filters={"is_private": 0, "is_folder": 0}, or_filters=contexts,
+                               fields=["*"], limit_page_length=0)
+    return [row for row in originals if scoped_attachment(row) or any(attachment_sources.registered_documents(row))]
+
+
+def _legacy_category_report():
+    filters = ({"custom_dinext_access_initialized": 0}
+               if frappe.db.has_column(c.CATEGORY, "custom_dinext_access_initialized") else {})
+    current = set(frappe.get_all(c.CATEGORY, filters=filters, pluck="name", limit_page_length=0))
+    assignments = {}
+    for child, field in (("Document Role Access", scope_access.ROLE_ROWS),
+                         ("Document Department Access", scope_access.DEPARTMENT_ROWS)):
+        assignments[field] = set(frappe.get_all(child, filters={"parenttype": c.CATEGORY, "parentfield": field},
+                                                pluck="parent", limit_page_length=0))
+    roles = assignments[scope_access.ROLE_ROWS]
+    departments = assignments[scope_access.DEPARTMENT_ROWS]
+    return {"legacy_categories": len(current), "open_categories": sorted(current - roles - departments),
+            "role_or_department_categories": sorted(current & roles & departments)}
 
 
 def preflight():
-    """Report conflicts without changing the file system or the database."""
+    """Report conflicts and the change in category matching without writing data."""
+    report = _legacy_category_report()
     if not frappe.db.has_column("File", scope_access.IS_DMS):
-        return {"public_originals": [], "conflicts": []}
+        return {**report, "public_originals": [], "conflicts": []}
     originals = _originals()
     conflicts = []
     for row in originals:
-        if not (row.file_url or "").startswith("/files/") or frappe.db.count("File", {"file_url": row.file_url}) != 1:
+        if public_original_conflict(row):
             conflicts.append(row.name)
-    return {"public_originals": [row.name for row in originals], "conflicts": conflicts}
+    return {**report, "public_originals": [row.name for row in originals], "conflicts": conflicts}
 
 
 def execute():

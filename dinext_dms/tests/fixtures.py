@@ -736,6 +736,7 @@ def seed_document_metadata_scenarios():
             frappe.set_user(actor)
             category = frappe.get_doc({
                 "doctype": c.CATEGORY, "category_name": name, c.CATEGORY_MODE: c.ARCHIVE,
+                "roles_with_access": [{"role": c.READER}], "custom_dinext_full_roles": [{"role": c.READER}],
                 FIELD_RULES: [{"fieldname": field, "visibility": visibility}
                               for field in ("custom_dms_test_reference", "custom_dms_test_lines")],
             }).insert()

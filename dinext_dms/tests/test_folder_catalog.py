@@ -21,6 +21,7 @@ class TestFolderCollagePagination(TestCase):
         browser = object.__new__(FolderBrowser)
         browser.tree = Mock(rows={"Large": object(), "Empty": object()})
         browser.tree.location.side_effect = lambda name: name
+        browser.tree.policy.resolve.side_effect = lambda name: name
         browser.ancestors = lambda name: (name,)
         items = [{"folder_id": folder, "thumbnails": []} for folder in browser.tree.rows]
         large_page = [{"name": f"revision-{index}", "physical_folder": "Large"} for index in range(50)]

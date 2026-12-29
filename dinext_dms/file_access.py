@@ -13,6 +13,7 @@ from dinext_dms import attachment_sources, constants as c, scope_access
 from dinext_dms.scope_access import Access
 
 _FILE_CHECK = ContextVar("dinext_dms_native_file_check", default=None)
+_RENAMING_PARENT = ContextVar("dinext_dms_renaming_file_parent", default=None)
 _CONTEXTS = (c.DOCUMENT, c.VERSION, c.REVISION)
 _READ_ACTIONS = {"read", "select", "print", "export", "email", "report"}
 _FIELDS = (
@@ -46,6 +47,16 @@ def association(file):
     return None
 
 
+def scoped_attachment(file):
+    if association_ref := association(file):
+        record = frappe.db.get_value(c.DOCUMENT, association_ref[0], [c.OWNER_FIELD, "category", "folder"], as_dict=True)
+        if record:
+            return record.get(c.OWNER_FIELD) == c.PROVIDER or (
+                not record.get(c.OWNER_FIELD) and bool(record.category or record.folder)
+            )
+    return bool(file.get(scope_access.IS_DMS) and not file.is_folder)
+
+
 def scope(file, user):
     """None is the ordinary File policy. A known but broken DMS identity is closed."""
     if file.is_folder:
@@ -57,8 +68,12 @@ def scope(file, user):
         level = scope_access.folder_level(file.name, user)
         if level == Access.DENY:
             return level
+        renamed = _RENAMING_PARENT.get()
+        temporary_target = None
+        if renamed and file.folder == renamed[1] and file.name.rpartition("/")[0] == renamed[0]:
+            temporary_target = f"{file.folder}/{file.file_name}"
         with permission_user(user):
-            ancestors = _readable_path(file.name)
+            ancestors = _readable_path(file.name, native_rename=bool(temporary_target), target=temporary_target)
         if not ancestors or any(
             scope_access.is_dms_folder(row) and scope_access.folder_level(row.name, user) < Access.READ
             for row in ancestors[1:]
@@ -76,6 +91,12 @@ def scope(file, user):
         if parent is None:
             return Access.DENY
         if parent.get(c.OWNER_FIELD) == c.PROVIDER:
+            if pin and file.attached_to_doctype == c.VERSION:
+                revisions = frappe.get_all(c.REVISION, filters={"document": parent.name, "source_version_id": pin},
+                                           pluck="name", limit_page_length=2)
+                if len(revisions) != 1:
+                    return Access.DENY
+                pin = revisions[0]
             revision = _selected_revision(parent, pin, user)
             if not revision:
                 return Access.DENY
@@ -127,6 +148,25 @@ def _exclude(doctype, denied):
 
 
 class ScopedFile(File):
+    def before_insert(self):
+        if scoped_attachment(self):
+            if (self.file_url or "").startswith("/files/"):
+                _unavailable()
+            self.is_private = 1
+        return super().before_insert()
+
+    def after_rename(self, old, new, merge=False):
+        active = frappe.flags.dms_folder_renames or {}
+        if active.get(new) != (old, self.creation):
+            return super().after_rename(old, new, merge)
+        frappe.local.dinext_dms_access_folders = None
+        token = _RENAMING_PARENT.set((old, new))
+        try:
+            return super().after_rename(old, new, merge)
+        finally:
+            _RENAMING_PARENT.reset(token)
+            frappe.local.dinext_dms_access_folders = None
+
     def has_permission(self, permtype="read", *, debug=False, user=None):
         if permission(self, permtype, user) is False:
             return False
@@ -149,10 +189,7 @@ def guard_file_write(doc, method=None):
     old = _before_change(doc, method)
     if old and permission(old, "write") is False:
         _unavailable()
-    relation = association(old) if old else None
-    protected = (old and old.get(scope_access.IS_DMS)) or (
-        relation and frappe.db.get_value(c.DOCUMENT, relation[0], c.OWNER_FIELD) == c.PROVIDER
-    )
+    protected = old and scoped_attachment(old)
     if protected:
         if not cint(doc.is_private) or (
             doc.attached_to_doctype, doc.attached_to_name
@@ -163,16 +200,21 @@ def guard_file_write(doc, method=None):
             scope_access.folder_level(doc.folder, frappe.session.user),
         ) < Access.FULL:
             _unavailable()
-    elif association(doc):
-        # Ordinary attachments on legacy native documents keep their storage
-        # policy. A DMS-version attachment must be private from the first save.
-        parent = frappe.db.get_value(c.DOCUMENT, association(doc)[0], c.OWNER_FIELD)
-        if parent == c.PROVIDER and not cint(doc.is_private):
+    elif scoped_attachment(doc):
+        destination = scope(doc, frappe.session.user)
+        if not cint(doc.is_private) or (destination is not None and destination < Access.FULL):
             _unavailable()
 
 
 def guard_delete(doc, method=None):
     if permission(doc, "delete") is False:
+        _unavailable()
+
+
+def guard_rename(doc, method=None, *args):
+    if not doc.is_folder and (permission(doc, "write") is False or (
+        doc.get(scope_access.IS_DMS) and attachment_sources.find_registration(doc)
+    )):
         _unavailable()
 
 
@@ -209,19 +251,44 @@ def guard_file_download(request=None):
                 _unavailable()
 
 
+def public_original_conflict(file):
+    from pathlib import Path
+
+    url = file.file_url or ""
+    if not url.startswith("/files/") or frappe.db.count("File", {"file_url": url}) != 1:
+        return True
+    private = Path(frappe.get_site_path("private", "files", url.rsplit("/", 1)[-1]))
+    if private.exists():
+        return True
+    thumbnail = file.get("thumbnail_url") or ""
+    return thumbnail.startswith("/files/") and (
+        frappe.db.count("File", {"thumbnail_url": thumbnail}) > 1
+        or bool(frappe.db.exists("File", {"file_url": thumbnail}))
+    )
+
+
 def protect_original(file):
     """Move one local source with the native rollback-aware File mechanism."""
     if file.is_private:
         return
     if not attachment_sources.local_attachment(file):
         _unavailable()
-    aliases = frappe.get_all("File", filters={"file_url": file.file_url}, pluck="name", limit_page_length=0)
-    if aliases != [file.name]:
+    if public_original_conflict(file):
         frappe.throw(_("This public file is shared by other records. Resolve the shared address before registering it."))
     old_url = file.file_url
+    old_thumbnail = file.thumbnail_url or ""
     with checking_native_file(file.name):
         file.is_private = 1
+        if old_thumbnail.startswith("/files/"):
+            file.thumbnail_url = None
         file.save(ignore_permissions=True)
+    if old_thumbnail.startswith("/files/"):
+        from pathlib import Path
+
+        root = Path(frappe.get_site_path("public", "files")).resolve()
+        thumbnail_path = (root / old_thumbnail.removeprefix("/files/")).resolve()
+        if thumbnail_path.is_relative_to(root) and thumbnail_path.is_file():
+            frappe.db.after_commit.add(lambda: thumbnail_path.unlink(missing_ok=True))
     # The standard handler updates the original Attach field. Attachment
     # timeline entries use the same old URL and must stop publishing it.
     update_attachment_comments(file, old_url)
@@ -297,7 +364,7 @@ def guard_standard_document(doc=None, ptype="read", user=None, **kwargs):
     if doc is None or doc.get(c.OWNER_FIELD):
         return None
     user = user or frappe.session.user
-    level = scope_access.scope_level(doc.category, doc.get("folder"), user)
+    level = scope_access.scope_level(doc.get("category"), doc.get("folder"), user)
     need = Access.READ if ptype in _READ_ACTIONS else Access.FULL
     return False if level < need else None
 

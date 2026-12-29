@@ -13,7 +13,9 @@ from dinext_dms import constants as c, scope_access
 from dinext_dms.scope_access import Access
 from dinext_dms.access import can_use_documents
 from dinext_dms.file_markers import IS_DMS
-from dinext_dms.models import FolderOptionsFormInput, FolderOptionsResponse, ManageFolderFormInput, ManageFolderResponse
+from dinext_dms.models import (
+    FolderAccessResponse, FolderOptionsFormInput, FolderOptionsResponse, ManageFolderFormInput, ManageFolderResponse,
+)
 
 HOME = "Home"
 SYSTEM_FOLDERS = {HOME, "Home/Attachments"}
@@ -303,8 +305,10 @@ def guard_file_folder(doc, method=None):
         _full_folder(source_path[0])
         if not _file_permission("write", source_path[0], physical=True):
             _unavailable()
-        if _marked(old) and not _marked(doc) and (scope_access.settings_row(old.name) or _has_dms_descendant(old.name)):
-            _unavailable()
+        if _marked(old) and not _marked(doc):
+            if scope_access.folder_policies().source(old.name) != "":
+                _unavailable()
+            scope_access.remove_settings(old.name)
     if changed_parent or not old or old.get(IS_DMS) != doc.get(IS_DMS):
         destination = _locked_path(doc.folder, exclude=old.name if old else None)[0]
         _full_folder(destination)
@@ -414,7 +418,7 @@ def folder_identity(ref):
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_folder_access(folder: str):
+def get_folder_access(folder: str) -> FolderAccessResponse:
     _require_console()
     record = _locked_path(folder_identity(folder), marked=True)[0]
     _full_folder(record)
@@ -450,7 +454,7 @@ def manage_folder(operation, folder=None, parent=None, title=None, is_private=No
     """Create, update, move, or delete a readable DMS folder."""
     form_input: ManageFolderFormInput = {
         "operation": operation, "folder": folder, "parent": parent, "title": title,
-        "is_private": is_private, "is_dms": is_dms,
+        "is_private": is_private, "is_dms": is_dms, "access": access,
     }
     # Failed native File operations can add their own detailed permission messages.
     messages = list(frappe.local.message_log)
@@ -462,9 +466,8 @@ def manage_folder(operation, folder=None, parent=None, title=None, is_private=No
         from dinext_common.workflow_approval.engine import _atomic_workflow_attempt
 
         with _atomic_workflow_attempt(rollback_on=(Exception,)):
-            if access is None:
-                return _manage_folder(**form_input)
-            return _manage_folder(**form_input, access=frappe.parse_json(access))
+            form_input["access"] = frappe.parse_json(access) if access is not None else None
+            return _manage_folder(**form_input)
     except (frappe.PermissionError, frappe.DoesNotExistError):
         frappe.local.message_log = messages
         _unavailable()
@@ -503,6 +506,8 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
 
     if access is not None and operation != "update":
         frappe.throw(_("Invalid folder access settings."))
+    from dinext_dms.file_access import checking_native_file
+
     source_path = _locked_path(folder_identity(folder), marked=True)
     record = source_path[0]
     _full_folder(record)
@@ -511,7 +516,8 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
     old_parent = FolderTree().safe_reference(next((ancestor.name for ancestor in source_path[1:] if _marked(ancestor)), ""))
     if operation == "delete":
         _require_empty(record.name)
-        record.delete()
+        with checking_native_file(record.name):
+            record.delete()
         return {"name": None, "parent": old_parent}
 
     destination = None
@@ -537,7 +543,7 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
     from dinext_common.workflow_approval.engine import _atomic_workflow_attempt
 
     moving = destination and destination.name != physical_parent.name
-    with _atomic_workflow_attempt(rollback_on=(Exception,)):
+    with _atomic_workflow_attempt(rollback_on=(Exception,)), checking_native_file(record.name):
         if moving and record.file_name == previous_title:
             if is_private is not None or is_dms is not None:
                 record.folder = physical_parent.name
@@ -586,10 +592,13 @@ def get_folder_options(doctype, txt, searchfield, start, page_len, filters=None)
         excluded = {source} | tree.descendants(source)
     query = (form_input["txt"] or "").casefold()
     writable_only = bool(source) or cint(options.get("writable_only"))
-    matches = sorted((name for name in tree.visible
-                      if name not in excluded and query in tree.visible[name].file_name.casefold()
-                      and (not writable_only or tree.can_write(name))),
-                     key=lambda name: (tree.visible[name].file_name.casefold(), name))
+    matches = []
+    for name, row in tree.visible.items():
+        if name in excluded or (writable_only and not tree.can_write(name)):
+            continue
+        reference = tree.safe_reference(name)
+        if reference and (query in reference.casefold() or query in row.file_name.casefold()):
+            matches.append((reference, row.file_name))
+    matches.sort(key=lambda item: (item[1].casefold(), item[0]))
     start, page_len = max(0, form_input["start"]), min(100, max(0, form_input["page_len"]))
-    return [(reference, tree.visible[name].file_name) for name in matches[start:start + page_len]
-            if (reference := tree.safe_reference(name))]
+    return matches[start:start + page_len]
