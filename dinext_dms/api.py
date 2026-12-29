@@ -147,7 +147,7 @@ def discard_draft(revision: str) -> RevisionSummary:
     """Withdraw a draft or a revision awaiting its effective date."""
     form_input: RevisionFormInput = {"revision": revision}
     parent, record = lock_revision(form_input["revision"])
-    require_document(parent, "edit")
+    require_document(parent, "edit", revision=record)
     require_revision(record, parent=parent)
     assert_working(parent, record)
     from dinext_dms.revisions import can_discard_revision
@@ -251,6 +251,6 @@ def _preview_representation(version, representation):
 @frappe.whitelist(methods=["POST"])
 def retry_processing(revision: str):
     parent, record = lock_revision(revision)
-    require_document(parent, "edit")
+    require_document(parent, "edit", revision=record)
     require_revision(record, parent=parent)
     enqueue_processing(record.document, record.source_version_id, retry=True)

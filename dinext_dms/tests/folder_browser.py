@@ -23,6 +23,7 @@ def seed_folders():
     token = frappe.generate_hash(length=10)
     project = seed_attachment_project(f"DMS-LOCAL-DEMO Folders {token}", unique_name=True)
     frappe.share.add("Project", project, READER, read=1, notify=0)
+    scope_fixture = seed_access_scenarios(project, token)
     frappe.set_user(AUTHOR)
     title = f"DMS-LOCAL-DEMO Folders {token}"
 
@@ -58,7 +59,36 @@ def seed_folders():
         "child_document": inside.document, "child_title": inside.title, "editor": AUTHOR,
         "reader": READER, "reader_label": frappe.get_cached_value("User", READER, "full_name"),
         "category": ARCHIVE_CATEGORY, "company": COMPANY, "project": project,
+        "scoped": scope_fixture,
     }
+
+
+def seed_access_scenarios(project, token):
+    from frappe.utils.file_manager import save_file
+
+    from dinext_dms import attachments, constants as c, folders, scope_access as scope
+
+    category = frappe.get_doc({
+        "doctype": c.CATEGORY, "category_name": f"DMS Test Private {token}",
+        scope.ROLE_ROWS: [{"role": c.EDITOR}], scope.FULL_ROLES: [{"role": c.EDITOR}],
+    }).insert()
+    frappe.set_user(AUTHOR)
+    title = f"Test Access {token}"
+    editable = folders.manage_folder("create", title=title)["name"]
+    config = scope.settings_row(editable)
+    ordinary = save_file(f"Ordinary-{token}.txt", f"ordinary test {token}".encode(),
+                         "Project", project, is_private=1)
+    original = save_file(f"Protected-{token}.txt", f"source test {token}".encode(),
+                         "Project", project, is_private=0)
+    old_url = original.file_url
+    candidate = next(row for row in attachments.candidates("Project", {"record": project})["items"]
+                     if row["file"] == original.name)
+    registered = attachments._register_one("Project", candidate, COMPANY, category.name)
+    original.reload()
+    return {"folder": editable, "label": title, "settings": config.name, "category": category.name,
+            "public_url": old_url, "protected_url": original.file_url, "protected_name": original.file_name,
+            "protected_file": original.name, "ordinary_file": ordinary.name, "ordinary_name": ordinary.file_name,
+            "revision": registered["revision"], "document": registered["document"]}
 
 
 def main():

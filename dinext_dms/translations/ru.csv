@@ -1082,3 +1082,26 @@ Completed Checklist Items,Выполненные пункты чек-листо�
 Total Checklist Items,Всего пунктов чек-листов
 Add Checklist,Добавить чек-лист
 Checklist History,История чек-листов
+Configure Category Permissions,Настроить доступ к категории
+Configure Folder Access,Настроить доступ
+Inherit Folder Permissions,Наследовать разрешения родительской папки
+Inheriting permissions from {0}.,Разрешения унаследованы от папки «{0}».
+Using the applicable parent and system permissions.,Действуют применимые разрешения родительской папки и системные права.
+Roles with View Access,Роли с правом просмотра
+Departments with View Access,Подразделения с правом просмотра
+Roles with Full Access,Роли с полным доступом
+Departments with Full Access,Подразделения с полным доступом
+Choose one access level per role or department.,Для каждой роли и подразделения укажите один уровень доступа.
+Folder access settings are unavailable.,Настройки доступа к папке недоступны.
+Invalid folder access settings.,Недопустимые настройки доступа к папке.
+Full access assignments must also be included in category access.,Полный доступ можно назначить только роли или подразделению с доступом к категории.
+One or more access assignments are unavailable.,Одна или несколько ролей или подразделений недоступны.
+Folder access changed. Reopen the settings and try again.,Настройки доступа изменились. Откройте их снова и повторите действие.
+This public file is shared by other records. Resolve the shared address before registering it.,Другие записи используют адрес этого публичного файла. Устраните конфликт перед регистрацией.
+Resolve shared or external DMS originals before migrating. Check File records {0}.,Перед миграцией обработайте общие или внешние оригиналы DMS. Проверьте записи File {0}.
+File is unavailable.,Файл недоступен.
+Assignments,Назначения
+Dinext DMS Folder Access,Разрешения папки DMS
+Category Permissions Initialized,Разрешения категории настроены
+Invalid files.,Недопустимый список файлов.
+Permissions,Разрешения

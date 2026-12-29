@@ -182,6 +182,7 @@ class TestPreviewViewers(FrappeTestCase):
         category = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": "GLB " + frappe.generate_hash(length=12),
             c.CATEGORY_MODE: c.ARCHIVE, "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert()
         frappe.set_user(AUTHOR)
         original = model_glb()
@@ -198,6 +199,7 @@ class TestPreviewViewers(FrappeTestCase):
         self.assertEqual(item["inline_preview"]["viewer"], "dinext_dms.glb")
         frappe.set_user("Administrator")
         category.set("roles_with_access", [{"role": c.EDITOR}])
+        category.set("custom_dinext_full_roles", [{"role": c.EDITOR}])
         category.save()
         frappe.set_user(READER)
         with self.assertRaises(frappe.PermissionError):

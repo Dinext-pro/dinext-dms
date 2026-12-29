@@ -43,6 +43,7 @@ class ManageFolderResponse(TypedDict):
 
 class FolderOptionFilters(TypedDict, total=False):
     move_folder: str | None
+    writable_only: int
 
 
 class FolderOptionsFormInput(TypedDict):
@@ -236,6 +237,7 @@ class RevisionFieldProjection(FieldProjection):
 
 
 class RevisionFieldsResponse(RevisionFieldProjection):
+    can_edit_tags: NotRequired[bool]
     workflow_diagram_available: bool
     checklists: NotRequired[dict]
 

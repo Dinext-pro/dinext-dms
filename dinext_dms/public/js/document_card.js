@@ -138,7 +138,8 @@
 	function folderField(defaultValue = "") {
 		return {
 			fieldname: "folder", fieldtype: "Link", options: "File", label: __("Folder"),
-			default: defaultValue, only_select: 1, get_query: () => ({ query: folderQuery }),
+			default: defaultValue, only_select: 1, ignore_link_validation: 1,
+			get_query: () => ({ query: folderQuery }),
 		};
 	}
 

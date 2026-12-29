@@ -18,7 +18,9 @@ _PICKER_QUERIES = {_PICKER_TYPES, _PICKER_RECORDS}
 
 
 def _protected(doctype):
-    return frappe.session.user != "Administrator" and doctype in PROTECTED_DOCTYPES
+    from dinext_dms.scope_access import FOLDER_ACCESS
+
+    return doctype == FOLDER_ACCESS or (frappe.session.user != "Administrator" and doctype in PROTECTED_DOCTYPES)
 
 
 def _fallback(method, original):
@@ -32,6 +34,14 @@ def _fallback(method, original):
 
 
 def _check_record(doctype, name):
+    from dinext_dms import file_access, scope_access
+
+    if doctype == scope_access.FOLDER_ACCESS:
+        scope_access.unavailable()
+    if doctype == "File" and frappe.db.exists(doctype, name):
+        record = frappe.get_doc(doctype, name)
+        if file_access.permission(record, "read") is False:
+            raise frappe.PermissionError
     if doctype in {"Document Chat Session", "Document Chat Message"}:
         from dinext_dms.chat_storage import record_provider
 
@@ -64,7 +74,7 @@ def search_link(
     reference_doctype: str | None = None,
     ignore_user_permissions: bool = False,
 ):
-    if query not in _PICKER_QUERIES and doctype != c.DOCUMENT and not _protected(doctype):
+    if query not in _PICKER_QUERIES and doctype not in {c.DOCUMENT, "File"} and not _protected(doctype):
         return _fallback(search_link, search.search_link)(
             doctype, txt, query=query, filters=filters, page_length=page_length, searchfield=searchfield,
             reference_doctype=reference_doctype, ignore_user_permissions=ignore_user_permissions,
@@ -103,11 +113,15 @@ def search_widget(
         picker = search_types if query == _PICKER_TYPES else search_records
         values = picker(doctype, txt, searchfield or "name", start, page_length, filters)
         return [{"name": row[0]} for row in values] if as_dict else values
+    from dinext_dms.scope_access import FOLDER_ACCESS
+
+    if doctype == FOLDER_ACCESS:
+        return []
     implementation = search.search_widget
     protected = _protected(doctype)
     if protected:
         require_no_protected_shares((doctype,))
-    if protected or doctype == c.DOCUMENT:
+    if protected or doctype in {c.DOCUMENT, "File"}:
         if not frappe.has_permission(doctype, "select") and not frappe.has_permission(doctype, "read"):
             return []
         query = None
@@ -136,13 +150,20 @@ def validate_link(doctype: str, docname: str, fields: list[str] | str | None = N
 
 @frappe.whitelist()
 def search_global(text: str, start: int = 0, limit: int = 20, doctype: str = ""):
-    results = _fallback(search_global, global_search.search)(text, start=start, limit=limit, doctype=doctype)
-    # Global Search may index all rows on rebuild and skips row-level permissions.
-    names = {row["name"] for row in results if row["doctype"] == c.DOCUMENT}
-    if not names:
-        return results
+    from dinext_dms import file_access, scope_access
 
-    visible = set(
-        frappe.get_all(c.DOCUMENT, filters=standalone_filters({"name": ("in", names)}), pluck="name")
-    )
-    return [row for row in results if row["doctype"] != c.DOCUMENT or row["name"] in visible]
+    if doctype == scope_access.FOLDER_ACCESS:
+        return []
+    results = _fallback(search_global, global_search.search)(text, start=start, limit=limit, doctype=doctype)
+    # Search can index rows before their permissions are changed.
+    names = {row["name"] for row in results if row["doctype"] == c.DOCUMENT}
+    visible = set(frappe.get_list(c.DOCUMENT, filters=standalone_filters({"name": ("in", names)}),
+                                  pluck="name", limit_page_length=0)) if names else set()
+    files = {row["name"] for row in file_access.filter_attachment_rows(
+        [row for row in results if row["doctype"] == "File"]
+    )}
+    return [
+        row for row in results if row["doctype"] != scope_access.FOLDER_ACCESS
+        and (row["doctype"] != c.DOCUMENT or row["name"] in visible)
+        and (row["doctype"] != "File" or row["name"] in files)
+    ]

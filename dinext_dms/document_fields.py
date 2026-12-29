@@ -350,11 +350,16 @@ def _value(df, value, right=None):
 
 
 def _shape(fields, rules, editable, values, *, stamp=None, right="write") -> FieldProjection:
-    from dinext_dms.folders import readable_folder
+    from dinext_dms.folders import FolderTree, readable_folder
 
     visible = {key: _value(df, values.get(key), right="read") for key, df in fields.items()}
-    if visible.get("folder") and not readable_folder(visible["folder"]):
-        visible["folder"] = None
+    if folder := visible.get("folder"):
+        if not readable_folder(folder):
+            visible["folder"] = None
+        else:
+            tree = FolderTree()
+            if folder in tree.visible:
+                visible["folder"] = tree.safe_reference(folder) or None
     return {
         "values": visible,
         "fields": list(fields),
@@ -448,7 +453,7 @@ def managed_payload(parent, revision, *, current_fields=None) -> RevisionFieldPr
     if current_fields is None:
         current_fields = _current_revision_fields()
     editable = {}
-    if not _withdrawn(revision) and revision.docstatus != 2 and document_allowed(parent, user, "edit"):
+    if not _withdrawn(revision) and revision.docstatus != 2 and document_allowed(parent, user, "edit", revision=revision):
         edit_working = _is_working_draft(parent, revision)
         start_working = _can_start_working_revision(parent, revision)
         edit_current = can_edit_current_fields(parent, revision)
@@ -695,7 +700,8 @@ def _carried_fields(parent, *, reuse_effective=False, reuse_revision=None, origi
 
 
 def creation_payload(category=None, company=None, document=None, reuse_original=False, reuse_revision=None) -> CreationFieldsResponse:
-    from dinext_dms.access import can_create_document, category_allowed, company_allowed, roles
+    from dinext_dms.access import can_create_document, company_allowed
+    from dinext_dms.scope_access import Access, category_level
 
     user = frappe.session.user
     if document:
@@ -704,7 +710,7 @@ def creation_payload(category=None, company=None, document=None, reuse_original=
         right = "write"
         previous = _carried_fields(parent, reuse_effective=bool(cint(reuse_original)), reuse_revision=reuse_revision)
     else:
-        if not (can_create_document(user) and category_allowed(category, user, roles(user)) and company_allowed(company, user)):
+        if not (can_create_document(user) and category_level(category, user) == Access.FULL and company_allowed(company, user)):
             frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
         parent = frappe.new_doc(c.DOCUMENT)
         parent.category = category
@@ -813,9 +819,11 @@ def edit_managed(document, revision_name, changes, expected, *, operation_id, le
     from dinext_dms import checklists
 
     frappe.db.get_value("User", frappe.session.user, "name", for_update=True)
+    from dinext_dms.access import require_revision_edit
+
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent, "edit")
     revision = frappe.get_doc(c.REVISION, revision_name, for_update=True)
+    require_revision_edit(revision, parent=parent)
     current_fields = _current_revision_fields(lock=True)
     payload = managed_payload(parent, revision, current_fields=current_fields)
     if _withdrawn(revision) or revision.docstatus == 2:

@@ -48,6 +48,7 @@ def make_fixture():
         "category_name": f"DMS Acceptance Release {run}",
         c.CATEGORY_MODE: c.CONTROLLED,
         "roles_with_access": [{"role": c.READER}],
+        "custom_dinext_full_roles": [{"role": c.READER}],
     }).insert().name
     reviewers = {}
     roles = {}

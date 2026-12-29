@@ -171,6 +171,7 @@ class TestFolderCatalog(FrappeTestCase):
         category = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": "Folder cycle " + frappe.generate_hash(length=10),
             c.APPROVAL_SELECTION_POLICY: "Enabled", "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert().name
         date = add_days(getdate(), 2)
         for decision in (c.APPROVE_ACTION, c.REJECT_ACTION):

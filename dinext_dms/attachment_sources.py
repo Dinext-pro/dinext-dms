@@ -175,11 +175,15 @@ def origin_allowed(document, target, user, *, require_target_read=True):
     except frappe.DoesNotExistError:
         frappe.clear_last_message()
         return False
-    return (
+    from dinext_dms.file_access import checking_native_file
+
+    if not (
         str(file.creation) == evidence["creation"]
         and (not revision.source_attachment_key or revision.source_attachment_key == source_key(file))
         and (file.attached_to_doctype, file.attached_to_name) == (target.doctype, target.name)
         and local_attachment(file)
         and (not require_target_read or frappe.has_permission(target.doctype, "read", doc=target, user=user))
-        and has_permission(file, "read", user=user)
-    )
+    ):
+        return False
+    with checking_native_file(file.name):
+        return has_permission(file, "read", user=user)

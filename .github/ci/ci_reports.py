@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_CASE_SUITES = {
     "Folder browsing in the native DMS console": "folder_catalog",
     "Folder and document actions in the native DMS console": "folder_actions",
+    "Scoped folder permissions and Desk files": "scoped_access",
     "Folder views and delegated access in the native DMS console": "folder_views",
     "Tags on managed Documents": "native_tags",
     "Document thumbnails in Grid View": "grid_thumbnails",

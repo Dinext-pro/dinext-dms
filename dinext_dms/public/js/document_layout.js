@@ -31,7 +31,8 @@
 			if (rule?.required) field.reqd = 1;
 			if (editing && payload.provider === "dinext_dms" && df.fieldname === "folder") {
 				field.only_select = 1;
-				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery });
+				field.ignore_link_validation = 1;
+				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery, filters: { writable_only: 1 } });
 			}
 			if (editing && writable.has(df.fieldname)) {
 				// Frappe makes virtual fields read-only. This layout saves projected values through DMS.

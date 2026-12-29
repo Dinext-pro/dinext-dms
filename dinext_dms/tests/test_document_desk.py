@@ -109,6 +109,7 @@ class TestDocumentDesk(FrappeTestCase):
         restricted = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": "DMS Desk restricted " + frappe.generate_hash(length=12),
             c.CATEGORY_MODE: c.ARCHIVE, "roles_with_access": [{"role": c.EDITOR}],
+            "custom_dinext_full_roles": [{"role": c.EDITOR}],
         }).insert()
         frappe.db.set_value(c.DOCUMENT, self.v1.document, "category", restricted.name)
         frappe.set_user(READER)
@@ -116,7 +117,7 @@ class TestDocumentDesk(FrappeTestCase):
         with self.assertRaises(frappe.DoesNotExistError):
             form_document(self.v1.document)
 
-    def test_unrestricted_category_admits_a_reader_with_document_read(self):
+    def test_new_unassigned_category_denies_a_reader_with_document_read(self):
         frappe.set_user("Administrator")
         category = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": "DMS Desk open " + frappe.generate_hash(length=12),
@@ -124,8 +125,8 @@ class TestDocumentDesk(FrappeTestCase):
         }).insert()
         frappe.db.set_value(c.DOCUMENT, self.v1.document, "category", category.name)
         frappe.set_user(READER)
-        result = console.get_document(self.v1.document)
-        self.assertEqual([row["name"] for row in result["history"]], [self.v1.name])
+        with self.assertRaises(frappe.DoesNotExistError):
+            console.get_document(self.v1.document)
 
     def test_record_only_me_removes_reader_access_to_list_and_original(self):
         from dinext_dms.api import read_revision

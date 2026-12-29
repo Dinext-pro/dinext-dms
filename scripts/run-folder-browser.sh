@@ -7,9 +7,10 @@ shift
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 modules=${DINEXT_DMS_CYPRESS_NODE_MODULES:-$bench/apps/frappe/node_modules}
 case "${DINEXT_DMS_FOLDER_SUITES:-all}" in
-    all) specs=(folder_catalog folder_actions folder_views) ;;
+    all) specs=(folder_catalog folder_actions scoped_access folder_views) ;;
     catalog) specs=(folder_catalog) ;;
-    actions) specs=(folder_actions) ;;
+    actions) specs=(folder_actions scoped_access) ;;
+    access) specs=(scoped_access) ;;
     views) specs=(folder_views) ;;
     *) printf 'Unknown DMS folder test group\n' >&2; exit 2 ;;
 esac

@@ -153,7 +153,9 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         pinned = frappe.get_doc(c.REVISION, revision)
         if pinned.document != document:
             frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
-        require_revision(pinned, parent=parent)
+        from dinext_dms.access import require_revision_edit
+
+        require_revision_edit(pinned, parent=parent)
         if relation == "Evidence" and not was_published(pinned):
             frappe.throw(_("Evidence must refer to a published revision."))
     return insert_reference(document, target, revision, relation, check_rule=True, company=parent.get(c.COMPANY))

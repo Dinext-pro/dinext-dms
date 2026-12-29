@@ -335,6 +335,9 @@ def _register_one(source_doctype, entry, company, category) -> AttachmentRegistr
     if not can_link_target(target, user):
         raise frappe.PermissionError(_("You can no longer register this attachment."))
     filename, content = _read_source(source)
+    from dinext_dms.file_access import protect_original
+
+    protect_original(source)
     request_id = f"attachment-{source_key(source)}"
     title = PurePath(filename).stem.translate(str.maketrans("<>", "‹›"))[:140].strip() or filename[:140]
     draft = ingest(

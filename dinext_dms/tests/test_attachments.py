@@ -174,7 +174,9 @@ class TestAttachmentRegistration(FrappeTestCase):
         self.assertEqual(result["status"], "added")
         original = frappe.get_doc("File", self.file.name)
         self.assertEqual(Path(original.get_full_path()).read_bytes(), self.content)
-        self.assertFalse(frappe.db.get_value("File", self.file.name, "is_private"))
+        self.assertTrue(original.is_private)
+        self.assertTrue(original.file_url.startswith("/private/files/"))
+        self.assertFalse(Path(self.file.get_full_path()).exists())
 
         frappe.set_user("Administrator")
         frappe.share.remove("Project", self.project, AUTHOR)

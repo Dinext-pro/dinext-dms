@@ -1283,7 +1283,7 @@
 			if (detail.value) return {
 				...detail.value,
 				tags: cardFields.value?.tags || [],
-				can_edit_tags: Boolean(cardFields.value && detail.value.can_edit_tags),
+				can_edit_tags: Boolean(cardFields.value?.can_edit_tags),
 			};
 			if (standalone.value && cardFields.value) return card.standaloneDetails(settings.value, cardFields.value);
 			return null;

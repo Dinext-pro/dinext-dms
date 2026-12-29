@@ -56,6 +56,7 @@ class TestRevisionThumbnail(FrappeTestCase):
                 "category_name": "DMS Grid " + frappe.generate_hash(length=12),
                 c.CATEGORY_MODE: c.ARCHIVE,
                 "roles_with_access": [{"role": c.READER}],
+                "custom_dinext_full_roles": [{"role": c.READER}],
             }
         ).insert()
         revision = self.register("grid.pdf", sample_pdf(), category=category.name)
@@ -72,6 +73,7 @@ class TestRevisionThumbnail(FrappeTestCase):
 
         frappe.set_user("Administrator")
         category.set("roles_with_access", [{"role": c.EDITOR}])
+        category.set("custom_dinext_full_roles", [{"role": c.EDITOR}])
         category.save()
         frappe.set_user(READER)
         with self.assertRaises(frappe.PermissionError):
