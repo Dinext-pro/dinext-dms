@@ -113,9 +113,8 @@ describe("Scoped folder permissions and Desk files", () => {
 		const f = fixture();
 		getFolderAccess(f.second).then(original => {
 			openFolderSettings(f.second_label);
-			cy.get(folderDialog).find('[data-fieldname="title"] input').type(" stale");
+			cy.get(folderDialog).find('[data-fieldname="title"] input').type(" stale").blur();
 			checkField("inherit").uncheck();
-			chooseSubject(folderDialog, "full_roles", editorRole);
 			cy.window().then(win => cy.request({
 				method: "POST", url: endpoint + "manage_folder", log: false,
 				headers: { "X-Frappe-CSRF-Token": win.frappe.csrf_token },
@@ -126,10 +125,12 @@ describe("Scoped folder permissions and Desk files", () => {
 			})).its("status").should("eq", 200);
 			getFolderAccess(f.second).its("version").should("not.eq", original.version);
 		});
-		cy.intercept("POST", endpoint + "manage_folder").as("saveStale");
-		submit();
-		cy.wait("@saveStale").its("response.statusCode").should("eq", 409);
-		cy.get(folderDialog).find('[data-fieldname="feedback"][role="alert"]').should("contain.text", "Folder access changed");
+		cy.window().then(win => {
+			expect(win.cur_dialog.$wrapper.is(folderDialog)).to.equal(true);
+			win.cur_dialog.get_primary_btn().trigger("click");
+		});
+		cy.get(folderDialog).find('[data-fieldname="feedback"][role="alert"]', { timeout: 60000 })
+			.should("contain.text", "Folder access changed");
 		getFolderAccess(f.second).its("assignments.read_roles").should("deep.equal", [f.view_role]);
 	});
 

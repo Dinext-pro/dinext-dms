@@ -227,11 +227,12 @@ class TestScopedAccess(FrappeTestCase):
         self.set_access(self.folder, rules(view=(c.READER,)))
         row = scope.settings_row(self.folder)
         with patch.object(folders, "rename_doc") as rename:
-            with self.assertRaises(scope.FolderAccessConflict):
+            with self.assertRaises(scope.FolderAccessConflict) as conflict:
                 folders.manage_folder("update", folder=self.folder, title="Stale rename", access=json.dumps({
                     "inherit": False, "version": original, "assignments": rules(full=(c.READER,)),
                 }))
             rename.assert_not_called()
+        self.assertEqual(conflict.exception.http_status_code, 409)
         self.assertEqual(scope.settings_row(self.folder).name, row.name)
         self.assertEqual(folders.get_folder_access(self.folder)["assignments"], rules(view=(c.READER,)))
 
