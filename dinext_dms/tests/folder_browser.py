@@ -99,6 +99,10 @@ def seed_access_scenarios(project, token, root):
     editable = folders.manage_folder("create", parent=parent, title=title)["name"]
     second_label = f"Folder settings from two tabs {token}"
     second = folders.manage_folder("create", parent=parent, title=second_label)["name"]
+    frappe.set_user(manager)
+    localized_label = f"Папка для проверки полномочий {token}"
+    folders.manage_folder("create", parent=parent, title=localized_label)
+    frappe.set_user(AUTHOR)
     config = scope.settings_row(editable)
     ordinary = save_file(f"Ordinary-{token}.txt", f"ordinary test {token}".encode(),
                          "Project", project, is_private=1)
@@ -111,6 +115,7 @@ def seed_access_scenarios(project, token, root):
     original.reload()
     return {"folder": editable, "label": title, "settings": config.name, "category": category.name,
             "parent_label": parent_label, "parent": parent, "second_label": second_label, "second": second,
+            "localized_label": localized_label,
             "manager": manager, "view_role": view_role, "department": department, "token": token,
             "editable_category": editable_category,
             "public_url": old_url, "protected_url": original.file_url, "protected_name": original.file_name,

@@ -101,7 +101,9 @@ class TestScopedAccess(FrappeTestCase):
             trash.restore(original.document)
 
     def test_folder_overrides_closed_parent_and_hides_path(self):
+        frappe.set_user(AUTHOR)
         child = folders.manage_folder("create", parent=self.folder, title="Visible")["name"]
+        frappe.set_user("Administrator")
         self.set_access(child, rules(full=(c.READER,)))
         self.set_access(self.folder, rules())
         frappe.set_user(AUTHOR)

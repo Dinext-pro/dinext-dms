@@ -26,6 +26,21 @@
 				});
 			}
 
+
+			get_data() {
+				const input = this.input;
+				if (input && input === input.ownerDocument.activeElement) {
+					this.lookupSubjects ||= frappe.utils.debounce(async text => {
+						const options = await this.df.get_data(text);
+						if (input.isConnected && input === input.ownerDocument.activeElement && input.value === text) {
+							this.set_data(options);
+						}
+					}, 150);
+					this.lookupSubjects(input.value);
+				}
+				return this._data || [];
+			}
+
 			parse(value) {
 				if (typeof value === "string" && value && !(this._data || []).some(option => option.value === value)) {
 					return this.rows || [];

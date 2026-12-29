@@ -108,7 +108,7 @@ describe("Scoped folder permissions and Desk files", () => {
 		});
 	});
 
-	it("preserves the saved folder name and access when another session changes the version", () => {
+	it("preserves the saved folder name and access after a concurrent update", () => {
 		enterAccessFolders();
 		const f = fixture();
 		cy.intercept("POST", endpoint + "manage_folder").as("saveStale");
@@ -135,7 +135,7 @@ describe("Scoped folder permissions and Desk files", () => {
 	it("shows full-width Russian folder pickers on a dark mobile Desk", () => {
 		enterAccessFolders(fixture().manager);
 		cy.window().its("frappe.boot.lang").should("eq", "ru");
-		openFolderSettings(fixture().second_label);
+		openFolderSettings(fixture().localized_label);
 		cy.viewport(390, 844);
 		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
 		cy.get(folderDialog).find(".modal-title").should("have.text", "Изменить папку");
@@ -159,7 +159,9 @@ describe("Scoped folder permissions and Desk files", () => {
 		cy.contains(readRoles + " .tb-selected-value", fixture().view_role).should("not.exist");
 		chooseSubject(categoryForm, "full_roles", fixture().view_role);
 		chooseSubject(categoryForm, "read_departments", fixture().token, fixture().department, true);
+		cy.intercept("POST", "**/api/method/frappe.desk.form.save.savedocs").as("saveCategory");
 		cy.get(saveCategory).should("be.enabled").click();
+		cy.wait("@saveCategory").its("response.statusCode").should("eq", 200);
 		savedCategory().should(doc => {
 			expect(doc.custom_dinext_full_roles.map(row => row.role)).to.include.members([editorRole, fixture().view_role]);
 			expect(doc.departments_with_access.map(row => row.department)).to.deep.equal([fixture().department]);
