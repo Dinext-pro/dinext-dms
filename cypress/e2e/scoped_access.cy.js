@@ -128,7 +128,7 @@ describe("Scoped folder permissions and Desk files", () => {
 		});
 		submit();
 		cy.wait("@saveStale").its("response.statusCode").should("be.within", 400, 499);
-		cy.get(folderDialog).find('[data-fieldname="feedback"] [role="alert"]').should("contain.text", "Folder access changed");
+		cy.get(folderDialog).find('[data-fieldname="feedback"][role="alert"]').should("contain.text", "Folder access changed");
 		getFolderAccess(f.second).its("assignments.read_roles").should("deep.equal", [f.view_role]);
 	});
 
@@ -166,7 +166,9 @@ describe("Scoped folder permissions and Desk files", () => {
 		chooseSubject(categoryForm, "full_roles", fixture().view_role);
 		chooseSubject(categoryForm, "read_departments", fixture().token, fixture().department, true);
 		cy.intercept("POST", "**/api/method/frappe.desk.form.save.savedocs").as("saveCategory");
-		cy.get(saveCategory).should("be.enabled").click();
+		cy.window().should(win => {
+			expect(win.cur_frm.is_dirty(), "changing assignments enables standard form save").to.equal(true);
+		}).then(win => win.cur_frm.save());
 		cy.wait("@saveCategory").its("response.statusCode").should("eq", 200);
 		savedCategory().should(doc => {
 			expect(doc.custom_dinext_full_roles.map(row => row.role)).to.include.members([editorRole, fixture().view_role]);

@@ -82,7 +82,7 @@ def seed_access_scenarios(project, token, root):
     ).insert().name
     editable_category = frappe.get_doc({
         "doctype": c.CATEGORY, "category_name": f"DMS Browser Permissions {token}",
-        scope.ROLE_ROWS: [{"role": role} for role in (view_role, c.EDITOR)],
+        scope.ROLE_ROWS: [{"role": role} for role in (view_role, c.READER, c.EDITOR)],
         scope.FULL_ROLES: [{"role": c.EDITOR}],
     }).insert().name
     category = frappe.get_doc({
