@@ -430,8 +430,6 @@ def get_folder_access(folder: str) -> FolderAccessResponse:
 @frappe.whitelist(methods=["GET", "POST"])
 def get_access_subjects(doctype: str, text: str = "", folder: str = "", parent: str = ""):
     _require_console()
-    if doctype not in {"Role", "Department"}:
-        _unavailable()
     if folder:
         record = _locked_path(folder_identity(folder), marked=True)[0]
         _full_folder(record)
@@ -441,11 +439,7 @@ def get_access_subjects(doctype: str, text: str = "", folder: str = "", parent: 
         if not _file_permission("create"):
             _unavailable()
         _destination(parent)
-    if not frappe.db.exists("DocType", doctype):
-        return []
-    names = frappe.get_all(doctype, filters={"name": ("like", "%" + text[:140] + "%")},
-                           pluck="name", order_by="name", limit_page_length=20)
-    return [{"value": name, "description": ""} for name in names]
+    return scope_access.search_access_subjects(doctype, text)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -500,7 +494,8 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
         if access is not None:
             if not isinstance(access, dict) or access.get("version") != "":
                 frappe.throw(_("Invalid folder access settings."))
-            access["version"] = scope_access.settings_payload(record.name, frappe.session.user)["version"]
+            settings = scope_access.settings_row(record.name, lock=True)
+            access["version"] = str(settings.modified) if settings else ""
             scope_access.save_settings(record.name, access)
         return {"name": FolderTree().safe_reference(record.name) or None, "parent": parent or ""}
 
@@ -513,6 +508,8 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
     _full_folder(record)
     if not _file_permission("delete" if operation == "delete" else "write", record, physical=True):
         _unavailable()
+    if access is not None:
+        scope_access.check_settings_version(record.name, access)
     old_parent = FolderTree().safe_reference(next((ancestor.name for ancestor in source_path[1:] if _marked(ancestor)), ""))
     if operation == "delete":
         _require_empty(record.name)

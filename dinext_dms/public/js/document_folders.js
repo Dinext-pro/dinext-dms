@@ -103,12 +103,11 @@
 			close(true);
 			if (!canLeave()) return;
 			if (operation === "open") return browse(row.folder_id, true);
-			const accessOnly = operation === "access";
-			if (accessOnly) operation = "update";
 			const editing = operation === "update";
+			const creating = operation === "create";
 			const parent = filters.folder;
 			let access = { inherit: true, assignments: {}, version: "" };
-			if (accessOnly) {
+			if (editing) {
 				try {
 					access = await card.cardRequest("dinext_dms.folders.get_folder_access", { folder: row.folder_id });
 				} catch (error) {
@@ -131,8 +130,6 @@
 			} else if (operation === "delete") {
 				fields = [{ fieldname: "confirmation", fieldtype: "HTML",
 					options: frappe.utils.escape_html(__("Delete folder {0}?", [row.document_name])) }];
-			} else if (accessOnly) {
-				fields = [];
 			} else {
 				fields = [
 					{ fieldname: "title", fieldtype: "Data", label: __("Folder Name"), reqd: 1, default: editing ? row.document_name : "" },
@@ -140,25 +137,25 @@
 				];
 				if (editing) fields.push({ fieldname: "is_dms", fieldtype: "Check", label: __("Is DMS"), default: 1 });
 			}
-			if (accessOnly || operation === "create") {
+			if (editing || creating) {
 				const lookup = (doctype, text) => card.cardRequest("dinext_dms.folders.get_access_subjects", {
-					doctype, text, folder: accessOnly ? row.folder_id : "", parent: parent || "",
+					doctype, text, folder: editing ? row.folder_id : "", parent: parent || "",
 				});
-				fields.push(...editor.folderFields(access, lookup));
+				fields.push(...editor.folderFields(access, lookup, editing));
 			}
 			fields.push({ fieldname: "feedback", fieldtype: "HTML" });
-			const dialog = card.showDialog(accessOnly ? __("Configure Folder Access") : titles[operation],
+			const dialog = card.showDialog(titles[operation],
 				fields, actions[operation], async values => {
 				const args = { operation, folder: row?.folder_id };
-				if (operation === "create") args.parent = parent || "";
+				if (creating) args.parent = parent || "";
 				if (operation === "move") args.parent = values.parent || "";
-				if (!accessOnly && (operation === "create" || editing)) {
+				if (creating || editing) {
 					Object.assign(args, { title: values.title, is_private: Number(values.is_private) });
 					if (editing) args.is_dms = Number(values.is_dms);
 				}
-				if (accessOnly || (operation === "create" && !values.inherit)) {
-					const assignments = values.inherit ? access.assignments : editor.assignments(values);
-					if (!editor.check(editor.assignments(assignments))) return false;
+				if ((editing && values.is_dms) || (creating && !values.inherit)) {
+					const assignments = editor.assignments(values.inherit ? access.assignments : values);
+					if (!editor.check(assignments)) return false;
 					args.access = JSON.stringify({ inherit: Boolean(values.inherit), assignments, version: access.version });
 				}
 				const feedback = dialog.fields_dict.feedback.$wrapper;
@@ -166,8 +163,10 @@
 				try {
 					await card.cardRequest("dinext_dms.folders.manage_folder", args, { write: true });
 				} catch (error) {
-					feedback.attr("role", "alert").addClass("text-danger")
-						.text(card.failureMessage(error, __("Could not update the folder. Check your access and try again.")));
+					const message = error.status === 409 && error.responseJSON?.exc_type === "FolderAccessConflict"
+						? __("Folder access changed. Reopen the settings and try again.")
+						: card.failureMessage(error, __("Could not update the folder. Check your access and try again."));
+					feedback.attr("role", "alert").addClass("text-danger").text(message);
 					if ([403, 404].includes(error.status)) await refresh();
 					return false;
 				}
@@ -202,7 +201,6 @@
 						</div>
 						<button type="button" role="menuitem" class="dropdown-item" data-folder-action="open" @click="manage('open', context.row)">{{ __('Open', null, 'DMS action') }}</button>
 						<button v-if="context.row.can_write" type="button" role="menuitem" class="dropdown-item" data-folder-action="edit" @click="manage('update', context.row)">{{ __('Edit Folder') }}</button>
-						<button v-if="context.row.can_write" type="button" role="menuitem" class="dropdown-item" data-folder-action="access" @click="manage('access', context.row)">{{ __('Configure Folder Access') }}</button>
 						<button v-if="context.row.can_move" type="button" role="menuitem" class="dropdown-item" data-folder-action="move" @click="manage('move', context.row)">{{ __('Move Folder') }}</button>
 						<button v-if="context.row.can_delete" type="button" role="menuitem" class="dropdown-item text-danger" data-folder-action="delete" @click="manage('delete', context.row)">{{ __('Delete Folder') }}</button>
 					</div>

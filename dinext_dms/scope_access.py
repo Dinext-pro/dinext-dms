@@ -36,6 +36,12 @@ class Access(IntEnum):
     FULL = 2
 
 
+class FolderAccessConflict(frappe.TimestampMismatchError):
+    """The folder permissions changed after the editor opened."""
+
+    http_status_code = 409
+
+
 class Subject(NamedTuple):
     roles: frozenset
     departments: frozenset
@@ -136,6 +142,25 @@ def category_level(name, user, user_roles=None):
 
 def _blank_assignments():
     return {key: [] for key in _ASSIGNMENTS}
+
+
+@frappe.whitelist(methods=["GET"])
+def get_category_access_subjects(doctype: str, text: str = "", category: str = ""):
+    if category:
+        frappe.get_doc(c.CATEGORY, category).check_permission("write")
+    elif not frappe.has_permission(c.CATEGORY, "create"):
+        raise frappe.PermissionError
+    return search_access_subjects(doctype, text)
+
+
+def search_access_subjects(doctype, text):
+    if doctype not in _ASSIGNMENTS.values():
+        raise frappe.PermissionError
+    if not frappe.db.exists("DocType", doctype):
+        return []
+    names = frappe.get_all(doctype, filters={"name": ("like", "%" + text[:140] + "%")},
+                           pluck="name", order_by="name", limit_page_length=20)
+    return [{"value": name, "description": ""} for name in names]
 
 
 def normalize_assignments(data):
@@ -269,12 +294,12 @@ def settings_payload(folder, user):
     policies = folder_policies()
     record = policies.settings.get(folder)
     inherit = not record or bool(cint(record.inherit))
-    source = policies.source(folder)
+    source = policies.source(policies.folders[folder].folder)
     own = json.loads(record.assignments or "{}") if record else {}
     inherited = {}
     source_label = None
     from dinext_dms.folders import readable_folder
-    if inherit and source and policies.level(source, user) >= Access.READ and readable_folder(source):
+    if source and policies.level(source, user) >= Access.READ and readable_folder(source):
         inherited = json.loads(policies.settings[source].assignments or "{}")
         source_label = frappe.db.get_value("File", source, "file_name")
     return {
@@ -286,14 +311,19 @@ def settings_payload(folder, user):
     }
 
 
-def save_settings(folder, payload):
+def check_settings_version(folder, payload):
     if not isinstance(payload, dict) or payload.keys() != {"inherit", "assignments", "version"}:
         frappe.throw(_("Invalid folder access settings."))
     if type(payload["inherit"]) is not bool or not isinstance(payload["version"], str):
         frappe.throw(_("Invalid folder access settings."))
     record = settings_row(folder, lock=True)
     if payload["version"] != (str(record.modified) if record else ""):
-        frappe.throw(_("Folder access changed. Reopen the settings and try again."), frappe.TimestampMismatchError)
+        frappe.throw(_("Folder access changed. Reopen the settings and try again."), FolderAccessConflict)
+    return record
+
+
+def save_settings(folder, payload):
+    record = check_settings_version(folder, payload)
     values = normalize_assignments(payload["assignments"])
     inherit = payload["inherit"]
     if record and (bool(record.inherit), json.loads(record.assignments or "{}")) == (inherit, values):
