@@ -149,6 +149,7 @@ class ConsoleDocumentResponse(ManagedDocumentResponse):
     expiry_date: date | str | None
     review_date: date | str | None
     can_edit_tags: bool
+    can_trash: bool
     tags: list[DocumentTagResponse]
     selected_revision: NotRequired[str]
     card_fields: NotRequired[RevisionFieldsResponse]

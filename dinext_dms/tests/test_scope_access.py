@@ -72,6 +72,34 @@ class TestScopedAccess(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             update_tags(parent.name, add=[], remove=[], revision=revision.name)
 
+    def test_trash_actions_require_full_access_to_all_revisions(self):
+        from dinext_dms import console, trash
+
+        original = self.new_revision(folder=self.folder)
+        submit_revision(original.name, frappe.generate_hash(length=12))
+        destination = folders.manage_folder("create", title="New Scope " + frappe.generate_hash(length=10))["name"]
+        current = ingest(document=original.document, filename="new-scope.txt", content=b"New scope",
+                         title=original.title, operation_id=frappe.generate_hash(length=12),
+                         field_values={"folder": destination})
+        submit_revision(current.name, frappe.generate_hash(length=12))
+        self.set_access(self.folder, rules(view=(c.READER,)))
+        frappe.set_user(AUTHOR)
+        detail = console.get_document(original.document)
+        self.assertTrue(detail["can_edit_tags"])
+        self.assertFalse(detail["can_trash"])
+        with self.assertRaises(frappe.PermissionError):
+            trash.move_to_trash(original.document)
+        frappe.set_user("Administrator")
+        self.set_access(self.folder, rules(full=(c.EDITOR,)))
+        frappe.set_user(AUTHOR)
+        trash.move_to_trash(original.document)
+        frappe.set_user("Administrator")
+        self.set_access(self.folder, rules())
+        frappe.set_user(AUTHOR)
+        self.assertFalse(any(row["document"] == original.document for row in trash.list_trashed()["items"]))
+        with self.assertRaises(frappe.PermissionError):
+            trash.restore(original.document)
+
     def test_folder_overrides_closed_parent_and_hides_path(self):
         child = folders.manage_folder("create", parent=self.folder, title="Visible")["name"]
         self.set_access(child, rules(full=(c.READER,)))

@@ -545,6 +545,7 @@ def _document_details(document, *, include_workflow=True, revision=None, preferr
             if actions or item is result["working"]:
                 item["approval_actions"] = actions
     from dinext_dms.sharing import can_share
+    from dinext_dms.trash import can_manage_lifecycle
 
     selected = _selected_revision(result, revision, preferred_revision)
     selected_record = frappe.get_doc(c.REVISION, selected)
@@ -554,6 +555,7 @@ def _document_details(document, *, include_workflow=True, revision=None, preferr
         "expiry_date": parent.get("expiry_date"),
         "review_date": parent.get("review_date"),
         "can_edit_tags": document_allowed(parent, frappe.session.user, "edit", revision=selected_record),
+        "can_trash": can_manage_lifecycle(parent, frappe.session.user),
         "tags": _with_tags((selected,), _tag_options())[selected],
     }
     _add_file_metadata(card["history"])

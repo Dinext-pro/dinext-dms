@@ -654,7 +654,7 @@
 		}
 		available.push({ key: "download", label: __("Download Original File"), icon: "fa-download",
 			href: revisionUrl(item.name, "original") });
-		if (detail.can_edit_tags) {
+		if (detail.can_trash) {
 			add("trash", __("Move to Trash"), "fa-trash-o", () => tools.moveToTrash(detail.name));
 		}
 		return available;
