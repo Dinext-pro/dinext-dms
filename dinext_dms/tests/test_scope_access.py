@@ -119,6 +119,19 @@ class TestScopedAccess(FrappeTestCase):
         self.assertIsNone(settings["source_label"])
         self.assertEqual(settings["inherited"], rules())
 
+    def test_category_subject_lookup_requires_category_write_or_create(self):
+        frappe.set_user(READER)
+        with self.assertRaises(frappe.PermissionError):
+            scope.get_category_access_subjects("Role", c.EDITOR, ARCHIVE_CATEGORY)
+        with self.assertRaises(frappe.PermissionError):
+            scope.get_category_access_subjects("Department")
+        frappe.set_user("Administrator")
+        for category in ("", ARCHIVE_CATEGORY):
+            self.assertEqual(scope.get_category_access_subjects("Role", c.EDITOR, category),
+                             [{"value": c.EDITOR, "description": ""}])
+        with self.assertRaises(frappe.PermissionError):
+            scope.get_category_access_subjects("Employee", category=ARCHIVE_CATEGORY)
+
     def test_folder_inheritance_changes_on_next_read(self):
         child = folders.manage_folder("create", parent=self.folder, title="Child")["name"]
         self.set_access(self.folder, rules(view=(c.READER,)))

@@ -138,6 +138,25 @@ def _blank_assignments():
     return {key: [] for key in _ASSIGNMENTS}
 
 
+@frappe.whitelist(methods=["GET"])
+def get_category_access_subjects(doctype: str, text: str = "", category: str = ""):
+    if category:
+        frappe.get_doc(c.CATEGORY, category).check_permission("write")
+    elif not frappe.has_permission(c.CATEGORY, "create"):
+        raise frappe.PermissionError
+    return search_access_subjects(doctype, text)
+
+
+def search_access_subjects(doctype, text):
+    if doctype not in _ASSIGNMENTS.values():
+        raise frappe.PermissionError
+    if not frappe.db.exists("DocType", doctype):
+        return []
+    names = frappe.get_all(doctype, filters={"name": ("like", "%" + text[:140] + "%")},
+                           pluck="name", order_by="name", limit_page_length=20)
+    return [{"value": name, "description": ""} for name in names]
+
+
 def normalize_assignments(data):
     if not isinstance(data, dict) or data.keys() != _ASSIGNMENTS.keys():
         frappe.throw(_("Invalid folder access settings."))

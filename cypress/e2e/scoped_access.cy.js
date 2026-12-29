@@ -147,6 +147,12 @@ describe("Scoped folder permissions and Desk files", () => {
 		checkSubjectPickers(folderDialog);
 	});
 
+	it("lets a category editor select a department with the category form permission", () => {
+		openCategory(fixture().manager);
+		cy.window().its("frappe.boot.lang").should("eq", "ru");
+		chooseSubject(categoryForm, "read_departments", fixture().token, fixture().department, true);
+	});
+
 	it("edits and saves category permissions within the category card", () => {
 		openCategory();
 		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "light"));

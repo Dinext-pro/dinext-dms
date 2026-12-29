@@ -56,7 +56,7 @@
 		};
 	}
 
-	function fields(values, { lookup = frappe.db.get_link_options.bind(frappe.db), change, dependsOn } = {}) {
+	function fields(values, { lookup, change, dependsOn }) {
 		registerPicker();
 		const result = [];
 		for (const [level, title] of Object.entries(levels)) {

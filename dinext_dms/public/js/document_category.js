@@ -39,6 +39,11 @@
 			body: root,
 			no_submit_on_enter: true,
 			fields: settings.fields(draft.values, {
+				lookup: (doctype, text) => frappe.call({
+					method: "dinext_dms.scope_access.get_category_access_subjects",
+					type: "GET",
+					args: { doctype, text, category: frm.is_new() ? "" : frm.doc.name },
+				}).then(({ message }) => message),
 				change() {
 					const key = this.df.fieldname;
 					const values = this.get_value();

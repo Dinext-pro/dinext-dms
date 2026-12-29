@@ -430,8 +430,6 @@ def get_folder_access(folder: str) -> FolderAccessResponse:
 @frappe.whitelist(methods=["GET", "POST"])
 def get_access_subjects(doctype: str, text: str = "", folder: str = "", parent: str = ""):
     _require_console()
-    if doctype not in {"Role", "Department"}:
-        _unavailable()
     if folder:
         record = _locked_path(folder_identity(folder), marked=True)[0]
         _full_folder(record)
@@ -441,11 +439,7 @@ def get_access_subjects(doctype: str, text: str = "", folder: str = "", parent: 
         if not _file_permission("create"):
             _unavailable()
         _destination(parent)
-    if not frappe.db.exists("DocType", doctype):
-        return []
-    names = frappe.get_all(doctype, filters={"name": ("like", "%" + text[:140] + "%")},
-                           pluck="name", order_by="name", limit_page_length=20)
-    return [{"value": name, "description": ""} for name in names]
+    return scope_access.search_access_subjects(doctype, text)
 
 
 @frappe.whitelist(methods=["POST"])
