@@ -591,10 +591,12 @@ def get_folder_options(doctype, txt, searchfield, start, page_len, filters=None)
             _unavailable()
         excluded = {source} | tree.descendants(source)
     query = (form_input["txt"] or "").casefold()
-    writable_only = bool(source) or cint(options.get("writable_only"))
+    writable_only = cint(options.get("writable_only"))
     matches = []
     for name, row in tree.visible.items():
-        if name in excluded or (writable_only and not tree.can_write(name)):
+        if name in excluded or (source and not tree.can_write(name)):
+            continue
+        if writable_only and tree.policy.level(name, tree.user) < Access.FULL:
             continue
         reference = tree.safe_reference(name)
         if reference and (query in reference.casefold() or query in row.file_name.casefold()):

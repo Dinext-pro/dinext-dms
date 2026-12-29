@@ -58,7 +58,7 @@
 			const options = settings();
 			const dialog = showDialog(__("Map ZIP documents"), [
 				{ fieldtype: "Select", fieldname: "category", label: __("Category"),
-					options: ["", ...options.categories.map(({ name }) => name)] },
+					options: ["", ...options.categories.filter(category => category.can_write_documents).map(({ name }) => name)] },
 				{ fieldtype: "Select", fieldname: "company", label: __("Company"),
 					options: ["", ...options.companies] },
 				...frappe.dinext_dms.targetPicker.fields({

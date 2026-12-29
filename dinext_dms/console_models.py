@@ -59,6 +59,7 @@ class ConsoleCatalogFormInput(ConsolePageFormInput, total=False):
 
 class CategoryOption(TypedDict):
     name: str
+    can_write_documents: bool
     can_edit: NotRequired[bool]
 
 

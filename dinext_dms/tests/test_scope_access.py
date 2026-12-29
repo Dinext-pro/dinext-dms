@@ -4,7 +4,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from dinext_dms import constants as c, folders, scope_access as scope
+from dinext_dms import attachments, catalog, constants as c, folders, scope_access as scope
 from dinext_dms.access import document_allowed, revision_allowed
 from dinext_dms.file_access import filter_attachment_rows
 from dinext_dms.ingestion import ingest
@@ -48,6 +48,13 @@ class TestScopedAccess(FrappeTestCase):
         parent = frappe.get_doc(c.DOCUMENT, revision.document)
         self.assertTrue(revision_allowed(frappe.get_doc(c.REVISION, revision.name), AUTHOR))
         self.assertFalse(document_allowed(parent, AUTHOR, "edit"))
+        frappe.set_user(AUTHOR)
+        choices = {item["name"]: item["can_write_documents"] for item in catalog.options()["categories"]}
+        self.assertFalse(choices[category.name])
+        self.assertTrue(choices[ARCHIVE_CATEGORY])
+        self.assertNotIn(category.name, attachments.options()["categories"])
+        self.assertIn(ARCHIVE_CATEGORY, attachments.options()["categories"])
+        frappe.set_user("Administrator")
         category.set(scope.ROLE_ROWS, [])
         category.save()
         self.assertFalse(document_allowed(parent, AUTHOR))
@@ -83,6 +90,10 @@ class TestScopedAccess(FrappeTestCase):
         child = folders.manage_folder("create", parent=self.folder, title="Child")["name"]
         self.set_access(self.folder, rules(view=(c.READER,)))
         self.assertEqual(scope.folder_level(child, AUTHOR), scope.Access.READ)
+        frappe.set_user(AUTHOR)
+        self.assertIn(child, [name for name, _ in folders.get_folder_options("File", child, "name", 0, 10)])
+        self.assertEqual(folders.get_folder_options("File", child, "name", 0, 10, {"writable_only": 1}), [])
+        frappe.set_user("Administrator")
         self.set_access(child, rules(full=(c.READER,)))
         self.assertEqual(scope.folder_level(child, AUTHOR), scope.Access.FULL)
         self.set_access(child, rules(), inherit=True)
@@ -216,3 +227,43 @@ class TestScopedAccess(FrappeTestCase):
         category.save()
         self.assertIsNone(guard_standard_document(document, "read", AUTHOR))
         self.assertIs(guard_standard_document(document, "write", AUTHOR), False)
+
+    def test_category_migration_can_run_again_after_a_customer_sets_read_only(self):
+        from dinext_dms.patches import apply_scope_access
+
+        token = frappe.generate_hash(length=10)
+        legacy_open = frappe.get_doc(doctype=c.CATEGORY, category_name=f"DMS Legacy Open {token}").insert()
+        legacy_assigned = frappe.get_doc({
+            "doctype": c.CATEGORY, "category_name": f"DMS Legacy Assigned {token}",
+            scope.ROLE_ROWS: [{"role": c.READER}],
+        }).insert()
+        legacy = [legacy_open.name, legacy_assigned.name]
+        for name in legacy:
+            frappe.db.set_value(c.CATEGORY, name, "custom_dinext_access_initialized", 0)
+        get_all = frappe.get_all
+
+        def fixture_rows(doctype, *args, **kwargs):
+            if doctype == c.CATEGORY and "custom_dinext_access_initialized" in (kwargs.get("filters") or {}):
+                kwargs["filters"] = {**kwargs["filters"], "name": ("in", legacy)}
+            elif doctype == "File" and kwargs.get("filters") == {"is_folder": 1, scope.IS_DMS: 1}:
+                kwargs["filters"] = {**kwargs["filters"], "name": self.folder}
+            return get_all(doctype, *args, **kwargs)
+
+        with (
+            patch.object(apply_scope_access, "create_custom_fields"),
+            patch.object(apply_scope_access, "configure_file_marker"),
+            patch.object(apply_scope_access, "_originals", return_value=[]),
+            patch.object(frappe, "get_all", side_effect=fixture_rows),
+        ):
+            report = apply_scope_access.preflight()
+            self.assertEqual(report["legacy_categories"], 2)
+            self.assertEqual(report["open_categories"], [legacy_open.name])
+            apply_scope_access.execute()
+            self.assertEqual(scope.category_level(legacy_open.name, AUTHOR), scope.Access.FULL)
+            self.assertEqual(scope.category_level(legacy_assigned.name, AUTHOR), scope.Access.FULL)
+            legacy_assigned.reload()
+            legacy_assigned.set(scope.FULL_ROLES, [])
+            legacy_assigned.save()
+            apply_scope_access.execute()
+            self.assertEqual(apply_scope_access.preflight()["legacy_categories"], 0)
+            self.assertEqual(scope.category_level(legacy_assigned.name, AUTHOR), scope.Access.READ)
