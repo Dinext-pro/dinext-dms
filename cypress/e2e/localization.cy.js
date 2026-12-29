@@ -51,6 +51,30 @@ describe("DMS Russian localization", () => {
 		});
 	});
 
+	it("shows category permissions in Russian on a dark mobile Desk", () => {
+		const { category } = Cypress.env("dmsMetadataLayout").show;
+		cy.viewport(390, 844);
+		visitRussianDesk("/app/document-management-console");
+		cy.get(".paperless-toolbar").should("be.visible");
+		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
+		cy.window().then(win => win.frappe.set_route("Form", "Document Category", category));
+		cy.window().its("cur_frm.doc.name").should("eq", category);
+		cy.contains('[data-fieldname="custom_dinext_category_access"] button', "Настроить доступ к категории")
+			.should("be.visible").click();
+		const modal = ".modal.show:visible";
+		for (const label of [
+			"Роли с правом просмотра", "Подразделения с правом просмотра",
+			"Роли с полным доступом", "Подразделения с полным доступом",
+		]) {
+			cy.contains(modal + " .control-label", label).should("be.visible");
+		}
+		cy.get(modal + " .modal-dialog").should($dialog => {
+			const bounds = $dialog[0].getBoundingClientRect();
+			expect(bounds.left).to.be.at.least(0);
+			expect(bounds.right).to.be.at.most(390);
+		});
+	});
+
 	it("uses the action translation and returns Russian validation errors", () => {
 		const { document } = Cypress.env("dmsProviders").managed;
 		visitRussianDesk("/app/document-management-console");

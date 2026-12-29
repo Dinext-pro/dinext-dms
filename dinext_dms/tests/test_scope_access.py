@@ -9,7 +9,7 @@ from dinext_dms.access import document_allowed, revision_allowed
 from dinext_dms.file_access import filter_attachment_rows
 from dinext_dms.ingestion import ingest
 from dinext_dms.revisions import submit_revision
-from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, seed
+from dinext_dms.tests.fixtures import ARCHIVE_CATEGORY, AUTHOR, COMPANY, READER, employee_gender, seed
 
 
 def rules(*, view=(), full=()):
@@ -87,6 +87,34 @@ class TestScopedAccess(FrappeTestCase):
         self.assertEqual(scope.folder_level(child, AUTHOR), scope.Access.FULL)
         self.set_access(child, rules(), inherit=True)
         self.assertEqual(scope.folder_level(child, AUTHOR), scope.Access.READ)
+
+    def test_category_and_folder_use_only_active_direct_departments(self):
+        token = frappe.generate_hash(length=10)
+        parent = frappe.get_doc(doctype="Department", department_name=f"DMS Parent {token}",
+                                company=COMPANY, is_group=1).insert()
+        department = frappe.get_doc(doctype="Department", department_name=f"DMS Child {token}",
+                                    company=COMPANY, parent_department=parent.name).insert()
+        user = frappe.get_doc(doctype="User", email=f"dms-scope-{token}@example.test",
+                              first_name="DMS Scope", send_welcome_email=0, user_type="System User").insert()
+        employee = frappe.get_doc(
+            doctype="Employee", first_name=f"DMS Scope {token}", company=COMPANY, department=department.name,
+            gender=employee_gender(), date_of_birth="1990-01-01", date_of_joining="2025-01-01",
+            status="Active", user_id=user.name, create_user_permission=0,
+        ).insert()
+        category = frappe.get_doc({
+            "doctype": c.CATEGORY, "category_name": f"DMS Scope {token}",
+            scope.DEPARTMENT_ROWS: [{"department": department.name}],
+            scope.FULL_DEPARTMENTS: [{"department": department.name}],
+        }).insert()
+
+        self.set_access(self.folder, {**rules(), "read_departments": [parent.name]})
+        self.assertEqual(scope.category_level(category.name, user.name), scope.Access.FULL)
+        self.assertEqual(scope.scope_level(category.name, self.folder, user.name), scope.Access.DENY)
+        self.set_access(self.folder, {**rules(), "read_departments": [department.name]})
+        self.assertEqual(scope.scope_level(category.name, self.folder, user.name), scope.Access.READ)
+        frappe.db.set_value("Employee", employee.name, "status", "Inactive")
+        self.assertEqual(scope.category_level(category.name, user.name), scope.Access.DENY)
+        self.assertEqual(scope.folder_level(self.folder, user.name), scope.Access.DENY)
 
     def test_internal_record_unavailable_even_to_administrator(self):
         row = scope.settings_row(self.folder)

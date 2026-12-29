@@ -33,8 +33,9 @@ class TestCategoryAccess(TestCase):
     def test_only_me_preserves_native_owner_access(self):
         category = self.category(roles=(c.READER,), only_me=1, departments=("Engineering",))
         with patch.object(frappe, "get_cached_doc", return_value=category):
-            self.assertTrue(category_allowed("Test Category", "author", {c.READER}))
-            self.assertFalse(category_allowed("Test Category", "reader", {c.READER}))
+            with patch.object(scope, "get_user_departments", return_value={"Engineering"}):
+                self.assertTrue(category_allowed("Test Category", "author", {c.READER}))
+                self.assertFalse(category_allowed("Test Category", "reader", {c.READER}))
 
     def test_either_assignment_applies_and_view_wins(self):
         category = self.category(roles=(c.EDITOR,), full=(c.EDITOR,), departments=("Engineering",))

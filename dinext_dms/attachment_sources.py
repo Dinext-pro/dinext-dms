@@ -111,7 +111,7 @@ def _registrations(file, *, current=False, same_context=False):
     if same_context:
         filters.update(primary_doctype=file.attached_to_doctype, primary_name=file.attached_to_name)
     else:
-        filters["source_evidence"] = ["like", f'%"file":{canonical_json(file.name)},%']
+        filters["source_evidence"] = ["like", f'%{canonical_json(file.name)}%']
     for row in frappe.db.get_values(c.REVISION, filters, REGISTRATION_FIELDS, as_dict=True):
         evidence = _evidence(row.source_evidence)
         if (evidence.get("source_type") == "File" and evidence.get("file") == file.name

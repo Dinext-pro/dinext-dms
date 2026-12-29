@@ -122,7 +122,11 @@ class TestFileMarkers(FrappeTestCase):
         self.assertEqual(marker(self.source), 1)
         evidence["creation"] = "2000-01-01 00:00:00"
         frappe.db.set_value(c.REVISION, revision.name, "source_evidence", json.dumps(evidence))
-        self.source.db_set(IS_DMS, 1)
+        self.source.reload()
+        self.assertFalse(self.source.has_permission("read"))
+        from dinext_dms.file_markers import reconcile
+
+        reconcile(dry_run=False, file_names=[self.source.name])
         self.assertEqual(marker(self.source), 0)
 
     def test_legacy_files_preview_apply_and_repeat(self):

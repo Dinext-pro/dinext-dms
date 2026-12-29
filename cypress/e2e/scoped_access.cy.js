@@ -27,9 +27,10 @@ describe("Scoped folder permissions and Desk files", () => {
 
 	it("shows separate view and full assignments on the category form", () => {
 		loginDeskSession("Administrator");
-		visitDesk("/app");
-		cy.window().its("frappe.set_route").should("be.a", "function");
+		visitDesk("/app/document-management-console");
+		cy.get(".paperless-toolbar").should("be.visible");
 		cy.window().then(win => win.frappe.set_route("Form", "Document Category", fixture().category));
+		cy.window().its("cur_frm.doc.name").should("eq", fixture().category);
 		cy.get('[data-fieldname="custom_dinext_category_access"] button').should("be.visible").click();
 		for (const field of ["read_roles", "read_departments", "full_roles", "full_departments"]) {
 			cy.get(modal).find('.frappe-control[data-fieldname="' + field + '"]').should("be.visible");
@@ -70,15 +71,15 @@ describe("Scoped folder permissions and Desk files", () => {
 
 	it("denies File REST access and both original URLs to an unauthorized reader", () => {
 		loginDeskSession(data().reader);
-		const data = fixture();
-		const file = "/api/resource/File/" + encodeURIComponent(data.protected_file);
+		const f = fixture();
+		const file = "/api/resource/File/" + encodeURIComponent(f.protected_file);
 		cy.request({ url: file, failOnStatusCode: false, followRedirect: false }).then(response => {
 			expect(response.status).to.be.oneOf([403, 404]);
-			expect(JSON.stringify(response.body)).not.to.include(data.protected_name);
+			expect(JSON.stringify(response.body)).not.to.include(f.protected_name);
 		});
-		for (const url of [data.protected_url, data.public_url]) {
+		for (const url of [f.protected_url, f.public_url]) {
 			cy.request({ url, failOnStatusCode: false, followRedirect: false }).then(response => {
-				expect(String(response.body)).not.to.include(data.protected_content);
+				expect(String(response.body)).not.to.include(f.protected_content);
 				const html = String(response.headers["content-type"]).includes("text/html");
 				expect(response.status >= 400 || html, "the URL does not produce a file response").to.equal(true);
 			});
@@ -92,5 +93,6 @@ describe("Scoped folder permissions and Desk files", () => {
 		cy.request("/api/method/dinext_dms.desk_attachments.resolve_file?"
 			+ new URLSearchParams({ file: fixture().protected_file })).its("body.message")
 			.should("deep.equal", { document: fixture().document, revision: fixture().revision });
+		cy.request(fixture().protected_url).its("body").should("eq", fixture().protected_content);
 	});
 });

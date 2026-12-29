@@ -47,14 +47,14 @@ def association(file):
     return None
 
 
-def scoped_attachment(file):
+def scoped_attachment(file, *, unresolved_marker=True):
     if association_ref := association(file):
         record = frappe.db.get_value(c.DOCUMENT, association_ref[0], [c.OWNER_FIELD, "category", "folder"], as_dict=True)
         if record:
             return record.get(c.OWNER_FIELD) == c.PROVIDER or (
                 not record.get(c.OWNER_FIELD) and bool(record.category or record.folder)
             )
-    return bool(file.get(scope_access.IS_DMS) and not file.is_folder)
+    return unresolved_marker and bool(file.get(scope_access.IS_DMS) and not file.is_folder)
 
 
 def scope(file, user):
@@ -214,7 +214,7 @@ def guard_file_write(doc, method=None):
             scope_access.folder_level(doc.folder, frappe.session.user),
         ) < Access.FULL:
             _unavailable()
-    elif scoped_attachment(doc):
+    elif scoped_attachment(doc, unresolved_marker=False):
         destination = scope(doc, frappe.session.user)
         if not cint(doc.is_private) or (destination is not None and destination < Access.FULL):
             _unavailable()
