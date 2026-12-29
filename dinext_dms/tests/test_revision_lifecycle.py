@@ -94,7 +94,7 @@ class TestRevisionLifecycle(TestCase):
             patch.object(approvals, "verify_snapshot") as verify,
         ):
             approvals.validate_vote(record, c.WITHDRAWN)
-            editable.assert_called_once_with(parent, actor, "edit", allow_deleted=False)
+            editable.assert_called_once_with(parent, actor, "edit", allow_deleted=False, revision=record)
             verify.assert_called_once_with(parent, record)
             editable.return_value = False
             with self.assertRaises(frappe.PermissionError):

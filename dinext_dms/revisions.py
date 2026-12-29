@@ -365,7 +365,7 @@ def submit_revision(revision, request_id):
         from dinext_dms.access import document_allowed
 
         user = frappe.session.user
-        if document_allowed(parent, user, "register") and all(
+        if document_allowed(parent, user, "register", revision=record) and all(
             frappe.has_permission(c.REVISION, right, user=user, ignore_share_permissions=True)
             for right in ("write", "submit")
         ):
@@ -425,7 +425,7 @@ def register_archive(revision, request_id):
 
 def require_workflow_editor(parent, revision):
     actor = frappe.session.user
-    require_document(parent, "edit")
+    require_document(parent, "edit", revision=revision)
     if actor != "Administrator" and actor != revision.owner:
         frappe.throw(_("Only the author can submit this revision."), frappe.PermissionError)
 

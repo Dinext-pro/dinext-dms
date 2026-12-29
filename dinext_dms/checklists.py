@@ -19,7 +19,7 @@ def permission(revision):
     parent = read_catalog_record(c.DOCUMENT, revision.document)
     user = frappe.session.user
     read = revision_allowed(revision, user, parent=parent)
-    edit = read and document_allowed(parent, user, "edit") and (
+    edit = read and document_allowed(parent, user, "edit", revision=revision) and (
         (parent.get(c.WORKING) == revision.name and revisions.is_unsealed_draft(revision))
         or revisions.can_edit_current_fields(parent, revision)
     )
@@ -29,7 +29,7 @@ def permission(revision):
 @contextmanager
 def write_context(name):
     parent, revision = revisions.lock_revision(name)
-    require_document(parent, "edit")
+    require_document(parent, "edit", revision=revision)
     require_revision(revision, parent=parent)
     if not permission(revision)["edit"]:
         model.deny_edit()

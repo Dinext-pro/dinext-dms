@@ -149,6 +149,9 @@ def getdoctype(doctype: str, with_parent: int | bool = False, cached_timestamp: 
 def _extend_docinfo():
     info = frappe.response.get("docinfo")
     if info and info.get("doctype") and info.get("name"):
+        from dinext_dms.file_access import filter_docinfo
+
+        filter_docinfo(info)
         payload = desk_attachments.context(info["doctype"], str(info["name"]), info.get("attachments") or ())
         if payload:
             info["dms_attachments"] = payload
@@ -177,6 +180,12 @@ def get_docinfo(doctype: str | None = None, name: str | int | None = None, doc=N
     supplied = doc
     if isinstance(doc, str) and doc.lstrip().startswith("{"):
         supplied = frappe.parse_json(doc)
+    from dinext_dms import scope_access
+
+    if doctype == scope_access.FOLDER_ACCESS or (
+        hasattr(supplied, "get") and supplied.get("doctype") == scope_access.FOLDER_ACCESS
+    ):
+        scope_access.unavailable()
     if hasattr(supplied, "get") and supplied.get("doctype") == c.DOCUMENT:
         doctype, name = c.DOCUMENT, supplied.get("name")
     elif hasattr(supplied, "get") and supplied.get("doctype") == c.VERSION:

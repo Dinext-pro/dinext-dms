@@ -83,7 +83,10 @@ def _can_manage(parent, user):
     if user in (None, "Guest") or not frappe.db.get_value("User", user, "enabled"):
         return False
     with permission_user(user), require_primary_record_read():
-        return PUBLISHER in roles(user) and document_allowed(parent, user)
+        from dinext_dms.scope_access import Access, scope_level
+
+        return (PUBLISHER in roles(user) and document_allowed(parent, user)
+                and scope_level(parent.category, parent.get("folder"), user) == Access.FULL)
 
 
 def _eligible_revision(parent, user, revision_name=None):
@@ -103,7 +106,11 @@ def _eligible_revision(parent, user, revision_name=None):
         return None
     from dinext_dms.revisions import is_published_revision
 
-    if not revision.sealed_at or not is_published_revision(revision):
+    from dinext_dms.scope_access import Access, scope_level
+
+    if not revision.sealed_at or not is_published_revision(revision) or scope_level(
+        revision.category, revision.folder, user
+    ) < Access.FULL:
         return None
     with permission_user(user), require_primary_record_read():
         return revision if revision_allowed(revision, user, parent=parent) else None

@@ -31,7 +31,8 @@
 			if (rule?.required) field.reqd = 1;
 			if (editing && payload.provider === "dinext_dms" && df.fieldname === "folder") {
 				field.only_select = 1;
-				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery });
+				field.ignore_link_validation = 1;
+				field.get_query = () => ({ query: frappe.dinext_dms.documentCard.folderQuery, filters: { writable_only: 1 } });
 			}
 			if (editing && writable.has(df.fieldname)) {
 				// Frappe makes virtual fields read-only. This layout saves projected values through DMS.
@@ -220,9 +221,20 @@
 	}
 
 	function mount(parent, meta, payload, options = {}) {
-		const { editing = false, withPreview = false, active, onTab, versions = [], openVersion } = options;
+		const {
+			editing = false, withPreview = false, active, onTab, versions = [], openVersion, preparedChecklist,
+		} = options;
 		let onChanges = options.onChanges;
 		let checklistChanges = null;
+		if (preparedChecklist) {
+			const { list, items } = preparedChecklist;
+			const { checklists } = payload;
+			checklistChanges = {
+				lists: [...checklists.lists, list],
+				items: [...checklists.items, ...items],
+			};
+			payload = { ...payload, checklists: { ...checklists, ...checklistChanges } };
+		}
 		let checklistEditor;
 		let changesFrame = null;
 
@@ -377,7 +389,8 @@
 			for (const field of editableFields()) initialValues[field.df.fieldname] = fieldValue(field);
 		}
 		const visibleTabs = layout.tabs.filter(tab => !tab.hidden);
-		let initialTab = visibleTabs.find(tab => tab.df.fieldname === active);
+		const requestedTab = preparedChecklist ? checklistTab : active;
+		let initialTab = visibleTabs.find(tab => tab.df.fieldname === requestedTab);
 		if (editing && withPreview) {
 			const editableTabs = new Set(editableFields().map(field => field.tab));
 			if (payload.checklists?.summary.can_edit) editableTabs.add(layout.tabs.find(tab => tab.df.fieldname === checklistTab));

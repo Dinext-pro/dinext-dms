@@ -123,6 +123,7 @@ def seed(password=None, *, with_workflow=True):
                     "doctype": c.CATEGORY,
                     "category_name": name,
                     "roles_with_access": [{"role": c.READER}],
+                    "custom_dinext_full_roles": [{"role": c.READER}],
                 }
             ).insert()
     for user, assignments in (
@@ -233,6 +234,7 @@ def seed_workflow_diagram_scenario():
         "doctype": c.CATEGORY,
         "category_name": title,
         "roles_with_access": [{"role": c.READER}],
+        "custom_dinext_full_roles": [{"role": c.READER}],
     }).insert().name
     workflow = create_ui_escalation_workflow(category, name=title)
 
@@ -296,6 +298,7 @@ def seed_primary_access_category():
         "doctype": c.CATEGORY,
         "category_name": f"DMS Primary Access {identity}",
         "roles_with_access": [{"role": role}],
+        "custom_dinext_full_roles": [{"role": role}],
     }).insert().name
     frappe.get_doc("User", AUTHOR).add_roles(role)
     frappe.get_doc("User", READER).add_roles(role, c.ACKNOWLEDGER)
@@ -348,7 +351,8 @@ def seed_configured_acknowledgment(password=None, *, publish_successor=False):
     category = "DMS-LOCAL-DEMO Configured Notices " + run
     role = "DMS-LOCAL-DEMO Notice Recipient"
     frappe.get_doc({"doctype": c.CATEGORY, "category_name": category,
-                    "roles_with_access": [{"role": c.READER}]}).insert()
+                    "roles_with_access": [{"role": c.READER}],
+                    "custom_dinext_full_roles": [{"role": c.READER}]}).insert()
     if not frappe.db.exists("Role", role):
         frappe.get_doc({"doctype": "Role", "role_name": role}).insert()
     for user in (READER, REVIEWER_1):
@@ -506,6 +510,7 @@ def seed_revision_exit_scenarios(password=None):
         "category_name": f"DMS Acceptance Withdrawal {run}",
         c.CATEGORY_MODE: c.CONTROLLED,
         "roles_with_access": [{"role": c.READER}],
+        "custom_dinext_full_roles": [{"role": c.READER}],
     }).insert().name
     for user in (REVIEWER_1, REVIEWER_2):
         frappe.share.add("Project", project, user, read=1)
@@ -731,6 +736,7 @@ def seed_document_metadata_scenarios():
             frappe.set_user(actor)
             category = frappe.get_doc({
                 "doctype": c.CATEGORY, "category_name": name, c.CATEGORY_MODE: c.ARCHIVE,
+                "roles_with_access": [{"role": c.READER}], "custom_dinext_full_roles": [{"role": c.READER}],
                 FIELD_RULES: [{"fieldname": field, "visibility": visibility}
                               for field in ("custom_dms_test_reference", "custom_dms_test_lines")],
             }).insert()
@@ -776,6 +782,7 @@ def seed_workflow_request_cards():
             "category_name": f"DMS Workflow {title} {run}",
             c.APPROVAL_SELECTION_POLICY: mode,
             "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert().name
 
     role = category("Role", "Disabled")

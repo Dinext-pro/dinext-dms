@@ -141,7 +141,8 @@ def _available(filters, tag_options, *, can_use=True, tree=None):
         if filters["folder"]:
             from dinext_dms.folders import FolderTree
 
-            if filters["folder"] not in (tree or FolderTree()).visible:
+            tree = tree or FolderTree()
+            if tree.policy.resolve(filters["folder"]) not in tree.visible:
                 return False
     user = frappe.session.user
     user_roles = roles(user)
@@ -544,14 +545,17 @@ def _document_details(document, *, include_workflow=True, revision=None, preferr
             if actions or item is result["working"]:
                 item["approval_actions"] = actions
     from dinext_dms.sharing import can_share
+    from dinext_dms.trash import can_manage_lifecycle
 
     selected = _selected_revision(result, revision, preferred_revision)
+    selected_record = frappe.get_doc(c.REVISION, selected)
     card: ConsoleDocumentResponse = {
         **result,
         "can_share": bool(result["effective"] and can_share(parent, result["effective"]["name"])),
         "expiry_date": parent.get("expiry_date"),
         "review_date": parent.get("review_date"),
-        "can_edit_tags": document_allowed(parent, frappe.session.user, "edit"),
+        "can_edit_tags": document_allowed(parent, frappe.session.user, "edit", revision=selected_record),
+        "can_trash": can_manage_lifecycle(parent, frappe.session.user),
         "tags": _with_tags((selected,), _tag_options())[selected],
     }
     _add_file_metadata(card["history"])
@@ -617,7 +621,9 @@ def get_revision_fields(document: str, revision: str | None = None) -> RevisionF
         if not revision:
             frappe.throw(_("Select a revision."))
         source = read_catalog_record(c.REVISION, revision)
-        fields = managed_payload(read_catalog_record(c.DOCUMENT, form_input["document"]), source)
+        parent = read_catalog_record(c.DOCUMENT, form_input["document"])
+        fields = managed_payload(parent, source)
+        fields["can_edit_tags"] = document_allowed(parent, frappe.session.user, "edit", revision=source)
         from dinext_dms.checklists import projection
 
         if checklists := projection(source):
@@ -690,11 +696,12 @@ def quick_edit(document: str, revision: str, title=None, document_number=None,
 
 @frappe.whitelist(methods=["POST"])
 def update_tags(document: str, add=None, remove=None, revision: str | None = None):
+    from dinext_dms.access import require_revision_edit
+
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent, "edit")
     selected = revision or _selected_revision(catalog.detail(document))
     record = frappe.get_doc(c.REVISION, selected, for_update=True)
-    require_revision(record, parent=parent)
+    require_revision_edit(record, parent=parent)
     allowed = {tag.name: tag for tag in _tag_options()}
     additions, removals = set(_names(add)), set(_names(remove))
     if (
@@ -764,7 +771,9 @@ def list_saved_views() -> list[SavedViewResponse]:
                 from dinext_dms.folders import FolderTree
 
                 tree = FolderTree()
-            row_folder = tree.visible.get(folder) if folder else None
+            row_folder = tree.visible.get(tree.policy.resolve(folder)) if folder else None
+            if row_folder:
+                filters["folder"] = tree.safe_reference(row_folder.name)
             folder_unavailable = bool(folder and (not row_folder or (
                 stored.get("folder_creation") and stored["folder_creation"] != str(row_folder.creation)
             )))
@@ -807,8 +816,13 @@ def save_saved_view(view_name: str, filters) -> SavedViewResponse:
     doc = frappe.get_doc(VIEW, name, for_update=True) if previous else frappe.new_doc(VIEW)
     doc.user = user
     doc.view_name = title
-    identity = {"folder_creation": str(tree.visible[values["folder"]].creation)} if tree else {}
-    doc.filters_json = json.dumps({**VIEW_SCHEMA, **values, **identity}, ensure_ascii=False)
+    stored = {**VIEW_SCHEMA, **values}
+    if tree:
+        folder = tree.policy.resolve(values["folder"])
+        stored["folder_creation"] = str(tree.visible[folder].creation)
+        stored["folder"] = tree.policy.reference(folder) or folder
+        values["folder"] = tree.safe_reference(folder)
+    doc.filters_json = json.dumps(stored, ensure_ascii=False)
     if previous:
         doc.save(ignore_permissions=True)
     else:

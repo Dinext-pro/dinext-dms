@@ -9,21 +9,33 @@ from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, now_datetime
 
 from dinext_dms import constants as c, revision_tags
-from dinext_dms.access import document_allowed, require_document
+from dinext_dms.access import document_allowed, roles
 from dinext_dms.catalog import related_constraints, revision_view
 from dinext_dms.console_models import TrashCatalogFormInput, TrashCatalogResponse, TrashedDocument, TrashedRevision
 from dinext_dms.console_settings import page_size
 from dinext_dms.file_markers import refresh_registered_sources
 from dinext_dms.revisions import _enqueue_index_update
+from dinext_dms.scope_access import Access, scope_level
 from dinext_dms.storage import remove_blob
 from dinext_dms.versions import version_fields, version_filters
 
 _ACTIVE_ROUNDS = ("Open", "Stalled", "Finalizing", "Conflicted")
 
 
+def can_manage_lifecycle(parent, user, *, allow_deleted=False):
+    if not document_allowed(parent, user, "edit", allow_deleted=allow_deleted):
+        return False
+    user_roles = roles(user)
+    revisions = frappe.get_all(c.REVISION, filters={"document": parent.name},
+                               fields=["category", "folder"], limit_page_length=0)
+    return all(scope_level(row.category or parent.category, row.folder, user, user_roles) == Access.FULL
+               for row in revisions)
+
+
 def _locked(document, *, deleted):
     parent = frappe.get_doc(c.DOCUMENT, document, for_update=True)
-    require_document(parent, "edit", allow_deleted=deleted)
+    if not can_manage_lifecycle(parent, frappe.session.user, allow_deleted=deleted):
+        frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
     if bool(parent.is_deleted) != deleted:
         frappe.throw(_("The document has already changed. Refresh the console."))
     return parent
@@ -101,7 +113,7 @@ def list_trashed(start=0, query="", filters=None) -> TrashCatalogResponse:
     ):
         for name in names:
             parent = frappe.get_doc(c.DOCUMENT, name)
-            if not document_allowed(parent, user, "edit", allow_deleted=True):
+            if not can_manage_lifecycle(parent, user, allow_deleted=True):
                 continue
             revision = parent.get(c.EFFECTIVE) or parent.get(c.WORKING)
             if not revision_tags.matches(revision, tags):

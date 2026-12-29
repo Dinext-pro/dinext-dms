@@ -86,6 +86,8 @@ def simultaneous_guest(project):
     frappe.local.conf = frappe._dict(frappe.conf)
     frappe.local.conf[sharing.ENABLED_CONFIG] = 1
     category = frappe.get_doc({"doctype": c.CATEGORY, "category_name": "DMS guest race " + frappe.generate_hash(length=10),
+                               "roles_with_access": [{"role": c.READER}],
+                               "custom_dinext_full_roles": [{"role": c.READER}],
                                sharing.CATEGORY_POLICY: 1}).insert()
     revision = ingest(filename="guest.txt", content=b"Synthetic last view", title=category.name,
                       company=COMPANY, category=category.name, primary_doctype="Project", primary_name=project,

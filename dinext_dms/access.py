@@ -12,7 +12,8 @@ from frappe.utils import cint
 
 from document_management.frappe_document_management.utils.document_access import get_user_departments, matches_access_rules
 
-from dinext_dms import constants as c
+from dinext_dms import constants as c, scope_access
+from dinext_dms.scope_access import Access, category_level
 from dinext_dms.attachment_sources import origin_allowed
 from dinext_dms.target_records import company_links, target_creation, target_meta
 
@@ -26,7 +27,7 @@ REVISION_PRIMARY_FIELDS = (
     "primary_doctype", "primary_name", "primary_creation",
     "metadata_snapshot", "source_evidence", "source_attachment_key",
 )
-PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE, c.REVISION_TAG)
+PROTECTED_DOCTYPES = (c.REVISION, c.REFERENCE, c.REVISION_TAG, scope_access.FOLDER_ACCESS)
 
 
 def require_no_protected_shares(doctypes):
@@ -238,24 +239,7 @@ def can_create_document(user):
 
 
 def category_allowed(name, user, user_roles):
-    if not name or not user or user == "Guest":
-        return False
-    try:
-        category = frappe.get_cached_doc(c.CATEGORY, name)
-    except frappe.DoesNotExistError:
-        frappe.clear_last_message()
-        return False
-    if user == "Administrator":
-        return True
-    allowed_roles = {row.role for row in category.get("roles_with_access") or () if row.role}
-    if allowed_roles and not allowed_roles.intersection(user_roles):
-        return False
-    if cint(category.get("only_me")) and category.get("owner") != user:
-        return False
-    allowed_departments = {row.department for row in category.get("departments_with_access") or () if row.department}
-    if allowed_departments and not allowed_departments.intersection(get_user_departments(user)):
-        return False
-    return True
+    return category_level(name, user, user_roles) >= Access.READ
 
 
 def _document_access_matches(document, user, user_roles):
@@ -299,7 +283,7 @@ def dms_submit_permissions(revision):
         _DMS_SUBMIT_REVISION.reset(token)
 
 
-def document_allowed(document, user, purpose="read", *, allow_deleted=False):
+def document_allowed(document, user, purpose="read", *, allow_deleted=False, revision=None):
     if (
         not user or user == "Guest" or document.get(c.OWNER_FIELD) != c.PROVIDER
         or (document.is_deleted and not allow_deleted)
@@ -309,16 +293,31 @@ def document_allowed(document, user, purpose="read", *, allow_deleted=False):
     expected = {
         "read": set(c.ROLES),
         "edit": {c.EDITOR},
+        "read_draft": {c.EDITOR},
         "create": {c.EDITOR},
         "register": {c.REGISTRAR},
         "approve": {c.APPROVER},
     }[purpose]
     if user != "Administrator" and not expected.intersection(user_roles):
         return False
-    required = ("read",) + (("write",) if purpose == "edit" else ("create",) if purpose == "create" else ())
+    required = ("read",) + (
+        ("write",) if purpose in {"edit", "read_draft"} else ("create",) if purpose == "create" else ()
+    )
     if any(not document_role_permission(user, right, document) for right in required):
         return False
-    if not category_allowed(document.category, user, user_roles):
+    minimum = Access.FULL if purpose in {"create", "edit", "register"} else Access.READ
+    if revision is not None and revision.document != document.name:
+        return False
+    # A parent read is the first step in selecting a readable edition. The
+    # projected File, card and catalog always check the selected edition too.
+    location = (revision.get("folder") if revision is not None
+                else document.get("folder") if minimum == Access.FULL else None)
+    if not document.category or scope_access.scope_level(document.category, location, user, user_roles) < minimum:
+        return False
+    revision_category = revision.get("category") if revision is not None else None
+    if revision_category and revision_category != document.category and category_level(
+        revision_category, user, user_roles
+    ) < minimum:
         return False
     guest_grant = purpose == "read" and _GUEST_CARD_GRANT.get() == (document.name, user)
     if user != "Administrator" and not guest_grant and not _document_access_matches(document, user, user_roles):
@@ -378,20 +377,20 @@ def revision_primary_is_visible(document, user):
 
 def _revision_policy(revision, user, *, parent=None):
     parent = parent or _revision_parent(revision.document)
-    if not parent or not document_allowed(parent, user):
+    if not parent or not document_allowed(parent, user, revision=revision):
         return False
     from dinext_dms.revisions import was_published
 
     if was_published(revision):
         return True
-    if user == "Administrator" or document_allowed(parent, user, "edit"):
+    if user == "Administrator" or document_allowed(parent, user, "read_draft", revision=revision):
         return True
     if revision.get("publication_status") == c.AWAITING_EFFECTIVE_DATE:
         return False
     from dinext_dms.revisions import is_unsealed_draft
 
     if is_unsealed_draft(revision):
-        if parent.get(c.WORKING) != revision.name or not document_allowed(parent, user, "register"):
+        if parent.get(c.WORKING) != revision.name or not document_allowed(parent, user, "register", revision=revision):
             return False
         from dinext_dms.approvals import approval_route
 
@@ -426,14 +425,21 @@ def _revision_policy(revision, user, *, parent=None):
     )
 
 
-def require_document(document, purpose="read", *, allow_deleted=False):
-    if not document_allowed(document, frappe.session.user, purpose, allow_deleted=allow_deleted):
+def require_document(document, purpose="read", *, allow_deleted=False, revision=None):
+    if not document_allowed(document, frappe.session.user, purpose, allow_deleted=allow_deleted, revision=revision):
         frappe.throw(_("You do not have access to this document."), frappe.PermissionError)
 
 
 def require_revision(revision, *, parent=None):
     if not revision_allowed(revision, frappe.session.user, parent=parent):
         frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
+
+
+def require_revision_edit(revision, *, parent=None):
+    parent = parent or _revision_parent(revision.document)
+    if not parent or not document_allowed(parent, frappe.session.user, "edit", revision=revision):
+        frappe.throw(_("You do not have access to this revision."), frappe.PermissionError)
+    require_revision(revision, parent=parent)
 
 
 def revision_permission(doc=None, ptype="read", user=None, **kwargs):
@@ -468,10 +474,11 @@ def revision_permission(doc=None, ptype="read", user=None, **kwargs):
             if not _revision_policy(source, user, parent=parent):
                 return False
             return (
-                (parent.get(c.WORKING) == source.name and is_unsealed_draft(source))
+                (parent.get(c.WORKING) == source.name and is_unsealed_draft(source)
+                 and document_allowed(parent, user, "register", revision=source))
                 or building_round_for(source.name)
-                or document_allowed(parent, user, "edit")
-                or document_allowed(parent, user, "approve")
+                or document_allowed(parent, user, "edit", revision=source)
+                or (dms_operation and document_allowed(parent, user, "approve", revision=source))
                 or (
                     # Frappe checks submit permission also for a 1 → 1 update.
                     source.docstatus == 1

@@ -135,10 +135,11 @@
 
 	const folderQuery = "dinext_dms.folders.get_folder_options";
 
-	function folderField(defaultValue = "") {
+	function folderField(defaultValue = "", writableOnly = false) {
 		return {
 			fieldname: "folder", fieldtype: "Link", options: "File", label: __("Folder"),
-			default: defaultValue, only_select: 1, get_query: () => ({ query: folderQuery }),
+			default: defaultValue, only_select: 1, ignore_link_validation: 1,
+			get_query: () => ({ query: folderQuery, filters: { writable_only: Number(writableOnly) } }),
 		};
 	}
 
@@ -149,7 +150,8 @@
 		const fields = [
 			{ fieldtype: "Data", fieldname: "title", label: __("Title"), reqd: 1 },
 			{ fieldtype: "Select", fieldname: "category", label: __("Category"),
-				options: ["", ...settings.categories.map(({ name }) => name)], reqd: 1, onchange: updateFolderField },
+				options: ["", ...settings.categories.filter(category => category.can_write_documents).map(({ name }) => name)],
+				reqd: 1, onchange: updateFolderField },
 			{ fieldtype: "Select", fieldname: "company", label: __("Company"),
 				options: context?.company ? [context.company] : ["", ...settings.companies],
 				default: context?.company, read_only: Boolean(context?.company), reqd: 1, onchange: updateFolderField },
@@ -157,7 +159,7 @@
 				typeName: "primary_doctype", typeLabel: __("Primary Context Type"),
 				recordName: "primary_name", recordLabel: __("Primary Context"),
 			})),
-			folderField(folder),
+			folderField(folder, true),
 			{ fieldtype: "Button", fieldname: "choose_original", label: __("Upload"), click: selectOriginal },
 			{ fieldtype: "HTML", fieldname: "original" },
 		];
@@ -652,7 +654,7 @@
 		}
 		available.push({ key: "download", label: __("Download Original File"), icon: "fa-download",
 			href: revisionUrl(item.name, "original") });
-		if (detail.can_edit_tags) {
+		if (detail.can_trash) {
 			add("trash", __("Move to Trash"), "fa-trash-o", () => tools.moveToTrash(detail.name));
 		}
 		return available;

@@ -38,7 +38,7 @@ class TestApiContracts(TestCase):
         from dinext_dms.models import ManageFolderFormInput
 
         self.assertEqual(ManageFolderFormInput.__required_keys__, {"operation"})
-        self.assertEqual(ManageFolderFormInput.__optional_keys__, {"folder", "parent", "title", "is_private", "is_dms"})
+        self.assertEqual(ManageFolderFormInput.__optional_keys__, {"folder", "parent", "title", "is_private", "is_dms", "access"})
         hints = get_type_hints(ManageFolderFormInput)
         self.assertEqual(set(get_args(hints["operation"])), {"create", "move", "update", "delete"})
 
@@ -56,6 +56,8 @@ class TestFolderOptionInputs(TestCase):
             permissions=lambda name: {"move": name == self.source},
             descendants=lambda name: set(),
             can_write=lambda name: name == self.target,
+            policy=SimpleNamespace(resolve=lambda name: name),
+            safe_reference=lambda name: name,
         )
         db = SimpleNamespace(exists=lambda doctype, name: (doctype, name) == ("DocType", "File"))
         if not hasattr(frappe.local, "flags"):

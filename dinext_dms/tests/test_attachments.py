@@ -174,7 +174,9 @@ class TestAttachmentRegistration(FrappeTestCase):
         self.assertEqual(result["status"], "added")
         original = frappe.get_doc("File", self.file.name)
         self.assertEqual(Path(original.get_full_path()).read_bytes(), self.content)
-        self.assertFalse(frappe.db.get_value("File", self.file.name, "is_private"))
+        self.assertTrue(original.is_private)
+        self.assertTrue(original.file_url.startswith("/private/files/"))
+        self.assertFalse(Path(self.file.get_full_path()).exists())
 
         frappe.set_user("Administrator")
         frappe.share.remove("Project", self.project, AUTHOR)
@@ -182,6 +184,22 @@ class TestAttachmentRegistration(FrappeTestCase):
         self.assertEqual(self.candidates(), [])
         with self.assertRaises(frappe.PermissionError):
             api.read_revision(result["revision"])
+
+    def test_shared_public_original_cannot_be_registered(self):
+        token = frappe.generate_hash(length=12)
+        content = token.encode()
+        self.file = save_file(f"shared-{token}.txt", content, "Project", self.project, is_private=0)
+        other = seed_attachment_project(f"DMS shared attachment {token}", unique_name=True)
+        alias = save_file(f"shared-{token}.txt", content, "Project", other, is_private=0)
+        self.assertEqual(alias.file_url, self.file.file_url)
+        self.assertNotEqual(alias.name, self.file.name)
+        frappe.set_user(AUTHOR)
+        with self.assertRaisesRegex(frappe.ValidationError, "shared by other records"):
+            self.register(self.entry())
+        self.file.reload()
+        self.assertFalse(self.file.is_private)
+        self.assertEqual(Path(self.file.get_full_path()).read_bytes(), content)
+        self.assertFalse(frappe.db.exists(c.DOCUMENT, {c.TARGET_NAME: self.project}))
 
     def test_legacy_registration_resolves_to_same_attachment(self):
         from dinext_dms import migration

@@ -276,6 +276,7 @@ class TestConsole(FrappeTestCase):
             "doctype": c.CATEGORY,
             "category_name": "DMS related type " + frappe.generate_hash(length=12),
             "roles_with_access": [{"role": c.EDITOR}],
+            "custom_dinext_full_roles": [{"role": c.EDITOR}],
         }).insert()
         note = frappe.get_doc({
             "doctype": "Note", "title": "DMS-LOCAL-DEMO type picker " + frappe.generate_hash(length=12),
@@ -706,6 +707,7 @@ class TestConsole(FrappeTestCase):
                 "category_name": "DMS View " + frappe.generate_hash(length=12),
                 c.CATEGORY_MODE: c.ARCHIVE,
                 "roles_with_access": [{"role": c.READER}],
+                "custom_dinext_full_roles": [{"role": c.READER}],
             }
         ).insert()
         self.make_document(category=category.name)
@@ -729,6 +731,7 @@ class TestConsole(FrappeTestCase):
 
         frappe.set_user("Administrator")
         category.set("roles_with_access", [{"role": c.EDITOR}])
+        category.set("custom_dinext_full_roles", [{"role": c.EDITOR}])
         category.save()
         frappe.set_user(READER)
         self.assertIsNone(matching_views()[0]["filters"])

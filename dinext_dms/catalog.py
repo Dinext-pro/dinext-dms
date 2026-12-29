@@ -8,7 +8,6 @@ from frappe.utils import cint
 
 from dinext_dms import authors, constants as c, revision_tags
 from dinext_dms.access import (
-    category_allowed,
     can_create_document,
     can_import_attachments,
     can_use_documents,
@@ -30,6 +29,7 @@ from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.models import RevisionSummary, TargetRecord
 from dinext_dms.revisions import can_discard_revision, display_state, was_published
+from dinext_dms.scope_access import Access, category_level
 from dinext_dms.versions import version_filters
 from dinext_dms.target_records import target_creation
 
@@ -153,7 +153,9 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         pinned = frappe.get_doc(c.REVISION, revision)
         if pinned.document != document:
             frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
-        require_revision(pinned, parent=parent)
+        from dinext_dms.access import require_revision_edit
+
+        require_revision_edit(pinned, parent=parent)
         if relation == "Evidence" and not was_published(pinned):
             frappe.throw(_("Evidence must refer to a published revision."))
     return insert_reference(document, target, revision, relation, check_rule=True, company=parent.get(c.COMPANY))
@@ -200,8 +202,9 @@ def options() -> CatalogOptionsResponse:
     for name in frappe.get_all(
         c.CATEGORY, pluck="name", order_by="name"
     ):
-        if category_allowed(name, user, user_roles):
-            categories.append({"name": name})
+        level = category_level(name, user, user_roles)
+        if level >= Access.READ:
+            categories.append({"name": name, "can_write_documents": level == Access.FULL})
     return {
         "can_create": can_create_document(user),
         "can_import_attachments": can_import_attachments(user),
