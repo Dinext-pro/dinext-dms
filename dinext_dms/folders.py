@@ -508,6 +508,8 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
     _full_folder(record)
     if not _file_permission("delete" if operation == "delete" else "write", record, physical=True):
         _unavailable()
+    if access is not None:
+        scope_access.check_settings_version(record.name, access)
     old_parent = FolderTree().safe_reference(next((ancestor.name for ancestor in source_path[1:] if _marked(ancestor)), ""))
     if operation == "delete":
         _require_empty(record.name)

@@ -36,6 +36,12 @@ class Access(IntEnum):
     FULL = 2
 
 
+class FolderAccessConflict(frappe.TimestampMismatchError):
+    """The folder permissions changed after the editor opened."""
+
+    http_status_code = 409
+
+
 class Subject(NamedTuple):
     roles: frozenset
     departments: frozenset
@@ -305,14 +311,19 @@ def settings_payload(folder, user):
     }
 
 
-def save_settings(folder, payload):
+def check_settings_version(folder, payload):
     if not isinstance(payload, dict) or payload.keys() != {"inherit", "assignments", "version"}:
         frappe.throw(_("Invalid folder access settings."))
     if type(payload["inherit"]) is not bool or not isinstance(payload["version"], str):
         frappe.throw(_("Invalid folder access settings."))
     record = settings_row(folder, lock=True)
     if payload["version"] != (str(record.modified) if record else ""):
-        frappe.throw(_("Folder access changed. Reopen the settings and try again."), frappe.TimestampMismatchError)
+        frappe.throw(_("Folder access changed. Reopen the settings and try again."), FolderAccessConflict)
+    return record
+
+
+def save_settings(folder, payload):
+    record = check_settings_version(folder, payload)
     values = normalize_assignments(payload["assignments"])
     inherit = payload["inherit"]
     if record and (bool(record.inherit), json.loads(record.assignments or "{}")) == (inherit, values):

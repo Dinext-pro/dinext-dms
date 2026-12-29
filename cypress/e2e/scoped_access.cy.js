@@ -111,7 +111,6 @@ describe("Scoped folder permissions and Desk files", () => {
 	it("preserves the saved folder name and access after a concurrent update", () => {
 		enterAccessFolders();
 		const f = fixture();
-		cy.intercept("POST", endpoint + "manage_folder").as("saveStale");
 		getFolderAccess(f.second).then(original => {
 			openFolderSettings(f.second_label);
 			cy.get(folderDialog).find('[data-fieldname="title"] input').type(" stale");
@@ -125,12 +124,11 @@ describe("Scoped folder permissions and Desk files", () => {
 					assignments: { ...original.assignments, full_roles: [editorRole], read_roles: [f.view_role] },
 				}},
 			})).its("status").should("eq", 200);
+			getFolderAccess(f.second).its("version").should("not.eq", original.version);
 		});
+		cy.intercept("POST", endpoint + "manage_folder").as("saveStale");
 		submit();
-		cy.wait("@saveStale").its("response").should(response => {
-			expect(response.statusCode).to.be.within(400, 499);
-			expect(response.body.exc_type).to.equal("TimestampMismatchError");
-		});
+		cy.wait("@saveStale").its("response.statusCode").should("eq", 409);
 		cy.get(folderDialog).find('[data-fieldname="feedback"][role="alert"]').should("contain.text", "Folder access changed");
 		getFolderAccess(f.second).its("assignments.read_roles").should("deep.equal", [f.view_role]);
 	});
@@ -201,7 +199,13 @@ describe("Scoped folder permissions and Desk files", () => {
 		const host = '[data-fieldname="custom_dinext_category_access"]:visible';
 		cy.get(host).should("contain.text", editorRole);
 		cy.get(host).find("input, button").should("not.exist");
-		cy.get("body").find(saveCategory).should("not.exist");
+		cy.window().then(win => cy.request({
+			method: "PUT",
+			url: "/api/resource/Document%20Category/" + encodeURIComponent(fixture().editable_category),
+			headers: { "X-Frappe-CSRF-Token": win.frappe.csrf_token },
+			body: { only_me: 1 },
+			failOnStatusCode: false,
+		})).its("status").should("eq", 403);
 	});
 
 	it("rejects direct REST reads and writes for the administrator", () => {

@@ -226,10 +226,12 @@ class TestScopedAccess(FrappeTestCase):
         original = folders.get_folder_access(self.folder)["version"]
         self.set_access(self.folder, rules(view=(c.READER,)))
         row = scope.settings_row(self.folder)
-        with self.assertRaises(frappe.TimestampMismatchError):
-            folders.manage_folder("update", folder=self.folder, title="Stale rename", access=json.dumps({
-                "inherit": False, "version": original, "assignments": rules(full=(c.READER,)),
-            }))
+        with patch.object(folders, "rename_doc") as rename:
+            with self.assertRaises(scope.FolderAccessConflict):
+                folders.manage_folder("update", folder=self.folder, title="Stale rename", access=json.dumps({
+                    "inherit": False, "version": original, "assignments": rules(full=(c.READER,)),
+                }))
+            rename.assert_not_called()
         self.assertEqual(scope.settings_row(self.folder).name, row.name)
         self.assertEqual(folders.get_folder_access(self.folder)["assignments"], rules(view=(c.READER,)))
 
