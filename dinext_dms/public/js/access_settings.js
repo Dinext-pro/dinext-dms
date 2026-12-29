@@ -61,7 +61,8 @@
 		const result = [];
 		for (const [level, title] of Object.entries(levels)) {
 			result.push({
-				fieldname: level + "_access_section", fieldtype: "Section Break", label: title(), depends_on: dependsOn,
+				fieldname: level + "_access_section", fieldtype: "Section Break", label: title(),
+				css_class: "dms-access-group", depends_on: dependsOn,
 			});
 			for (const [subject, { doctype, label, placeholder }] of Object.entries(subjects)) {
 				if (subject === "departments") result.push({ fieldtype: "Column Break" });

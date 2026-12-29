@@ -2,6 +2,14 @@ const fields = ["read_roles", "read_departments", "full_roles", "full_department
 
 export const subjectPicker = (scope, field) => scope + ' .frappe-control[data-fieldname="' + field + '"]:visible';
 
+export function setDeskTheme(theme) {
+	cy.window().then(win => {
+		win.document.documentElement.setAttribute("data-theme-mode", theme);
+		win.frappe.ui.set_theme(theme);
+	});
+	cy.get("html").should("have.attr", "data-theme", theme);
+}
+
 export function checkSubjectPickers(scope) {
 	for (const field of fields) {
 		cy.get(subjectPicker(scope, field)).should($field => {
@@ -14,6 +22,14 @@ export function checkSubjectPickers(scope) {
 			expect(input.placeholder).not.to.be.empty;
 		});
 	}
+	cy.get(scope).find('.frappe-control[data-fieldtype="DMSAccessSubjects"]:visible input').should($inputs => {
+		if ($inputs[0].ownerDocument.documentElement.clientWidth >= 576) return;
+		const edges = $inputs.toArray().map(input => {
+			const { left, right } = input.getBoundingClientRect();
+			return [Math.round(left), Math.round(right)];
+		});
+		expect(edges, "all mobile pickers align on both edges").to.deep.equal(Array(fields.length).fill(edges[0]));
+	});
 }
 
 export function chooseSubject(scope, field, search, name = search, keyboard = false) {

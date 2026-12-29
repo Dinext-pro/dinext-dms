@@ -1,4 +1,4 @@
-import { checkSubjectPickers } from "../support/access_settings";
+import { checkSubjectPickers, setDeskTheme } from "../support/access_settings";
 import { loginDeskSession, visitDesk } from "../support/desk";
 
 function visitRussianDesk(path) {
@@ -57,11 +57,11 @@ describe("DMS Russian localization", () => {
 		cy.viewport(390, 844);
 		visitRussianDesk("/app/document-management-console");
 		cy.get(".paperless-toolbar").should("be.visible");
-		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
 		cy.window().then(win => win.frappe.set_route("Form", "Document Category", category));
 		cy.window().its("cur_frm.doc.name").should("eq", category);
 		const section = ".dms-category-permissions:visible";
 		cy.contains(section + " .section-head", "Только просмотр").should("be.visible");
+		setDeskTheme("dark");
 		cy.contains(section + " .section-head", "Полный доступ").should("be.visible");
 		cy.get(section).find('input[placeholder="Найти роль"]').should("have.length", 2);
 		cy.get(section).find('input[placeholder="Найти подразделение"]').should("have.length", 2);

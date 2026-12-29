@@ -1,4 +1,4 @@
-import { checkSubjectPickers, chooseSubject, subjectPicker } from "../support/access_settings";
+import { checkSubjectPickers, chooseSubject, setDeskTheme, subjectPicker } from "../support/access_settings";
 import { loginDeskSession, readyDeskDialog, visitDesk } from "../support/desk";
 import { action, base, checkField, data, modal, openMenu, submit, trail } from "../support/folders";
 
@@ -137,7 +137,7 @@ describe("Scoped folder permissions and Desk files", () => {
 		cy.window().its("frappe.boot.lang").should("eq", "ru");
 		openFolderSettings(fixture().localized_label);
 		cy.viewport(390, 844);
-		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
+		setDeskTheme("dark");
 		cy.get(folderDialog).find(".modal-title").should("have.text", "Изменить папку");
 		checkField("inherit").then($input => {
 			if ($input.prop("checked")) cy.wrap($input).uncheck();
@@ -155,7 +155,7 @@ describe("Scoped folder permissions and Desk files", () => {
 
 	it("edits and saves category permissions within the category card", () => {
 		openCategory();
-		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "light"));
+		setDeskTheme("light");
 		cy.get(modal).should("not.exist");
 		checkSubjectPickers(categoryForm);
 		const readRoles = subjectPicker(categoryForm, "read_roles");

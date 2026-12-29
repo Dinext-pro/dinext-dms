@@ -8,6 +8,11 @@
 	outline-offset: 1px;
 }
 
+.frappe-control[data-fieldtype="DMSAccessSubjects"] input::placeholder {
+	color: var(--text-muted);
+	opacity: 1;
+}
+
 .frappe-control[data-fieldtype="DMSAccessSubjects"] .tb-selected-value {
 	max-width: 100%;
 	white-space: normal;
@@ -26,4 +31,10 @@
 
 .dms-category-permissions .form-column {
 	min-width: 0;
+}
+
+@media (max-width: 575.98px) {
+	.modal-body .form-section.dms-access-group > .section-body > .form-column {
+		padding-inline: 0;
+	}
 }
