@@ -105,7 +105,9 @@ def scope(file, user):
             return Access.READ
         if not parent.get(c.OWNER_FIELD) and (parent.category or parent.get("folder")):
             return scope_access.scope_level(parent.category, parent.get("folder"), user)
-    if file.get(scope_access.IS_DMS):
+    # Incoming edits cannot confer DMS identity. Keep a saved marker closed
+    # when the registered revision can no longer be resolved.
+    if file.get(scope_access.IS_DMS) and frappe.db.get_value("File", file.name, scope_access.IS_DMS):
         return Access.DENY
     return None
 
