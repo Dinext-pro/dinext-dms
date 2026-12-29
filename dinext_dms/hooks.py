@@ -229,7 +229,6 @@ doc_events["Document Category"] = {"validate": [
 document_management_guest_share_resolver = {"dinext_dms": "dinext_dms.sharing.resolve_guest_share"}
 before_request = [
     "dinext_dms.scope_access.guard_internal_route",
-    "dinext_dms.file_access.guard_file_download",
     "dinext_dms.chat_storage.route_chat_upload_callback",
     "dinext_dms.versions.guard_native_version_request",
 ]

@@ -160,7 +160,7 @@ def _exclude(doctype, denied, user):
 class ScopedFile(File):
     def before_insert(self):
         if scoped_attachment(self):
-            if (self.file_url or "").startswith("/files/"):
+            if (self.get("file_url") or "").startswith("/files/"):
                 _unavailable()
             self.is_private = 1
         return super().before_insert()
@@ -183,7 +183,11 @@ class ScopedFile(File):
         return super().has_permission(permtype, debug=debug, user=user)
 
     def is_downloadable(self):
-        return permission(self, "read") is not False and super().is_downloadable()
+        if permission(self, "read") is False or not super().is_downloadable():
+            return False
+        request = getattr(frappe.local, "request", None)
+        path = unquote(getattr(request, "path", "") or "")
+        return url_read_allowed(path if path.startswith("/private/files/") else self.file_url)
 
     def get_content(self):
         if permission(self, "read") is False:
@@ -248,17 +252,16 @@ def _file_urls(path, *, thumbnail=False):
     return frappe.get_all("File", filters={field: path}, fields=list(_FIELDS), limit_page_length=0)
 
 
-def guard_file_download(request=None):
-    request = request or frappe.request
-    path = unquote(request.path)
-    if not path.startswith("/private/files/"):
-        return
+def url_read_allowed(path):
+    if not (path or "").startswith("/private/files/"):
+        return True
     # Native URL resolution accepts any permitted row with the same URL.
-    # A DMS original is bound to one permission decision across aliases.
+    # Apply the DMS veto across aliases after Frappe authenticates the caller.
     for thumbnail in (False, True):
         for row in _file_urls(path, thumbnail=thumbnail):
             if permission(frappe.get_doc({"doctype": "File", **row}), "read") is False:
-                _unavailable()
+                return False
+    return True
 
 
 def public_original_conflict(file):
