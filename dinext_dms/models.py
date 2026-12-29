@@ -27,6 +27,24 @@ class DocumentRevisionTargetFormInput(DocumentFormInput, RevisionFormInput):
     pass
 
 
+class FolderAccessAssignments(TypedDict):
+    read_roles: list[str]
+    full_roles: list[str]
+    read_departments: list[str]
+    full_departments: list[str]
+
+
+class FolderAccessUpdate(TypedDict):
+    inherit: bool
+    assignments: FolderAccessAssignments
+    version: str
+
+
+class FolderAccessResponse(FolderAccessUpdate):
+    inherited: FolderAccessAssignments
+    source_label: str | None
+
+
 class ManageFolderFormInput(TypedDict):
     operation: FolderOperation
     folder: NotRequired[str | None]
@@ -34,6 +52,7 @@ class ManageFolderFormInput(TypedDict):
     title: NotRequired[str | None]
     is_private: NotRequired[FolderFlag | None]
     is_dms: NotRequired[FolderFlag | None]
+    access: NotRequired[str | FolderAccessUpdate | None]
 
 
 class ManageFolderResponse(TypedDict):
@@ -43,6 +62,7 @@ class ManageFolderResponse(TypedDict):
 
 class FolderOptionFilters(TypedDict, total=False):
     move_folder: str | None
+    writable_only: int
 
 
 class FolderOptionsFormInput(TypedDict):
@@ -222,13 +242,23 @@ class FieldProjection(TypedDict):
     stamp: str | None
 
 
+class DocumentTagResponse(TypedDict):
+    name: str
+    color: str | None
+    is_active: int
+    can_edit: NotRequired[bool]
+
+
 class RevisionFieldProjection(FieldProjection):
     provider: NotRequired[Literal["dinext_dms"]]
     new_revision_fields: NotRequired[list[str]]
+    tags: NotRequired[list[DocumentTagResponse]]
 
 
 class RevisionFieldsResponse(RevisionFieldProjection):
+    can_edit_tags: NotRequired[bool]
     workflow_diagram_available: bool
+    checklists: NotRequired[dict]
 
 
 class CreationFieldsFormInput(TypedDict, total=False):

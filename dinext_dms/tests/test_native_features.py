@@ -77,7 +77,8 @@ class TestNativeFeatures(FrappeTestCase):
         revision = make_revision()
         frappe.get_doc({
             "doctype": "File", "file_name": "synthetic-reference.txt",
-            "file_url": "https://example.test/synthetic-reference.txt",
+            "content": b"Synthetic attachment under archive retention",
+            "is_private": 1,
             "attached_to_doctype": c.REVISION, "attached_to_name": revision.name,
         }).insert()
         trash.move_to_trash(revision.document)

@@ -45,6 +45,7 @@ from dinext_dms.models import (
 )
 from dinext_dms.preview_handlers import allowed_upload_extensions
 from dinext_dms.revisions import is_published_revision, submit_revision
+from dinext_dms.scope_access import Access, category_level
 from dinext_dms.target_records import target_creation, target_meta
 
 _PAGE_SIZE = 25
@@ -95,7 +96,7 @@ def options(source_doctype=None) -> AttachmentOptionsResponse:
     return {
         "extra_filters": _source_filters(source_doctype) if source_doctype else [],
         "companies": available["companies"],
-        "categories": [row["name"] for row in available["categories"]],
+        "categories": [row["name"] for row in available["categories"] if row["can_write_documents"]],
         "formats": sorted(_formats()),
         "batch_limit": _BATCH_LIMIT,
     }
@@ -320,6 +321,8 @@ def preview(file, selection) -> Response:
 
 def _register_one(source_doctype, entry, company, category) -> AttachmentRegistration:
     user = frappe.session.user
+    if category_level(category, user) < Access.FULL:
+        raise frappe.PermissionError(_("Choose a company and category you can register in."))
     source, target = _source(entry["file"], entry["selection"], for_update=True)
     if target.doctype != source_doctype:
         raise frappe.PermissionError(_("You can no longer register this attachment."))
@@ -335,6 +338,9 @@ def _register_one(source_doctype, entry, company, category) -> AttachmentRegistr
     if not can_link_target(target, user):
         raise frappe.PermissionError(_("You can no longer register this attachment."))
     filename, content = _read_source(source)
+    from dinext_dms.file_access import protect_original
+
+    protect_original(source)
     request_id = f"attachment-{source_key(source)}"
     title = PurePath(filename).stem.translate(str.maketrans("<>", "‹›"))[:140].strip() or filename[:140]
     draft = ingest(

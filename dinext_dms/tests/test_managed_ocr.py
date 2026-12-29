@@ -116,11 +116,12 @@ class TestManagedOCR(TestCase):
         frappe.db.set_value.side_effect = lambda doctype, key, changes: version.update(changes)
         self.enterContext(patch.object(frappe, "logger"))
         self.enterContext(patch("dinext_dms.search.index_processed_version"))
-        self.enterContext(patch("dinext_dms.tagging.enqueue_effective_tags"))
+        enqueue_tags = self.enterContext(patch("dinext_dms.tagging.enqueue_revision_tags"))
         self.enterContext(patch.object(frappe, "enqueue"))
         self.returncode = 3
         processing.process_version("doc", version.name)
         self.assertEqual((version.ocr_status, version.preview_checksum, version.ocr_content), ("Failed", None, "Earlier OCR"))
+        enqueue_tags.assert_not_called()
 
         self.returncode = 0
         processing.enqueue_processing("doc", version.name, retry=True)
@@ -128,6 +129,7 @@ class TestManagedOCR(TestCase):
         self.assertGreaterEqual(frappe.enqueue.call_args.kwargs["timeout"], 7 * 60)
         processing.process_version("doc", version.name)
         self.assertEqual(version.ocr_status, "Completed")
+        enqueue_tags.assert_called_once_with("doc", version=version.name)
         self.assertEqual(version.ocr_content.split("\f"), [COVER, SCAN])
         self.assertEqual(revision_text(revision, version.ocr_content), "Manual correction")
         self.assertEqual(storage.read_blob(version.name, "original", revision.original_sha256), self.source)

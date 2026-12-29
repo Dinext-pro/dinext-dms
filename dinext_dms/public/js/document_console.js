@@ -481,6 +481,26 @@
 		dialog.$wrapper.one("hide.bs.modal", () => observer.disconnect());
 	}
 
+	async function openChecklistDialog(open) {
+		const style = document.body.style;
+		const previous = ["overflow-x", "overflow-y"].map(property => ({
+			property,
+			value: style.getPropertyValue(property),
+			priority: style.getPropertyPriority(property),
+		}));
+		const dialog = await open();
+		if (!dialog) return;
+
+		dialog.$wrapper.one("hidden.bs.modal", () => {
+			// Frappe writes overflow:auto on close, which can make the Desk body scroll.
+			if (style.overflow !== "auto" || document.querySelector(".modal.show")) return;
+			for (const { property, value, priority } of previous) {
+				style.setProperty(property, value, priority);
+			}
+		});
+		return dialog;
+	}
+
 	function setup({ Vue, documents, categories, tags, selected_doc, loading, filters, view_mode, is_fullscreen,
 		sort_by, total_documents, manage_share_links,
 		open_native_upload, load_text_preview }) {
@@ -913,12 +933,15 @@
 			cardFields.value = null;
 			detailError.value = "";
 			revision.value = name;
-			showCard(present(item, detail.value));
+			showCard(present(item, { ...detail.value, tags: [] }));
 			void loadRevisionActions(item, selection);
 			void loadRevisionComments(item, selection);
 			try {
 				const fields = await readCard("get_revision_fields", { document: item.document, revision: name }, selection);
-				if (selection === detailRequest) cardFields.value = fields;
+				if (selection === detailRequest) {
+					cardFields.value = fields;
+					selected_doc.value.tags = fields.tags || [];
+				}
 			} catch {
 				if (selection === detailRequest) detailError.value = __("Document fields could not be loaded.");
 			}
@@ -928,15 +951,65 @@
 			? standalone.value.versions.map(item => ({ name: item.name, label: __("Version {0}", [item.version_number]) }))
 			: (detail.value?.history || []).map(item => ({ name: item.name, label: revisionLabel(item) })));
 
-		function showEdit() {
+		function showEdit({ preparedChecklist } = {}) {
 			const selected = selected_doc.value;
 			if (editSession.value || !selected || !layoutAPI.canInlineEdit(cardFields.value)) return;
 			pendingExactSearch = null;
 			openedExactSearch = null;
 			editSession.value = {
 				document: selected.name, revision: selected.revision, payload: cardFields.value,
-				workingRevision: detail.value?.working?.name,
+				workingRevision: detail.value?.working?.name, preparedChecklist,
 			};
+		}
+
+		async function openChecklistNameDialog() {
+			const payload = cardFields.value;
+			const checklists = payload?.checklists;
+			if (!checklists?.summary.can_add || editSession.value) return;
+
+			const signal = detailRequest.signal;
+			const page = $("#page-document-management-console");
+			let dialog, preparedChecklist;
+			let cancelled = false;
+			const isCurrent = () => !cancelled && payload === cardFields.value && !editSession.value;
+
+			function cancel() {
+				cancelled = true;
+				dialog?.hide();
+			}
+			function onPageHide(event) {
+				if (event.target === event.currentTarget) cancel();
+			}
+
+			page.on("hide", onPageHide);
+			signal.addEventListener("abort", cancel, { once: true });
+			try {
+				await layoutAPI.metadata(payload);
+				if (!isCurrent()) return;
+
+				const { target, lists } = checklists;
+				dialog = await openChecklistDialog(() => window.dinext.checklists.addDialog(
+					target, lists.map(list => list.title), result => { preparedChecklist = result; },
+				));
+				if (!isCurrent()) {
+					dialog.hide();
+					return;
+				}
+				if (!dialog.display) return;
+
+				const confirmedChecklist = await new Promise(resolve => {
+					dialog.$wrapper.one("hidden.bs.modal", () => resolve(preparedChecklist));
+				});
+				if (confirmedChecklist && isCurrent()) showEdit({ preparedChecklist: confirmedChecklist });
+			} finally {
+				dialog?.$wrapper.remove();
+				page.off("hide", onPageHide);
+				signal.removeEventListener("abort", cancel);
+			}
+		}
+
+		function addChecklistToEdit() {
+			return openChecklistDialog(() => cardLayout.value?.addChecklist());
 		}
 
 		function endEdit() {
@@ -1010,17 +1083,21 @@
 
 		async function saveEdits() {
 			const session = editSession.value;
-			if (!session || savingEdit.value || editBlocked.value) return;
+			const layout = cardLayout.value;
+			if (!session || !layout || savingEdit.value || editBlocked.value) return;
 			editFeedback.value = null;
-			const changes = cardLayout.value?.changes();
+			const changes = layout.changes();
 			if (!changes) return;
-			if (!Object.keys(changes).length) return endEdit();
-			const payload = JSON.stringify(changes);
-			if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 
 			savingEdit.value = true;
 			let result;
 			try {
+				const checklist = await layout.prepareChecklistChanges();
+				if (!checklist || layout !== cardLayout.value || session !== editSession.value) return;
+				Object.assign(changes, checklist);
+				if (!Object.keys(changes).length) return endEdit();
+				const payload = JSON.stringify(changes);
+				if (editAttempt?.payload !== payload) editAttempt = { payload, id: crypto.randomUUID() };
 				result = await cardRequest("dinext_dms.console.edit_document", {
 					document: session.document, revision: session.revision, changes: payload,
 					expected: session.payload.stamp, operation_id: editAttempt.id,
@@ -1063,13 +1140,23 @@
 			revision.value = "";
 			cardFields.value = null;
 			detailError.value = "";
-			openingDocument.value = Boolean(name);
+			openingDocument.value = Boolean(name || revisionName);
 			selected_doc.value = name ? {
 				name, document_name: title || (previous?.name === name && previous.document_name) || __("Document"),
 			} : null;
 			is_fullscreen.value = false;
-			if (!name) return;
+			if (!name && !revisionName) return;
 			try {
+				// Desk form links identify only the revision. Resolve its parent with the user's read permissions.
+				if (!name) {
+					const source = await cardRequest("frappe.client.get", {
+						doctype: "Dinext Document Revision", name: revisionName,
+					}, { signal: selection.signal });
+					if (selection !== detailRequest) return;
+					if (!source?.document) throw new Error("Revision unavailable");
+					name = source.document;
+					displayedDocument = name;
+				}
 				const result = await readCard("open_document", {
 					document: name, sidebar: 1, ...(revisionName ? { [preferRevision ? "preferred_revision" : "revision"]: revisionName } : {}),
 				}, selection);
@@ -1193,7 +1280,11 @@
 		}
 
 		const sidebarDetails = computed(() => {
-			if (detail.value) return detail.value;
+			if (detail.value) return {
+				...detail.value,
+				tags: cardFields.value?.tags || [],
+				can_edit_tags: Boolean(cardFields.value?.can_edit_tags),
+			};
 			if (standalone.value && cardFields.value) return card.standaloneDetails(settings.value, cardFields.value);
 			return null;
 		});
@@ -1202,8 +1293,15 @@
 		const availableActions = computed(() => {
 			const actions = standalone.value && sidebarDetails.value
 				? card.standaloneActions(settings.value, standalone.value.standalone, cardFields.value, sidebarDetails.value, afterSave)
-				: card.documentActions(settings.value, detail.value,
+				: card.documentActions(settings.value, sidebarDetails.value,
 					currentRevision.value, afterSave, tools, selected_doc.value?.search_page);
+			if (cardFields.value?.checklists?.summary.can_add) {
+				const tagsIndex = actions.findIndex(action => action.key === "edit-tags");
+				actions.splice(tagsIndex + 1, 0, {
+					key: "add-checklist", label: __("Add Checklist"), icon: "fa-plus-square-o",
+					run: openChecklistNameDialog,
+				});
+			}
 			if (layoutAPI.canInlineEdit(cardFields.value)) {
 				actions.unshift({ key: "edit", label: __("Edit"), icon: "fa-pencil", run: showEdit });
 			}
@@ -1744,12 +1842,6 @@
 							:aria-label="text.processingErrors" :title="text.processingErrors" @click="toggleProcessingErrors">
 							<i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
 						</button>
-						<button v-if="!trashMode" type="button" class="btn-refresh dms-toolbar-icon"
-							data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
-							:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
-							:disabled="!semanticAvailable" @click="toggleSemantic">
-							<i class="fa fa-search-plus" aria-hidden="true"></i>
-						</button>
 						<div class="filter-box saved-view-box">
 							<select :value="viewName" @change="applyView" :aria-label="text.savedViews">
 								<option value="">{{ text.savedViews }}</option>
@@ -1764,12 +1856,7 @@
 						</div>
 					</template>
 				`, { settings, filters, views, viewName, blocked, applyView, saveView, deleteView, toggleApprovals,
-					toggleWorkingRevisions, toggleProcessingErrors, trashMode, semanticMode, semanticAvailable,
-					toggleSemantic() {
-						if (!canLeaveEditor()) return;
-						semanticMode.value = !semanticMode.value;
-						return changeFilters();
-					},
+					toggleWorkingRevisions, toggleProcessingErrors,
 				}),
 				toolbar_actions: {
 					template: `
@@ -1780,6 +1867,12 @@
 						</button>
 						<span ref="anchor" hidden></span>
 						<Teleport v-if="target" :to="target">
+							<button v-if="settings.can_save_view && !trashMode" type="button" class="btn-refresh"
+								data-dms-tool="semantic" :class="{active: semanticMode && semanticAvailable}"
+								:aria-label="text.semantic" :aria-pressed="semanticMode && semanticAvailable" :title="text.semantic"
+								:disabled="!semanticAvailable" @click="toggleSemantic">
+								<i class="fa fa-search-plus" aria-hidden="true"></i>
+							</button>
 							<button v-if="settings.chat_available && !trashMode" type="button"
 								class="btn-refresh dms-chat-launch" data-dms-tool="chat"
 								:aria-label="text.chat" :title="text.chat" :disabled="busy" @click="openChat">
@@ -1814,11 +1907,16 @@
 					setup() {
 						return {
 							...setupSearchToolbar(Vue, selected_doc, is_fullscreen),
-							__, text, settings, tools, trashMode, busy, filters, toggleFolders,
+							__, text, settings, tools, trashMode, busy, filters, toggleFolders, semanticMode, semanticAvailable,
 							canCreateFolder: folders.canCreate, createFolder: folders.create, folderUnavailable: folders.unavailable,
 							toggleTrash() {
 								if (!canLeaveEditor()) return;
 								trashMode.value = !trashMode.value;
+								return changeFilters();
+							},
+							toggleSemantic() {
+								if (!canLeaveEditor()) return;
+								semanticMode.value = !semanticMode.value;
 								return changeFilters();
 							},
 							openChat: () => canLeaveEditor() && runAction(() => tools.openChat(null, null, activeFilters())),
@@ -1968,7 +2066,7 @@
 							destroyLayout();
 							if (!host || !payload) return;
 							try {
-								const meta = await layoutAPI.metadata();
+								const meta = await layoutAPI.metadata(payload);
 								if (current !== building) return;
 								const revisionFields = session?.payload.new_revision_fields;
 								const onChanges = revisionFields?.length ? changes => {
@@ -1984,6 +2082,7 @@
 								} : undefined;
 								mounted = layoutAPI.mount(host, meta, payload, {
 									editing: Boolean(session), withPreview: true, active: activeTab.value, onTab: setActiveTab,
+									preparedChecklist: session?.preparedChecklist,
 									versions: versionItems.value, openVersion: selectRevision, onChanges,
 								});
 								cardLayout.value = mounted;
@@ -2046,13 +2145,19 @@
 								{{ __("Check document status") }}
 							</button>
 						</div>
+						<button v-if="editSession.payload.checklists?.summary.can_add" type="button"
+							class="btn btn-default dms-icon-btn" data-action="add-checklist"
+							:title="__('Add Checklist')" :aria-label="__('Add Checklist')"
+							:disabled="savingEdit || editBlocked || !cardLayout" @click="addChecklistToEdit()">
+							<i class="fa fa-plus-square-o" aria-hidden="true"></i>
+						</button>
 						<button type="button" class="btn btn-default" data-action="cancel-edit"
 							:disabled="savingEdit" @click="cancelEdit">{{ __("Cancel") }}</button>
 						<button type="button" class="btn btn-primary" data-action="save-edit"
 							:disabled="savingEdit || editBlocked || !cardLayout" @click="saveEdits">{{ __("Save") }}</button>
 					</div>
 					<template v-else>${card.actionTemplate}</template>
-				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, saveEdits, cancelEdit,
+				`, { editSession, savingEdit, showEditWarning, showDraftCreationNotice, cardLayout, addChecklistToEdit, saveEdits, cancelEdit,
 					currentRevision, discardActions, workflowActions, utilityActions, edgeActions, busy, runAction,
 					editFeedback, editBlocked, reloadEditedCard, checkEdit, workflowError, workflowActionsError,
 					retryWorkflowActions, workflowHelpAvailable, workflowHelpIcon, openWorkflowHelp }),

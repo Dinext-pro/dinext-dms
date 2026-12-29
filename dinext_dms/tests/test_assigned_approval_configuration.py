@@ -31,6 +31,7 @@ class TestAssignedApprovalConfiguration(FrappeTestCase):
             "category_name": self.title,
             c.APPROVAL_SELECTION_POLICY: "Enabled",
             "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert().name
 
     def test_global_and_category_policy_control_fields_in_the_card_payload(self):

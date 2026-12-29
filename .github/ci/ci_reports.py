@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_CASE_SUITES = {
     "Folder browsing in the native DMS console": "folder_catalog",
     "Folder and document actions in the native DMS console": "folder_actions",
+    "Scoped folder permissions and Desk files": "scoped_access",
     "Folder views and delegated access in the native DMS console": "folder_views",
+    "Tags on managed Documents": "native_tags",
     "Document thumbnails in Grid View": "grid_thumbnails",
     "Adaptive Grid View layout": "grid_thumbnails",
     "DMS sidebar width": "sidebar_resize",
@@ -22,6 +24,8 @@ REQUIRED_CASE_SUITES = {
     "DMS saved view preferences": "saved_view_preferences",
     "DMS revision workflow diagram": "workflow_diagram",
     "Document revision author": "revision_author",
+    "Desk revision links in the DMS console": "revision_navigation",
+    "DMS revision checklists": "revision_checklists",
 }
 BROWSER = {
     "DXF and GLB previews in the DMS console": "preview_viewers",

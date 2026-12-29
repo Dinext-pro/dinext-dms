@@ -265,6 +265,14 @@ Number of cards loaded at a time in Document Management Console.,Количес�
 DMS results page size must be between {0} and {1}.,Размер порции результатов DMS должен быть от {0} до {1}.
 Link copied to clipboard!,Ссылка скопирована.
 Revision,Редакция
+Dinext Document Revision Tag,Тег редакции документа Dinext
+Tag,Тег
+Manual Tag,Ручной тег
+Automatic Tag,Автоматический тег
+Tag Match Signature,Сигнатура совпадения тега
+Tag Suppression Signature,Сигнатура снятия тега
+Tagging Checkpoint,Отметка обработки тегов
+Automatic Tagging State,Состояние автоматического назначения тегов
 Collapse search,Свернуть поиск
 Keep search open,Оставить поиск раскрытым
 Expand search,Развернуть поиск
@@ -1056,3 +1064,44 @@ Loading preview...,Загружается предпросмотр…
 Expand preview,Развернуть предпросмотр
 The PDF preview could not be prepared.,Подготовить PDF для предпросмотра не удалось.
 Preparing PDF preview...,Готовится PDF для предпросмотра…
+Full Text,Полнотекстовый
+Semantic,Семантический
+DMS Full-Text Search,Полнотекстовый поиск DMS
+DMS Semantic Search,Семантический поиск DMS
+"Search titles, document numbers and readable file and scan text.","Поиск по заголовкам, номерам документов и доступному тексту файлов и сканов."
+Enter or Search sends the submitted query to the embedding service configured in DMS.,"При нажатии Enter или «Искать» текст запроса передаётся сервису эмбеддингов, настроенному в DMS."
+Text indexing failed. Check the background job log.,Ошибка индексации текста. Проверьте журнал фоновых заданий.
+Indexed fragments: {0},Проиндексировано фрагментов: {0}
+Checklists,Чек-листы
+Document Checklists,Чек-листы документа
+Checklist Status,Статус чек-листов
+Checklist Count,Количество чек-листов
+Checklist Items,Пункты чек-листа
+Checklist Snapshot,Снимок чек-листов
+Completed Checklist Items,Выполненные пункты чек-листов
+Total Checklist Items,Всего пунктов чек-листов
+Add Checklist,Добавить чек-лист
+Checklist History,История чек-листов
+Configure Category Permissions,Настроить доступ к категории
+Configure Folder Access,Настроить доступ
+Inherit Folder Permissions,Наследовать разрешения родительской папки
+Inheriting permissions from {0}.,Разрешения унаследованы от папки «{0}».
+Using the applicable parent and system permissions.,Действуют применимые разрешения родительской папки и системные права.
+Roles with View Access,Роли с правом просмотра
+Departments with View Access,Подразделения с правом просмотра
+Roles with Full Access,Роли с полным доступом
+Departments with Full Access,Подразделения с полным доступом
+Choose one access level per role or department.,Для каждой роли и подразделения укажите один уровень доступа.
+Folder access settings are unavailable.,Настройки доступа к папке недоступны.
+Invalid folder access settings.,Недопустимые настройки доступа к папке.
+Full access assignments must also be included in category access.,Полный доступ можно назначить только роли или подразделению с доступом к категории.
+One or more access assignments are unavailable.,Одна или несколько ролей или подразделений недоступны.
+Folder access changed. Reopen the settings and try again.,Настройки доступа изменились. Откройте их снова и повторите действие.
+This public file is shared by other records. Resolve the shared address before registering it.,Другие записи используют адрес этого публичного файла. Устраните конфликт перед регистрацией.
+Resolve shared or external DMS originals before migrating. Check File records {0}.,Перед миграцией обработайте общие или внешние оригиналы DMS. Проверьте записи File {0}.
+File is unavailable.,Файл недоступен.
+Assignments,Назначения
+Dinext DMS Folder Access,Разрешения папки DMS
+Category Permissions Initialized,Разрешения категории настроены
+Invalid files.,Недопустимый список файлов.
+Permissions,Разрешения

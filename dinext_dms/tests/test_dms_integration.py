@@ -625,6 +625,7 @@ class TestDocumentUseCases(FrappeTestCase):
             "doctype": c.CATEGORY,
             "category_name": f"DMS-LOCAL-DEMO Lifecycle {self.request_id()}",
             "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert().name
 
     def test_sidebar_escalation_is_an_optional_approval_branch(self):
@@ -1234,6 +1235,7 @@ class TestDocumentUseCases(FrappeTestCase):
                 "category_name": name,
                 c.CATEGORY_MODE: c.CONTROLLED,
                 "roles_with_access": [{"role": c.READER}],
+                "custom_dinext_full_roles": [{"role": c.READER}],
             }
         ).insert()
         frappe.set_user(AUTHOR)

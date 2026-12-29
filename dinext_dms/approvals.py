@@ -130,7 +130,7 @@ def draft_lifecycle_actions(parent, record):
     actions = {"can_submit": False, "can_request_review": False, "review_workflow": None}
     if parent.get(c.WORKING) != record.name or not is_unsealed_draft(record):
         return actions
-    can_start = document_allowed(parent, frappe.session.user, "edit")
+    can_start = document_allowed(parent, frappe.session.user, "edit", revision=record)
     try:
         route = approval_route(parent, record, validate=can_start)
         if route:
@@ -251,7 +251,7 @@ def request_review(revision, request_id, expected_workflow=None, transition_uuid
     from dinext_common.workflow_approval.engine import NoEligibleApproversError, _atomic_workflow_attempt
 
     parent, record = lock_revision(revision)
-    require_document(parent, "edit")
+    require_document(parent, "edit", revision=record)
     require_revision(record, parent=parent)
     key = validated_operation("review", request_id)
     if record.review_key == key:
@@ -382,7 +382,7 @@ def validate_vote(source, next_state):
     if is_outcome_review(source):
         from dinext_common.workflow_approval.scenarios.service import get_context
 
-        require_document(parent, "read")
+        require_document(parent, "read", revision=source)
         name = get_context(source).get("workflow")
         validate_outcome_route(frappe.get_cached_doc("Workflow", name) if name else None)
         if not has_open_transition(source, frappe.session.user, next_state):
@@ -395,8 +395,8 @@ def validate_vote(source, next_state):
     if source.workflow_state == c.DRAFT:
         require_workflow_editor(parent, source)
     elif next_state == c.WITHDRAWN:
-        require_document(parent, "edit")
-    elif not document_allowed(parent, frappe.session.user, "approve"):
+        require_document(parent, "edit", revision=source)
+    elif not document_allowed(parent, frappe.session.user, "approve", revision=source):
         frappe.throw(_("You do not have access to approve this revision."), frappe.PermissionError)
     if next_state in {c.REGISTERED, c.SUBMITTED, c.DRAFT}:
         frappe.throw(_("Create a new revision after returning this document for rework."))
@@ -432,7 +432,7 @@ def _acknowledgment_rows(source, route, user, assigned, *, parent=None, include_
         return []
     state = source.get(c.ACK_STATE)
     if route.states and state == route.states[0].state:
-        if not include_start or not document_allowed(parent, user, "edit"):
+        if not include_start or not document_allowed(parent, user, "edit", revision=source):
             return []
     return [
         row for row in route.transitions

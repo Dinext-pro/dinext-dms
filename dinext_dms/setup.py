@@ -107,6 +107,7 @@ def configure():
             ),
         ],
         c.CATEGORY: [
+            *_category_permission_fields(),
             _field(
                 c.CATEGORY_MODE,
                 "Dinext Document Mode",
@@ -204,6 +205,20 @@ def configure_file_folder_index():
         frappe.db.add_index("File", ["folder"])
 
 
+def _category_permission_fields():
+    from dinext_dms import scope_access as access
+
+    return [
+        _field("custom_dinext_category_access", "Configure Category Permissions", "Button",
+               insert_after=access.DEPARTMENT_ROWS, hidden=0, read_only=0),
+        _field(access.FULL_ROLES, "Roles with Full Access", "Table MultiSelect",
+               options="Document Role Access", insert_after=access.ROLE_ROWS),
+        _field(access.FULL_DEPARTMENTS, "Departments with Full Access", "Table MultiSelect",
+               options="Document Department Access", insert_after=access.DEPARTMENT_ROWS),
+        _field("custom_dinext_access_initialized", "Category Permissions Initialized", "Check", default="0", no_copy=1),
+    ]
+
+
 def install_default_categories():
     """Populate the editable category catalog on first installation."""
     titles = frappe.get_file_json(frappe.get_app_path("dinext_dms", "defaults", "document_categories.json"))
@@ -217,7 +232,12 @@ def install_default_categories():
             or_filters={"name": ("in", names), "category_name": ("in", names)},
             limit=1,
         ):
-            frappe.get_doc({"doctype": c.CATEGORY, "category_name": localized}).insert(ignore_if_duplicate=True)
+            from dinext_dms.scope_access import ALL_USER_ROLE, FULL_ROLES, ROLE_ROWS
+
+            frappe.get_doc({
+                "doctype": c.CATEGORY, "category_name": localized,
+                ROLE_ROWS: [{"role": ALL_USER_ROLE}], FULL_ROLES: [{"role": ALL_USER_ROLE}],
+            }).insert(ignore_if_duplicate=True)
 
 
 def configure_link_doctypes():

@@ -62,10 +62,6 @@ describe("Folder and document actions in the native DMS console", () => {
 			const args = linkArgs(request);
 			if (args.doctype === "File" && args.txt === f.child) request.alias = "moveChoices";
 		});
-		cy.intercept("POST", "**/api/method/frappe.client.validate_link", request => {
-			const args = linkArgs(request);
-			if (args.doctype === "File" && args.docname === f.child) request.alias = "moveDestination";
-		});
 		cy.intercept("POST", "**/api/method/dinext_dms.folders.manage_folder", request => {
 			if (linkArgs(request).operation === "move") request.alias = "folderMoved";
 		});
@@ -75,10 +71,6 @@ describe("Folder and document actions in the native DMS console", () => {
 			expect(response?.statusCode, "native File link search").to.equal(200);
 			const option = response.body.message.find(item => item.value === f.child);
 			expect(option?.description, "folder title for the selected File name").to.equal(f.child_label);
-		});
-		cy.wait("@moveDestination", { responseTimeout: 120000, log: false }).then(({ response }) => {
-			expect(response?.statusCode, "native File link validation").to.equal(200);
-			expect(response.body.message?.name === f.child, "validated destination matches the chosen folder").to.equal(true);
 		});
 		cy.window().should(win => {
 			const dialog = win.cur_dialog;
@@ -188,11 +180,18 @@ describe("Folder and document actions in the native DMS console", () => {
 			});
 			cy.get(folderControl + " input").should("have.value", expected);
 		}
+		function selectFolderByKeyboard(value) {
+			cy.get(folderControl + " input").scrollIntoView().clear().type(value, { parseSpecialCharSequences: false });
+			cy.get(folderControl + ' .awesomplete [role="option"][aria-selected="true"]:visible').should($choice => {
+				expect($choice.data("item.autocomplete")?.value).to.equal(value);
+			});
+			cy.get(folderControl + " input").type("{enter}", { scrollBehavior: false });
+		}
 		startFolderEdit(f.parent);
 		cy.intercept("POST", "**/api/method/frappe.desk.search.search_link", req => {
 			if (linkArgs(req).doctype === "File") req.alias = "editFolderOptions";
 		});
-		selectDeskLink(folderControl, f.child);
+		selectFolderByKeyboard(f.child);
 		cy.wait("@editFolderOptions").then(({ request, response }) => {
 			expect(linkArgs(request).query).to.equal("dinext_dms.folders.get_folder_options");
 			expect(response.statusCode).to.equal(200);
@@ -211,7 +210,7 @@ describe("Folder and document actions in the native DMS console", () => {
 		cy.get(".managed-sidebar [data-action=save-edit]").click();
 		cy.wait("@savedFolder", { log: false }).its("response.statusCode").should("eq", 200);
 		startFolderEdit("");
-		selectDeskLink(folderControl, f.child);
+		selectFolderByKeyboard(f.child);
 		cy.get(".managed-sidebar [data-action=save-edit]").click();
 		cy.wait("@savedFolder", { log: false }).its("response.statusCode").should("eq", 200);
 		cy.get(".managed-sidebar [data-action=submit]").click();

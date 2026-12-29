@@ -6,9 +6,8 @@ from frappe import _
 from frappe.query_builder.functions import Coalesce, Lower
 from frappe.utils import cint
 
-from dinext_dms import authors, constants as c
+from dinext_dms import authors, constants as c, revision_tags
 from dinext_dms.access import (
-    category_allowed,
     can_create_document,
     can_import_attachments,
     can_use_documents,
@@ -30,6 +29,7 @@ from dinext_dms.identity import fingerprint
 from dinext_dms.link_rules import check_link_target
 from dinext_dms.models import RevisionSummary, TargetRecord
 from dinext_dms.revisions import can_discard_revision, display_state, was_published
+from dinext_dms.scope_access import Access, category_level
 from dinext_dms.versions import version_filters
 from dinext_dms.target_records import target_creation
 
@@ -153,7 +153,9 @@ def link(document, target_doctype, target_name, revision=None, relation="Related
         pinned = frappe.get_doc(c.REVISION, revision)
         if pinned.document != document:
             frappe.throw(_("The revision does not belong to this document."), frappe.PermissionError)
-        require_revision(pinned, parent=parent)
+        from dinext_dms.access import require_revision_edit
+
+        require_revision_edit(pinned, parent=parent)
         if relation == "Evidence" and not was_published(pinned):
             frappe.throw(_("Evidence must refer to a published revision."))
     return insert_reference(document, target, revision, relation, check_rule=True, company=parent.get(c.COMPANY))
@@ -200,8 +202,9 @@ def options() -> CatalogOptionsResponse:
     for name in frappe.get_all(
         c.CATEGORY, pluck="name", order_by="name"
     ):
-        if category_allowed(name, user, user_roles):
-            categories.append({"name": name})
+        level = category_level(name, user, user_roles)
+        if level >= Access.READ:
+            categories.append({"name": name, "can_write_documents": level == Access.FULL})
     return {
         "can_create": can_create_document(user),
         "can_import_attachments": can_import_attachments(user),
@@ -476,16 +479,14 @@ def add_page_actions(items, parents):
 def _ordered_candidates(filters, sort_by, revision_field, start, references, pending, *,
                         simple_selection, include_working, selected_tags, physical_folders=None, previews_only=False):
     document = frappe.qb.DocType(c.DOCUMENT)
+    revision = frappe.qb.DocType(c.REVISION)
     candidates = frappe.qb.get_query(c.DOCUMENT, fields=["name"], filters=filters)
     candidates = candidates.where(Coalesce(document.is_deleted, 0) == 0).limit(100).offset(start)
+    tagged = None
     if selected_tags:
-        link = frappe.qb.DocType(c.TAG_LINK)
-        tagged = (
-            frappe.qb.from_(link).select(link.parent)
-            .where((link.parenttype == c.DOCUMENT) & (link.parentfield == c.TAGS_FIELD))
-            .where(link.tag.isin(sorted(selected_tags)))
-        )
-        candidates = candidates.where(document.name.isin(tagged))
+        tagged = revision_tags.tagged_revisions(selected_tags)
+        parent_tags = frappe.qb.from_(revision).select(revision.document).where(revision.name.isin(tagged))
+        candidates = candidates.where(document.name.isin(parent_tags))
 
     if sort_by in DOCUMENT_ORDERS:
         field, direction = DOCUMENT_ORDERS[sort_by]
@@ -494,7 +495,6 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
         if not simple_selection and physical_folders is None and not previews_only:
             return [(name, None, None) for (name,) in candidates.run()]
 
-    revision = frappe.qb.DocType(c.REVISION)
     # The join enumerates only revisions that could be displayed. The caller still
     # checks the actual link, personal queue selection and permission before paging.
     default_revision = revision.name == document[revision_field]
@@ -515,6 +515,8 @@ def _ordered_candidates(filters, sort_by, revision_field, start, references, pen
         candidates.select(revision.name, document[c.EFFECTIVE])
         .join(revision).on(revision.document == document.name).where(chosen)
     )
+    if tagged is not None:
+        candidates = candidates.where(revision.name.isin(tagged))
     if physical_folders is not None:
         names = [name for name in physical_folders if name]
         condition = revision.folder.isin(names) if names else None
@@ -562,10 +564,6 @@ def readable_document_identifier(query, user):
         if document_allowed(document, user) and next(readable_revisions(document, user), None):
             return document.name
     return None
-
-
-def matches_tags(document, selected_tags):
-    return not selected_tags or any(row.tag in selected_tags for row in document.get(c.TAGS_FIELD) or ())
 
 
 @catalog_target_reads()
@@ -705,13 +703,11 @@ def list_documents(
                 content_revisions={revision for _, revision, effective in rows if revision == effective},
                 include_author=author_allowed,
             )
-        for index, (name, ordered_revision, _) in enumerate(rows):
+        for index, (name, ordered_revision, _effective) in enumerate(rows):
             if matching_revisions is not None and ordered_revision not in matching_revisions:
                 continue
             parent = read_catalog_record(c.DOCUMENT, name)
             if not document_allowed(parent, user):
-                continue
-            if not matches_tags(parent, selected_tags):
                 continue
             assigned = [
                 row for row in assigned_by_document.get(name, ())
@@ -732,6 +728,8 @@ def list_documents(
                     continue
                 record = read_catalog_record(c.REVISION, revision_id)
                 if record.document != parent.name or not revision_allowed(record, user, parent=parent):
+                    continue
+                if not ordered_revision and not revision_tags.matches(revision_id, selected_tags):
                     continue
                 if processing_errors or scope == "processing_errors":
                     status = frappe.db.get_value(

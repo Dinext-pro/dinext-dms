@@ -129,6 +129,7 @@ def make_fixture():
             c.CATEGORY_MODE: c.CONTROLLED,
             c.APPROVAL_SELECTION_POLICY: "Enabled",
             "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert().name
         for case in ("enabled", "disabled")
     }

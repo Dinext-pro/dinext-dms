@@ -74,7 +74,7 @@ The Document Management fork keeps the selected upstream commit on `dinext/vendo
 ## 🛠️ Usage
 
 1. In Desk, open **My Documents** at `/app/document-management-console`. The standard **Document** list at `/app/document` also opens managed documents in the console. Both open the effective revision by default.
-2. Filter the catalog or enter an ID. For an explicit exact lookup, prefix a document or revision ID with `id:`. The sidebar opens the matching revision if your permissions and active filters allow it.
+2. Filter the catalog or enter an ID. For an explicit exact lookup, prefix a document or revision ID with `id:`. The sidebar opens the matching revision if your permissions and active filters allow it. To switch between text and meaning, use **Semantic Search** between the query field and **Chat with Documents**. The query stays in place when you switch modes. On a narrow screen, the control stays in the query row when the filters are collapsed.
 3. Use **Edit** for metadata and **New Revision** to upload a replacement file. Select another accessible revision from the sidebar header. A direct revision link uses `/app/document/<document-id>?revision=<revision-id>`.
 4. Send the draft for approval when its Workflow applies. If no route applies, a user with **Submit** permission can submit the revision directly. A positive decision releases the revision immediately or at its scheduled effective date. The supplied rework transition requires a comment and keeps the returned revision in history. Create a new draft to submit the corrections.
 5. Use **Request Document Acknowledgment** on an eligible effective revision. With the supplied route, all assigned users with the **Dinext DMS Acknowledger** role and revision access acknowledge it. The default digest is scheduled for 09:00 in each recipient's time zone.
@@ -98,7 +98,9 @@ Open **Folders** next to the view controls to browse the folder tree. Use **New 
 
 ### Access, Workflow and metadata
 
-- **Access.** Assign the Frappe permissions, DMS roles and company access each user needs. Use **Document Category** for category-level access and the card's **Permissions** tab for document-level restrictions.
+- **Access.** Assign the Frappe permissions, DMS roles and company access each user needs. Open **Configure Category Permissions** in **Document Category**, assign roles and departments to view or full access, and save the form. View allows reading, downloading and completing assigned approval or acknowledgment. Full access also permits changes within the user's native rights. New documents, attachment registration and ZIP imports list categories with full access.
+- **Folder permissions.** In **My Documents**, open the folder menu and choose **Configure Folder Access**. A folder inherits its nearest configured ancestor until you set its own rules. When either the category or the folder limits a revision to view, the document can be changed only after both allow full access. Moving a document to Trash or restoring it requires full access to every revision. When several assignments match, the most restrictive applies. Dinext uses these permissions for registered File records and Desk attachments too.
+- **Upgrade.** Existing category assignments become full access within native rights. New categories without assignments are closed. Existing folders inherit. Before upgrading, run `bench --site <site> execute dinext_dms.patches.apply_scope_access.preflight` to identify public originals that share a file address or require operator attention. Registration and migration move eligible originals to private storage. Use the folder menu to review or restore permissions after recovering the site and its private files.
 - **Workflows.** Configure approval and acknowledgment on **Dinext Document Revision** in the standard **Workflow** form. Set `acknowledgment_state` as the state field for acknowledgment. Use the form to manage roles, steps, transitions, conditions and mandatory comments. Control direct **Submit** in **Role Permission Manager**. Editors request acknowledgment on an effective revision. Tasks and digests link to that revision and check each recipient's current access.
 - **Document fields.** Use **Customize Form** to arrange fields and set permissions and dependencies. Set category overrides in **Document Category** and choose which edits create revisions in **Document Field Versioning**. The first revision captures Document defaults, including zero and unchecked values. Existing revisions and imports retain saved values. A hidden or read-only column remains protected while the user edits permitted columns. The sidebar and server apply the same field and category rules.
 
@@ -118,7 +120,9 @@ The worker creates a draft under that user and moves the file to the done folder
 
 Managed OCR uses the mode, language, text threshold and archived PDF options from **Document Management Settings**. Set **Matching Algorithm** on an active **Document Tag**. **None** is manual. **Any word** and **All words** look for one or all of the space-separated substrings in the pattern. **Exact match** finds the phrase within the text. **Regular expression** applies the stored pattern. These matches ignore case. For **Auto (Machine Learning)**, use meaningful tag names such as *Payment invoice*. The chat model classifies an OCR excerpt using those names.
 
-Standalone Documents receive automatic tags after OCR. Dinext revisions receive them after OCR and publication. Existing tags are kept. Use **Reprocess OCR** on a published revision to apply new rules to it.
+Standalone Documents receive automatic tags after OCR. In Dinext, each revision has its own tags, including drafts and historical revisions. The card and catalog filters use the tags of the revision shown. **Edit Tags** changes the selected revision. A new revision starts with a copy of the source revision's manual tags. Upgrading copies existing shared tags into each existing revision as manual tags.
+
+Automatic tagging runs in the background after OCR or a correction to the extracted text. Creating or changing a tag rule also rechecks saved revisions using their available text. A failed model request preserves the last confirmed automatic match and lets text rules run. Manual tags survive a recalculation. The configured chat API receives a bounded excerpt for AI tagging of drafts, effective revisions and historical revisions.
 
 ### Semantic search and document chat
 
@@ -129,6 +133,26 @@ Use **Dinext AI Connection Options** for a separate `query_embedding_model`, non
 Use the standard context, chunking, retrieval, timeout and rate-limit settings to tune search and chat. **Check System Health** shows the configured connections and Dinext index. Newly published revisions are indexed automatically. If settings that affect embeddings have changed, use **Rebuild Dinext Document Index** under **Document Management Settings → Maintenance**. This operation sends text from effective revisions to the configured embedding service.
 
 From the acceptance bench, run `bench --site localhost execute dinext_dms.tests.ai_smoke.run` to check the configured connections with synthetic text.
+
+### DMS providers in Desk
+
+Open **Global Search Settings → Fuzzy Search Settings** in Dinext Common.
+Enable either provider or both. The switches only affect Desk.
+
+- **DMS Full-Text Search** covers the effective revision's title, number, extracted
+  file text and OCR subject to access. DMS uses the active language profiles
+  from Common. Without them, standard full-text search remains available.
+  Changing profiles queues a new Tantivy index on the long worker. DMS keeps
+  the active index available until a successful switch and stops applying
+  removed profiles immediately. Check the provider status and last build time.
+  Retry a failed build with **Rebuild Index**. OCR languages are configured
+  separately. Rebuilding text does not run OCR or regenerate embeddings.
+- **DMS Semantic Search** requires the embedding connection and vector index
+  configured in Document Management Settings. After Enter or Search the model
+  receives the original query once. Suggestions, edits, paging, quoted phrases
+  and identifiers do not trigger embedding requests. Desk displays text matches
+  first, then adds unique results marked **By meaning**. Each link opens the
+  authorized effective revision. An unavailable model leaves text results intact.
 
 ## 📦 Technologies
 
@@ -253,3 +277,11 @@ On a clean installation, CI verifies the pinned dependencies and checks restored
 ## License
 
 Dinext DMS is licensed under the [GNU General Public License, version 3](LICENSE).
+
+## Checklists in document revisions
+
+Enable **Dinext Document Revision** in **Checklist Settings** in [Dinext Common](https://github.com/Dinext-pro/dinext-common). Open a revision in Documents and choose **Edit**. Use the **Add Checklist** icon in the lower toolbar after **Edit Tags** when both actions are available.
+
+The **Checklists** tab shows the overall status and progress and a section per list. Edit items directly in the table. The pencil opens additional fields within the row. Save the revision to apply changes to the checklists and document fields together. Completed items are struck through. In view mode the checkboxes are disabled and edit actions are hidden. Open **Checklist History** in **Details** to see saved changes to completion.
+
+A new revision copies the list structure and resets completion. Its history starts with its own saved actions. Checklists in review, superseded or withdrawn revisions are available for viewing. Editing the effective revision requires its normal permissions and preserves the checklist snapshot recorded when the revision was sealed.

@@ -5,7 +5,7 @@ from uuid import uuid4
 import frappe
 from frappe.utils.password import decrypt, encrypt
 
-from dinext_dms import catalog, semantic
+from dinext_dms import catalog, revision_tags, semantic
 from dinext_dms import constants as c
 from dinext_dms.identity import fingerprint
 
@@ -72,7 +72,7 @@ def visible_page(entries, selected, folders, physical, *, position, skip, size):
                 linked = references.get(parent.name, ())
                 if None not in linked and record.name not in linked:
                     continue
-            if not catalog.matches_tags(parent, tags):
+            if not revision_tags.matches(record.name, tags):
                 continue
         if skip:
             skip -= 1

@@ -28,6 +28,7 @@ class TestAssignedApprovalLifecycle(FrappeTestCase):
         self.category = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": title,
             c.APPROVAL_SELECTION_POLICY: "Enabled", "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert().name
 
     def _start(self, revision, reviewers):

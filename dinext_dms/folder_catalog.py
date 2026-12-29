@@ -19,7 +19,7 @@ class FolderBrowser:
             _, direction = catalog.REVISION_ORDERS[option]
             order_by = f"file_name {direction}, name asc"
         self.tree = FolderTree(order_by=order_by)
-        self.folder = selected.get("folder", "")
+        self.folder = self.tree.policy.resolve(selected.get("folder", ""))
         self.selected = selected
         self.field_readable = "folder" in _permissions(frappe.get_meta(c.DOCUMENT), "read")
         self.searching = bool(
@@ -38,7 +38,8 @@ class FolderBrowser:
         return tuple(reversed(names))
 
     def breadcrumbs(self, folder):
-        return [{"name": name, "label": self.tree.visible[name].file_name} for name in self.ancestors(folder)]
+        return [{"name": self.tree.safe_reference(name), "label": self.tree.visible[name].file_name}
+                for name in self.ancestors(folder)]
 
     def metadata(self):
         return {
@@ -94,10 +95,13 @@ class FolderBrowser:
     def display_folders(self, page, catalog_filters):
         items = []
         for row in page:
+            reference = self.tree.safe_reference(row.name)
+            if not reference:
+                continue
             rights = self.tree.permissions(row.name)
             items.append({
-                "is_folder": True, "name": "folder:" + row.name, "document": "folder:" + row.name,
-                "folder_id": row.name, "file_name": row.file_name, "title": row.file_name,
+                "is_folder": True, "name": "folder:" + reference, "document": "folder:" + reference,
+                "folder_id": reference, "file_name": row.file_name, "title": row.file_name,
                 "is_private": bool(row.is_private), "can_write": bool(rights["write"]),
                 "can_delete": bool(rights["delete"]), "can_move": bool(rights["move"]),
                 "document_date": row.modified,
@@ -120,7 +124,7 @@ class FolderBrowser:
 
     def _collages(self, items, catalog_filters):
         """One permission-filtered stream for all folder thumbnails on this page."""
-        buckets = {item["folder_id"]: item["thumbnails"] for item in items}
+        buckets = {self.tree.policy.resolve(item["folder_id"]): item["thumbnails"] for item in items}
         locations = {}
         for name in self.tree.rows:
             path = self.ancestors(self.tree.location(name))

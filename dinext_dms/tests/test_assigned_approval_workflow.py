@@ -25,6 +25,7 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
             "doctype": c.CATEGORY, "category_name": "DMS-LOCAL-DEMO Assigned QA " + self.key,
             c.APPROVAL_SELECTION_POLICY: "Enabled",
             "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
         }).insert()
 
     def _draft(self, field_values):
@@ -146,6 +147,7 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
         key = self._request_id()
         frappe.set_user("Administrator")
         self.category.set("roles_with_access", [{"role": c.EDITOR}])
+        self.category.set("custom_dinext_full_roles", [{"role": c.EDITOR}])
         self.category.save()
         frappe.set_user(AUTHOR)
         with self.assertRaisesRegex(frappe.ValidationError, "No eligible approvers"):
@@ -159,6 +161,7 @@ class TestAssignedApprovalWorkflow(FrappeTestCase):
         }))
         frappe.set_user("Administrator")
         self.category.set("roles_with_access", [{"role": c.READER}])
+        self.category.set("custom_dinext_full_roles", [{"role": c.READER}])
         self.category.save()
         frappe.set_user(AUTHOR)
         started = approvals.request_review(revision.name, key, ASSIGNED_APPROVAL)

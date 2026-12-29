@@ -25,6 +25,13 @@ describe("DMS Russian localization", () => {
 		cy.contains(".form-layout", "Активные провайдеры ИИ").should("exist");
 	});
 
+	it("shows the configured automatic tag rule on the translated native form", () => {
+		const { tag } = Cypress.env("dmsDraftTagging");
+		visitRussianDesk("/app/document-tag/" + encodeURIComponent(tag));
+		cy.contains(".form-layout .control-label", "Алгоритм сопоставления").should("be.visible");
+		cy.window().its("cur_frm.doc.matching_algorithm").should("eq", "Exact match");
+	});
+
 	it("uses translated field choices without changing the stored fieldname", () => {
 		const { category } = Cypress.env("dmsMetadataLayout").show;
 		const rules = "custom_dinext_field_rules";
@@ -41,6 +48,30 @@ describe("DMS Russian localization", () => {
 		cy.get(field).select("Описание").should("have.value", "description");
 		cy.window().should(win => {
 			expect(win.cur_frm.doc[rules].at(-1).fieldname).to.eq("description");
+		});
+	});
+
+	it("shows category permissions in Russian on a dark mobile Desk", () => {
+		const { category } = Cypress.env("dmsMetadataLayout").show;
+		cy.viewport(390, 844);
+		visitRussianDesk("/app/document-management-console");
+		cy.get(".paperless-toolbar").should("be.visible");
+		cy.document().then(doc => doc.documentElement.setAttribute("data-theme", "dark"));
+		cy.window().then(win => win.frappe.set_route("Form", "Document Category", category));
+		cy.window().its("cur_frm.doc.name").should("eq", category);
+		cy.contains('[data-fieldname="custom_dinext_category_access"] button', "Настроить доступ к категории")
+			.should("be.visible").click();
+		const modal = ".modal.show:visible";
+		for (const label of [
+			"Роли с правом просмотра", "Подразделения с правом просмотра",
+			"Роли с полным доступом", "Подразделения с полным доступом",
+		]) {
+			cy.contains(modal + " .control-label", label).should("be.visible");
+		}
+		cy.get(modal + " .modal-dialog").should($dialog => {
+			const bounds = $dialog[0].getBoundingClientRect();
+			expect(bounds.left).to.be.at.least(0);
+			expect(bounds.right).to.be.at.most(390);
 		});
 	});
 

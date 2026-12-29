@@ -1,6 +1,6 @@
 """Revision changes and publication share a Document-first lock order."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import partial
 
@@ -84,7 +84,7 @@ def can_edit_current_fields(parent, revision):
     )
 
 
-def save_current_fields(parent, revision, fields, *, requests=None):
+def save_current_fields(parent, revision, fields, *, requests=None, checklists_changed=False):
     """Update permitted mutable metadata after the caller locks and checks both records."""
     if not can_edit_current_fields(parent, revision):
         frappe.throw(_("The document changed. Reopen it before saving."), frappe.TimestampMismatchError)
@@ -95,17 +95,18 @@ def save_current_fields(parent, revision, fields, *, requests=None):
         revision.current_field_values = canonical_json({**_current_field_values(revision), **fields})
     if requests:
         revision.update(requests)
-    with allow_revision_write(mode="current_fields"):
-        revision.save(ignore_permissions=True)
+    scope = dms_submit_permissions(revision) if checklists_changed else nullcontext()
+    with allow_revision_write(mode="current_fields"), scope:
+        revision.save(ignore_permissions=not checklists_changed)
     if "folder" in fields:
         parent.folder = revision.folder
         frappe.db.set_value(c.DOCUMENT, parent.name, "folder", parent.folder, update_modified=False)
     revision.add_comment("Info", _("Updated fields in the current revision."))
 
     if "ocr_content" in fields:
-        from dinext_dms.tagging import enqueue_effective_tags
+        from dinext_dms.tagging import enqueue_revision_tags
 
-        enqueue_effective_tags(parent.name, revision=revision.name)
+        enqueue_revision_tags(parent.name, revision=revision.name)
         frappe.db.after_commit.add(partial(_enqueue_index_update, revision.name))
 
 
@@ -225,6 +226,9 @@ def validate_revision(revision):
     from dinext_dms.approvals import prepared_acknowledgment
 
     outcome_process = release.guard_release_fields(revision, old, finalizing, _WRITE.get())
+    from dinext_dms.checklists import preserve_snapshot
+
+    preserve_snapshot(revision, old)
     if not old:
         revision.folder = snapshot_fields(revision).get("folder") or None
         if revision.workflow_state != c.DRAFT or revision.sealed_at or revision.docstatus:
@@ -361,7 +365,7 @@ def submit_revision(revision, request_id):
         from dinext_dms.access import document_allowed
 
         user = frappe.session.user
-        if document_allowed(parent, user, "register") and all(
+        if document_allowed(parent, user, "register", revision=record) and all(
             frappe.has_permission(c.REVISION, right, user=user, ignore_share_permissions=True)
             for right in ("write", "submit")
         ):
@@ -421,7 +425,7 @@ def register_archive(revision, request_id):
 
 def require_workflow_editor(parent, revision):
     actor = frappe.session.user
-    require_document(parent, "edit")
+    require_document(parent, "edit", revision=revision)
     if actor != "Administrator" and actor != revision.owner:
         frappe.throw(_("Only the author can submit this revision."), frappe.PermissionError)
 

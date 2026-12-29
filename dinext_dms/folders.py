@@ -1,5 +1,6 @@
 """The DMS folder view projects the readable physical File tree rooted at Home."""
 
+from contextlib import nullcontext
 from functools import cached_property
 
 import frappe
@@ -8,10 +9,13 @@ from frappe.core.api.file import move_file
 from frappe.model.rename_doc import rename_doc
 from frappe.utils import cint
 
-from dinext_dms import constants as c
+from dinext_dms import constants as c, scope_access
+from dinext_dms.scope_access import Access
 from dinext_dms.access import can_use_documents
 from dinext_dms.file_markers import IS_DMS
-from dinext_dms.models import FolderOptionsFormInput, FolderOptionsResponse, ManageFolderFormInput, ManageFolderResponse
+from dinext_dms.models import (
+    FolderAccessResponse, FolderOptionsFormInput, FolderOptionsResponse, ManageFolderFormInput, ManageFolderResponse,
+)
 
 HOME = "Home"
 SYSTEM_FOLDERS = {HOME, "Home/Attachments"}
@@ -38,14 +42,17 @@ def _file(row):
     return frappe.get_doc({"doctype": "File", **row})
 
 
-def _file_permission(permtype, record=None):
+def _file_permission(permtype, record=None, *, physical=False):
     # File controllers may emit messages containing the full path, including from
     # nested permission checks. Preserve the caller's messages and any outer check.
     messages = frappe.local.message_log
     outer_check = frappe.flags.pop("has_permission_check_logs", None)
     frappe.local.message_log = []
     try:
-        return frappe.has_permission("File", permtype, doc=record)
+        from dinext_dms.file_access import checking_native_file
+
+        with checking_native_file(record.name) if physical and record else nullcontext():
+            return frappe.has_permission("File", permtype, doc=record)
     except frappe.PermissionError:
         return False
     finally:
@@ -75,6 +82,8 @@ class FolderTree:
         )}
         self._locations = {}
         self._writable = {}
+        self.policy = scope_access.FolderPolicies(self.rows)
+        self.user = frappe.session.user
         self.visible = {name: row for name, row in self.rows.items()
                         if _marked(row) and self.location(name) == name}
 
@@ -91,7 +100,7 @@ class FolderTree:
                 location = self._locations[cursor]
                 break
             row = self.rows.get(cursor)
-            if not row or not _consistent_name(row) or not _file_permission("read", _file(row)):
+            if not row or not _consistent_name(row) or not _file_permission("read", _file(row), physical=True):
                 self._locations[cursor] = None
                 break
             path.append(row)
@@ -104,10 +113,26 @@ class FolderTree:
             if location is not None and _marked(row):
                 location = row.name
             self._locations[row.name] = location
-        return self._locations.get(name)
+        location = self._locations.get(name)
+        if location and self.policy.level(location, self.user) < Access.READ:
+            return None
+        return location
 
     def display_parent(self, name):
-        return self.location(self.visible[name].folder)
+        return self.location(self.visible[name].folder) or ""
+
+    def safe_reference(self, folder):
+        if not folder or folder not in self.visible:
+            return ""
+        physical_parent = self.rows[folder].folder
+        while physical_parent and physical_parent != HOME:
+            row = self.rows.get(physical_parent)
+            if not row:
+                return ""
+            if _marked(row) and physical_parent not in self.visible:
+                return self.policy.reference(folder) or ""
+            physical_parent = row.folder
+        return folder
 
     def descendants(self, name):
         """Visible marked descendants, excluding the folder itself."""
@@ -133,20 +158,24 @@ class FolderTree:
         name = name or HOME
         if name not in self._writable:
             row = self.rows.get(name)
-            self._writable[name] = bool(row and self.location(name) is not None and _file_permission("write", _file(row)))
+            self._writable[name] = bool(
+                row and self.location(name) is not None and self.policy.level(name, self.user) == Access.FULL
+                and _file_permission("write", _file(row), physical=True)
+            )
         return self._writable[name]
 
     def permissions(self, name):
         row = self.visible.get(name) if name else self.rows.get(HOME)
         readable = bool(row and self.location(row.name) is not None)
         source = bool(name and readable)
-        create = bool(readable and _file_permission("create"))
+        create = bool(readable and self.policy.level(row.name, self.user) == Access.FULL and _file_permission("create"))
         write = bool(source and self.can_write(row.name))
         return {
             "create": create,
             "write": write,
             "move": write and self.can_write(row.folder),
-            "delete": bool(source and _file_permission("delete", _file(row)) and name not in self._occupied),
+            "delete": bool(source and self.policy.level(name, self.user) == Access.FULL
+                           and _file_permission("delete", _file(row), physical=True) and name not in self._occupied),
         }
 
 
@@ -172,7 +201,7 @@ def _readable_path(name, *, lock=False, marked=False, exclude=None, native_renam
         if not path and marked and not _marked(row):
             break
         record = _file(row)
-        if not _file_permission("read", record):
+        if not _file_permission("read", record, physical=True):
             break
         path.append(record)
         if _belongs_to_home(row):
@@ -183,7 +212,12 @@ def _readable_path(name, *, lock=False, marked=False, exclude=None, native_renam
 
 
 def readable_folder(name):
-    return bool(_readable_path(name))
+    return bool(_readable_path(name) and scope_access.folder_level(name, frappe.session.user) >= Access.READ)
+
+
+def _full_folder(record):
+    if scope_access.folder_level(record.name, frappe.session.user) < Access.FULL:
+        _unavailable()
 
 
 def _locked_path(name, *, marked=False, exclude=None, native_rename=False, target=None):
@@ -196,7 +230,9 @@ def _locked_path(name, *, marked=False, exclude=None, native_rename=False, targe
 
 def validate_assignment(name):
     if name not in (None, ""):
-        return _locked_path(name, marked=True)[0].name
+        record = _locked_path(folder_identity(name), marked=True)[0]
+        _full_folder(record)
+        return record.name
     return None
 
 
@@ -208,6 +244,8 @@ def _before_change(doc, method):
 
 def guard_document_folder(doc, method=None):
     old = _before_change(doc, method)
+    if old and old.folder != doc.folder and old.folder:
+        _full_folder(_locked_path(old.folder)[0])
     if not doc.folder or old and old.folder == doc.folder:
         return
     if doc.get(c.OWNER_FIELD) == c.PROVIDER:
@@ -264,10 +302,16 @@ def guard_file_folder(doc, method=None):
         return
     if old and any(old.get(key) != doc.get(key) for key in (IS_DMS, "folder", "file_name", "is_private")):
         source_path = _locked_path(old.name)
-        if not _file_permission("write", source_path[0]):
+        _full_folder(source_path[0])
+        if not _file_permission("write", source_path[0], physical=True):
             _unavailable()
+        if _marked(old) and not _marked(doc):
+            if scope_access.folder_policies().source(old.name) != "":
+                _unavailable()
+            scope_access.remove_settings(old.name)
     if changed_parent or not old or old.get(IS_DMS) != doc.get(IS_DMS):
         destination = _locked_path(doc.folder, exclude=old.name if old else None)[0]
+        _full_folder(destination)
         if old and changed_parent:
             _require_move_parents(source_path[1], destination)
 
@@ -284,8 +328,15 @@ def guard_folder_delete(doc, method=None):
         if _system(doc):
             frappe.throw(_("Home and Attachments are protected folders."))
         if _marked(doc):
-            _locked_path(doc.name)
+            _full_folder(_locked_path(doc.name)[0])
         _require_empty(doc.name)
+        if _marked(doc):
+            scope_access.remove_settings(doc.name)
+
+
+def ensure_folder_settings(doc, method=None):
+    if doc.is_folder and _marked(doc):
+        scope_access.ensure_settings(doc.name)
 
 
 def _title(title):
@@ -307,7 +358,9 @@ def guard_folder_rename(doc, method, old, new, merge=False):
         frappe.throw(_("Enter a valid folder name."))
     # File Manager saves the new folder/title before renaming its key. The native
     # recursive pass also rewrites child links before renaming those children.
-    if not _file_permission("write", _locked_path(old, native_rename=True, target=new)[0]):
+    source = _locked_path(old, native_rename=True, target=new)[0]
+    _full_folder(source)
+    if not _file_permission("write", source, physical=True):
         _unavailable()
     destination_doc = _locked_path(destination, exclude=old, native_rename=True)[0]
     old_parent = old.rpartition("/")[0]
@@ -340,12 +393,16 @@ def after_folder_rename(doc, method, old, new, merge=False):
 def _destination(parent, *, exclude=None):
     if parent is not None and not isinstance(parent, str):
         _unavailable()
-    return _locked_path(parent or HOME, marked=bool(parent), exclude=exclude)[0]
+    destination = _locked_path(folder_identity(parent) or HOME, marked=bool(parent), exclude=exclude)[0]
+    _full_folder(destination)
+    return destination
 
 
 def _require_move_parents(old_parent, destination):
-    if not _file_permission("write", old_parent) or not _file_permission("write", destination):
-        _unavailable()
+    for record in (old_parent, destination):
+        _full_folder(record)
+        if not _file_permission("write", record, physical=True):
+            _unavailable()
 
 
 def _flag(value):
@@ -354,12 +411,50 @@ def _flag(value):
     return cint(value)
 
 
+def folder_identity(ref):
+    if not isinstance(ref, str) or not ref or "/" in ref or ref in SYSTEM_FOLDERS:
+        return ref
+    return scope_access.folder_policies().resolve(ref)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_folder_access(folder: str) -> FolderAccessResponse:
+    _require_console()
+    record = _locked_path(folder_identity(folder), marked=True)[0]
+    _full_folder(record)
+    if not _file_permission("write", record, physical=True):
+        _unavailable()
+    return scope_access.settings_payload(record.name, frappe.session.user)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_access_subjects(doctype: str, text: str = "", folder: str = "", parent: str = ""):
+    _require_console()
+    if doctype not in {"Role", "Department"}:
+        _unavailable()
+    if folder:
+        record = _locked_path(folder_identity(folder), marked=True)[0]
+        _full_folder(record)
+        if not _file_permission("write", record, physical=True):
+            _unavailable()
+    else:
+        if not _file_permission("create"):
+            _unavailable()
+        _destination(parent)
+    if not frappe.db.exists("DocType", doctype):
+        return []
+    names = frappe.get_all(doctype, filters={"name": ("like", "%" + text[:140] + "%")},
+                           pluck="name", order_by="name", limit_page_length=20)
+    return [{"value": name, "description": ""} for name in names]
+
+
 @frappe.whitelist(methods=["POST"])
-def manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None) -> ManageFolderResponse:
+def manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None,
+                  access=None) -> ManageFolderResponse:
     """Create, update, move, or delete a readable DMS folder."""
     form_input: ManageFolderFormInput = {
         "operation": operation, "folder": folder, "parent": parent, "title": title,
-        "is_private": is_private, "is_dms": is_dms,
+        "is_private": is_private, "is_dms": is_dms, "access": access,
     }
     # Failed native File operations can add their own detailed permission messages.
     messages = list(frappe.local.message_log)
@@ -368,7 +463,11 @@ def manage_folder(operation, folder=None, parent=None, title=None, is_private=No
     outer_renames = frappe.flags.dms_folder_renames
     frappe.flags.dms_folder_renames = dict(outer_renames or {})
     try:
-        return _manage_folder(**form_input)
+        from dinext_common.workflow_approval.engine import _atomic_workflow_attempt
+
+        with _atomic_workflow_attempt(rollback_on=(Exception,)):
+            form_input["access"] = frappe.parse_json(access) if access is not None else None
+            return _manage_folder(**form_input)
     except (frappe.PermissionError, frappe.DoesNotExistError):
         frappe.local.message_log = messages
         _unavailable()
@@ -379,7 +478,8 @@ def manage_folder(operation, folder=None, parent=None, title=None, is_private=No
             frappe.flags.dms_folder_renames = outer_renames
 
 
-def _manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None) -> ManageFolderResponse:
+def _manage_folder(operation, folder=None, parent=None, title=None, is_private=None, is_dms=None,
+                   access=None) -> ManageFolderResponse:
     _require_console()
     if not isinstance(operation, str) or operation not in {"create", "update", "move", "delete"}:
         frappe.throw(_("Invalid folder operation."))
@@ -397,16 +497,27 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
             "is_private": _flag(is_private) if is_private is not None else 0,
             IS_DMS: 1,
         }).insert()
-        return {"name": record.name, "parent": parent or ""}
+        if access is not None:
+            if not isinstance(access, dict) or access.get("version") != "":
+                frappe.throw(_("Invalid folder access settings."))
+            access["version"] = scope_access.settings_payload(record.name, frappe.session.user)["version"]
+            scope_access.save_settings(record.name, access)
+        return {"name": FolderTree().safe_reference(record.name) or None, "parent": parent or ""}
 
-    source_path = _locked_path(folder, marked=True)
+    if access is not None and operation != "update":
+        frappe.throw(_("Invalid folder access settings."))
+    from dinext_dms.file_access import checking_native_file
+
+    source_path = _locked_path(folder_identity(folder), marked=True)
     record = source_path[0]
-    if not _file_permission("delete" if operation == "delete" else "write", record):
+    _full_folder(record)
+    if not _file_permission("delete" if operation == "delete" else "write", record, physical=True):
         _unavailable()
-    old_parent = next((ancestor.name for ancestor in source_path[1:] if _marked(ancestor)), "")
+    old_parent = FolderTree().safe_reference(next((ancestor.name for ancestor in source_path[1:] if _marked(ancestor)), ""))
     if operation == "delete":
         _require_empty(record.name)
-        record.delete()
+        with checking_native_file(record.name):
+            record.delete()
         return {"name": None, "parent": old_parent}
 
     destination = None
@@ -432,7 +543,7 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
     from dinext_common.workflow_approval.engine import _atomic_workflow_attempt
 
     moving = destination and destination.name != physical_parent.name
-    with _atomic_workflow_attempt(rollback_on=(Exception,)):
+    with _atomic_workflow_attempt(rollback_on=(Exception,)), checking_native_file(record.name):
         if moving and record.file_name == previous_title:
             if is_private is not None or is_dms is not None:
                 record.folder = physical_parent.name
@@ -447,7 +558,13 @@ def _manage_folder(operation, folder=None, parent=None, title=None, is_private=N
             if moving:
                 frappe.get_doc("File", physical_parent.name).save()
                 frappe.get_doc("File", destination.name).save()
-    return {"name": target if record.get(IS_DMS) else None, "parent": (parent or "") if operation == "move" else old_parent}
+    frappe.local.dinext_dms_access_folders = None
+    if access is not None:
+        if not record.get(IS_DMS):
+            _unavailable()
+        scope_access.save_settings(target, access)
+    return {"name": FolderTree().safe_reference(target) or None,
+            "parent": (parent or "") if operation == "move" else old_parent}
 
 
 @frappe.whitelist()
@@ -467,13 +584,23 @@ def get_folder_options(doctype, txt, searchfield, start, page_len, filters=None)
         return []
     excluded = set()
     source = options.get("move_folder")
+    if isinstance(source, str):
+        source = tree.policy.resolve(source)
     if source not in (None, ""):
         if not isinstance(source, str) or source not in tree.visible or not tree.permissions(source)["move"]:
             _unavailable()
         excluded = {source} | tree.descendants(source)
     query = (form_input["txt"] or "").casefold()
-    matches = sorted((name for name in tree.visible
-                      if name not in excluded and query in name.casefold() and (not source or tree.can_write(name))),
-                     key=lambda name: (tree.visible[name].file_name.casefold(), name))
+    writable_only = cint(options.get("writable_only"))
+    matches = []
+    for name, row in tree.visible.items():
+        if name in excluded or (source and not tree.can_write(name)):
+            continue
+        if writable_only and tree.policy.level(name, tree.user) < Access.FULL:
+            continue
+        reference = tree.safe_reference(name)
+        if reference and (query in reference.casefold() or query in row.file_name.casefold()):
+            matches.append((reference, row.file_name))
+    matches.sort(key=lambda item: (item[1].casefold(), item[0]))
     start, page_len = max(0, form_input["start"]), min(100, max(0, form_input["page_len"]))
-    return [(name, tree.visible[name].file_name) for name in matches[start:start + page_len]]
+    return matches[start:start + page_len]

@@ -148,7 +148,7 @@ def _process_original(file_name, content):
 
 def process_version(document, version_name):
     from dinext_dms.search import index_processed_version
-    from dinext_dms.tagging import enqueue_effective_tags
+    from dinext_dms.tagging import enqueue_revision_tags
 
     try:
         values = _job_fields(document, version_name)
@@ -196,7 +196,7 @@ def process_version(document, version_name):
         {**result, "ocr_lease_token": None, "ocr_started_at": None},
     )
     if result["ocr_status"] == "Completed":
-        enqueue_effective_tags(document, version=version_name)
+        enqueue_revision_tags(document, version=version_name)
     frappe.db.commit()
     if result["ocr_status"] == "Completed":
         index_processed_version(document, version_name)

@@ -1,0 +1,40 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "doctype": "DocType",
+ "field_order": [
+  "folder",
+  "inherit",
+  "assignments"
+ ],
+ "fields": [
+  {
+   "fieldname": "folder",
+   "fieldtype": "Link",
+   "label": "Folder",
+   "options": "File",
+   "reqd": 1,
+   "unique": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "inherit",
+   "fieldtype": "Check",
+   "label": "Inherit Folder Permissions",
+   "default": "1",
+   "read_only": 1
+  },
+  {
+   "fieldname": "assignments",
+   "fieldtype": "JSON",
+   "label": "Assignments",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "module": "Dinext DMS",
+ "name": "Dinext DMS Folder Access",
+ "permissions": [],
+ "sort_field": "creation",
+ "sort_order": "DESC"
+}

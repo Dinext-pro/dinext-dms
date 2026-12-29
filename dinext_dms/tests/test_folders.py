@@ -316,6 +316,7 @@ class TestFolders(FrappeTestCase):
         category = frappe.get_doc({
             "doctype": c.CATEGORY, "category_name": "DMS required folder " + frappe.generate_hash(length=8),
             "roles_with_access": [{"role": c.READER}],
+            "custom_dinext_full_roles": [{"role": c.READER}],
             FIELD_RULES: [{"fieldname": "folder", "visibility": "Show", "required": 1}],
         }).insert()
         settings = self.set_new_revision_default()
