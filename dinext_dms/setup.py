@@ -210,7 +210,7 @@ def _category_permission_fields():
 
     return [
         _field("custom_dinext_category_access", "Configure Category Permissions", "Button",
-               insert_after=access.DEPARTMENT_ROWS, hidden=0),
+               insert_after=access.DEPARTMENT_ROWS, hidden=0, read_only=0),
         _field(access.FULL_ROLES, "Roles with Full Access", "Table MultiSelect",
                options="Document Role Access", insert_after=access.ROLE_ROWS),
         _field(access.FULL_DEPARTMENTS, "Departments with Full Access", "Table MultiSelect",

@@ -138,12 +138,22 @@ def query(user=None, **kwargs):
     with catalog_target_reads():
         denied = [row.name for row in _candidate_files()
                   if permission(frappe.get_doc({"doctype": "File", **row}), "read", user) is False]
-    return _exclude("File", denied)
+    return _exclude("File", denied, user)
 
 
-def _exclude(doctype, denied):
+def _exclude(doctype, denied, user):
     if not denied:
         return ""
+    from frappe.model.db_query import DatabaseQuery
+
+    if not hasattr(DatabaseQuery, "get_final_permission_query_conditions"):
+        # On stock Frappe a legacy share can widen a normal list condition.
+        # Reject that query rather than disclose a protected DMS record.
+        for shares in ({"user": user}, {"everyone": 1}):
+            if frappe.db.exists("DocShare", {
+                "share_doctype": doctype, "share_name": ("in", denied), **shares,
+            }):
+                frappe.throw(_("Remove existing shares for protected document records."), frappe.PermissionError)
     return frappe.qb.DocType(doctype).name.notin(denied).get_sql(with_namespace=True, quote_char="`")
 
 
@@ -377,7 +387,7 @@ def document_query(user=None, **kwargs):
     ], fields=["name", "category", "folder", c.OWNER_FIELD], limit_page_length=0)
     user = user or frappe.session.user
     return _exclude(c.DOCUMENT, [row.name for row in rows
-                                if guard_standard_document(row, "read", user) is False])
+                                if guard_standard_document(row, "read", user) is False], user)
 
 
 def guard_document_write(doc, method=None):

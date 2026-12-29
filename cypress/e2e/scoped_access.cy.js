@@ -32,7 +32,7 @@ describe("Scoped folder permissions and Desk files", () => {
 		cy.window().then(win => win.frappe.set_route("Form", "Document Category", fixture().category));
 		cy.get('[data-fieldname="custom_dinext_category_access"] button').should("be.visible").click();
 		for (const field of ["read_roles", "read_departments", "full_roles", "full_departments"]) {
-			cy.get(modal).find('[data-fieldname="' + field + '"]').should("be.visible");
+			cy.get(modal).find('.frappe-control[data-fieldname="' + field + '"]').should("be.visible");
 		}
 		cy.get(modal).find('[data-fieldname="full_roles"]').should("contain.text", "Dinext DMS Editor");
 	});
@@ -70,9 +70,18 @@ describe("Scoped folder permissions and Desk files", () => {
 
 	it("denies File REST access and both original URLs to an unauthorized reader", () => {
 		loginDeskSession(data().reader);
-		const file = "/api/resource/File/" + encodeURIComponent(fixture().protected_file);
-		for (const url of [file, fixture().protected_url, fixture().public_url]) {
-			cy.request({ url, failOnStatusCode: false }).its("status").should("be.oneOf", [403, 404]);
+		const data = fixture();
+		const file = "/api/resource/File/" + encodeURIComponent(data.protected_file);
+		cy.request({ url: file, failOnStatusCode: false, followRedirect: false }).then(response => {
+			expect(response.status).to.be.oneOf([403, 404]);
+			expect(JSON.stringify(response.body)).not.to.include(data.protected_name);
+		});
+		for (const url of [data.protected_url, data.public_url]) {
+			cy.request({ url, failOnStatusCode: false, followRedirect: false }).then(response => {
+				expect(String(response.body)).not.to.include(data.protected_content);
+				const html = String(response.headers["content-type"]).includes("text/html");
+				expect(response.status >= 400 || html, "the URL does not produce a file response").to.equal(true);
+			});
 		}
 	});
 

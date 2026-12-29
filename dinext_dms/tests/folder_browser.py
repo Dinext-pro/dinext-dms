@@ -87,6 +87,7 @@ def seed_access_scenarios(project, token):
     original.reload()
     return {"folder": editable, "label": title, "settings": config.name, "category": category.name,
             "public_url": old_url, "protected_url": original.file_url, "protected_name": original.file_name,
+            "protected_content": f"source test {token}",
             "protected_file": original.name, "ordinary_file": ordinary.name, "ordinary_name": ordinary.file_name,
             "revision": registered["revision"], "document": registered["document"]}
 
